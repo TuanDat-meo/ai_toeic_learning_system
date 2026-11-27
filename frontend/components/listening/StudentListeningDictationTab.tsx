@@ -2,13 +2,14 @@
 
 import React from "react";
 import { Headphones, Languages, FileText, Layers } from "lucide-react";
-import { DictationCardData } from "@/app/admin/content/listening/types";
+import { DictationCardData, formatListeningSourceLabel } from "@/app/admin/content/listening/types";
 import { StudentCardProgressAction } from "@/components/common/StudentCardProgressAction";
 import { useItemProgress } from "@/lib/practiceProgress";
 
 interface StudentListeningDictationTabProps {
-  selectedYear: "2024" | "2023" | "2022";
-  setSelectedYear: (year: "2024" | "2023" | "2022") => void;
+  selectedYear: string;
+  setSelectedYear: (year: string) => void;
+  availableSources?: string[];
   testsGrouped: { [testNum: number]: DictationCardData[] };
   setVocabBagModalData: (data: { title: string; items: { word: string; ipa: string; meaning: string; example?: string }[] } | null) => void;
   setTheoryModalData: (data: { title: string; summary: string; rules: string[] } | null) => void;
@@ -39,7 +40,7 @@ function DictationCardItem({
             {card.part}
           </span>
           <span className="text-[11px] font-mono font-bold text-slate-400">
-            ETS {card.year}
+            {formatListeningSourceLabel(card.year)}
           </span>
         </div>
 
@@ -87,6 +88,7 @@ function DictationCardItem({
 export const StudentListeningDictationTab: React.FC<StudentListeningDictationTabProps> = ({
   selectedYear,
   setSelectedYear,
+  availableSources = ["2024", "2023", "2022"],
   testsGrouped,
   setVocabBagModalData,
   setTheoryModalData,
@@ -94,38 +96,53 @@ export const StudentListeningDictationTab: React.FC<StudentListeningDictationTab
 }) => {
   return (
     <div className="space-y-6">
-      {/* Thanh lọc theo Năm */}
+      {/* Thanh lọc theo Nguồn / Bộ đề */}
       <div className="flex flex-wrap items-center gap-3 bg-white p-3.5 rounded-2xl border border-slate-200/80 shadow-2xs">
-        <div className="flex items-center gap-2">
-          <span className="text-xs font-bold text-slate-500 mr-1">Bộ đề năm:</span>
-          {(["2024", "2023", "2022"] as const).map((year) => (
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="text-xs font-bold text-slate-500 mr-1">Nguồn / Bộ đề:</span>
+          <button
+            type="button"
+            onClick={() => setSelectedYear("ALL")}
+            className={`px-3.5 py-1.5 rounded-xl text-xs font-bold transition cursor-pointer ${
+              selectedYear === "ALL"
+                ? "bg-blue-600 text-white shadow-xs"
+                : "bg-slate-100 text-slate-700 hover:bg-slate-200"
+            }`}
+          >
+            Tất cả
+          </button>
+          {availableSources.map((src) => (
             <button
-              key={year}
+              key={src}
               type="button"
-              onClick={() => setSelectedYear(year)}
-              className={`px-4 py-1.5 rounded-xl text-xs font-bold transition cursor-pointer ${
-                selectedYear === year
+              onClick={() => setSelectedYear(src)}
+              className={`px-3.5 py-1.5 rounded-xl text-xs font-bold transition cursor-pointer ${
+                selectedYear === src
                   ? "bg-blue-600 text-white shadow-xs"
                   : "bg-slate-100 text-slate-700 hover:bg-slate-200"
               }`}
             >
-              ETS {year}
+              {formatListeningSourceLabel(src)}
             </button>
           ))}
         </div>
       </div>
 
-      {/* Danh sách các bài Chép chính tả gom theo Test */}
+      {/* Danh sách các bài luyện nghe gom theo Test hoặc Chủ đề */}
       {Object.keys(testsGrouped).length === 0 ? (
         <div className="p-12 text-center text-slate-400 bg-white rounded-3xl border border-slate-200/80 text-xs">
-          Chưa có bài chép chính tả nào cho năm {selectedYear}.
+          Chưa có bài luyện nghe nào cho bộ đề {selectedYear === "ALL" ? "này" : formatListeningSourceLabel(selectedYear)}.
         </div>
       ) : (
         Object.entries(testsGrouped).map(([testNumStr, cardsInTest]) => (
           <div key={testNumStr} className="space-y-3">
             <div className="flex items-center gap-2">
               <h3 className="text-sm font-bold text-slate-800">
-                ETS {selectedYear} • Test {testNumStr}
+                {testNumStr === "0"
+                  ? "Bài nghe chủ đề / Bổ trợ"
+                  : selectedYear === "ALL"
+                  ? `Test ${testNumStr}`
+                  : `${formatListeningSourceLabel(selectedYear)} • Test ${testNumStr}`}
               </h3>
               <span className="text-[11px] font-semibold text-slate-500 bg-slate-100 px-2 py-0.5 rounded-full">
                 {cardsInTest.length} bài luyện

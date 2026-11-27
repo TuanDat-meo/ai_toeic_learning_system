@@ -80,13 +80,34 @@ export interface TranscriptSegment {
   translation?: string;
 }
 
+/** Danh sách nguồn / bộ đề chuẩn gợi ý cho phần Luyện nghe */
+export const LISTENING_SOURCE_PRESETS: { value: string; label: string }[] = [
+  { value: '2026', label: 'ETS 2026' },
+  { value: '2024', label: 'ETS 2024' },
+  { value: '2023', label: 'ETS 2023' },
+  { value: '2022', label: 'ETS 2022' },
+  { value: 'Hacker TOEIC', label: 'Hacker TOEIC' },
+  { value: 'Economy TOEIC', label: 'Economy TOEIC' },
+  { value: 'YBM', label: 'YBM TOEIC' },
+  { value: 'Chủ đề bổ trợ', label: 'Bài nghe chủ đề / Tự biên soạn' },
+];
+
+/** Định dạng hiển thị nhãn nguồn đề (VD: "2024" -> "ETS 2024", "Hacker TOEIC" -> "Hacker TOEIC") */
+export function formatListeningSourceLabel(source?: string): string {
+  const s = (source || '').trim();
+  if (!s) return 'Chưa phân loại';
+  if (/^\d{4}$/.test(s)) return `ETS ${s}`;
+  if (s === 'Chủ đề bổ trợ') return 'Chủ đề / Tự biên soạn';
+  return s;
+}
+
 /** @deprecated — dùng ListeningStimulus thay thế */
 export interface DictationCardData {
   id: string;
   title?: string;
   testNumber: number;
   part: 'Part 1' | 'Part 2' | 'Part 3' | 'Part 4';
-  year: '2026' | '2024' | '2023' | '2022';
+  year: string;
   totalQuestions: number;
   completedQuestions: number;
   correctCount?: number;

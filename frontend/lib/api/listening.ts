@@ -148,25 +148,98 @@ export async function uploadListeningMediaBatch(
 }
 
 /**
+ * Đọc tổng thời lượng (giây) của file Audio bằng thẻ HTML5 <audio> (không giải mã toàn bộ PCM vào RAM),
+ * hoạt động cực nhanh kể cả với file MP3 dài 45–90 phút hoặc mã hóa VBR/header đặc biệt.
+ */
+function getAudioDurationViaHtmlElement(file: File): Promise<number> {
+  return new Promise((resolve, reject) => {
+    if (typeof window === 'undefined') {
+      reject(new Error('Không thể đọc thời lượng âm thanh ngoài trình duyệt.'));
+      return;
+    }
+    const objectUrl = URL.createObjectURL(file);
+    const audio = new Audio();
+    audio.preload = 'metadata';
+    const cleanup = () => {
+      URL.revokeObjectURL(objectUrl);
+      audio.onloadedmetadata = null;
+      audio.onerror = null;
+    };
+    const timer = window.setTimeout(() => {
+      cleanup();
+      reject(new Error('Hết thời gian đọc thời lượng tệp âm thanh.'));
+    }, 10000);
+
+    audio.onloadedmetadata = () => {
+      window.clearTimeout(timer);
+      const dur = audio.duration;
+      cleanup();
+      if (Number.isFinite(dur) && dur > 0) {
+        resolve(dur);
+      } else {
+        reject(new Error('Không xác định được thời lượng của tệp âm thanh này.'));
+      }
+    };
+    audio.onerror = () => {
+      window.clearTimeout(timer);
+      cleanup();
+      reject(new Error('Trình duyệt không thể phát định dạng âm thanh này. Hãy kiểm tra lại tệp .mp3/.wav.'));
+    };
+    audio.src = objectUrl;
+  });
+}
+
+function buildEvenAudioSlices(totalDuration: number, count: number): Array<{ startTime: number; endTime: number }> {
+  const safeDur = Math.max(1, totalDuration);
+  const slices: Array<{ startTime: number; endTime: number }> = [];
+  for (let i = 0; i < count; i++) {
+    const s = Math.round(((safeDur * i) / count) * 10) / 10;
+    const e = Math.round(Math.max(s + 0.5, (safeDur * (i + 1)) / count) * 10) / 10;
+    slices.push({ startTime: s, endTime: e });
+  }
+  return slices;
+}
+
+/**
  * Tự động phân tích 1 file Audio dài chưa cắt trên trình duyệt (Web Audio API)
  * để tìm các khoảng lặng giữa các câu / đoạn hội thoại và chia thành targetSlices đoạn (startTime, endTime).
+ * Tự động fallback sang đọc thời lượng HTML5 <audio> khi file quá lớn (>20MB) hoặc MP3 VBR không giải mã được PCM.
  */
 export async function detectAudioSlicesInBrowser(
   file: File,
   targetSlices: number
 ): Promise<Array<{ startTime: number; endTime: number }>> {
   const count = Math.max(1, targetSlices);
-  const arrayBuffer = await file.arrayBuffer();
+  const MAX_PCM_DECODE_BYTES = 20 * 1024 * 1024; // >20MB dễ tràn RAM khi decodeAudioData thành Float32 PCM
+
+  // Với file rất lớn (>20MB, VD cả đề TOEIC 45 phút), dùng thẳng HTML5 <audio> lấy thời lượng và chia đều tức thì
+  if (file.size > MAX_PCM_DECODE_BYTES) {
+    const dur = await getAudioDurationViaHtmlElement(file);
+    return buildEvenAudioSlices(dur, count);
+  }
+
   const AudioCtx =
     typeof window !== 'undefined'
       ? window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext
       : undefined;
+
   if (!AudioCtx) {
-    throw new Error('Trình duyệt không hỗ trợ Web Audio API để phân tích tệp âm thanh.');
+    const dur = await getAudioDurationViaHtmlElement(file);
+    return buildEvenAudioSlices(dur, count);
   }
+
+  const arrayBuffer = await file.arrayBuffer();
   const ctx = new AudioCtx();
   try {
-    const audioBuffer = await ctx.decodeAudioData(arrayBuffer.slice(0));
+    let audioBuffer: AudioBuffer;
+    try {
+      audioBuffer = await ctx.decodeAudioData(arrayBuffer.slice(0));
+    } catch {
+      // Fallback an toàn khi gặp MP3 VBR / header ID3 lạ khiến decodeAudioData báo "Unable to decode audio data"
+      const dur = await getAudioDurationViaHtmlElement(file);
+      return buildEvenAudioSlices(dur, count);
+    }
+
     const totalDuration = Math.max(1, audioBuffer.duration);
     if (count === 1) {
       return [{ startTime: 0, endTime: Math.round(totalDuration * 10) / 10 }];
@@ -267,6 +340,661 @@ export async function detectAudioSlicesInBrowser(
   } finally {
     void ctx.close().catch(() => {});
   }
+}
+
+export interface ImportedPackageResponse {
+  mode: 'zip' | 'xlsx';
+  mediaItems: UploadedMediaItem[];
+  structuredRows: Array<Record<string, unknown>>;
+  rawTextContent?: string;
+}
+
+export async function uploadListeningPackageOrExcel(
+  file: File,
+  folder?: string
+): Promise<ImportedPackageResponse> {
+  const formData = new FormData();
+  formData.append('file', file);
+  if (folder) formData.append('folder', folder);
+  const res = await fetch('/api/media/import-package', {
+    method: 'POST',
+    body: formData,
+  });
+  const payload = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    throw new Error(payload?.error || 'Không thể xử lý gói .zip hoặc tệp Excel .xlsx.');
+  }
+  return payload as ImportedPackageResponse;
+}
+
+export interface AiListeningAssistResponse {
+  vietnameseTranslation: string;
+  question?: string;
+  options?: { A: string; B: string; C: string; D: string };
+  optionTranslations?: { A: string; B: string; C: string; D: string };
+  explanation: string;
+  trapNote: string;
+  source: string;
+}
+
+export async function requestAiListeningAssist(req: {
+  part: string;
+  transcript: string;
+  question?: string;
+  options?: { A?: string; B?: string; C?: string; D?: string };
+  correctAnswer?: string;
+}): Promise<AiListeningAssistResponse> {
+  const res = await fetch('/api/listening/ai-assist', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(req),
+  });
+  const payload = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    throw new Error(payload?.error || 'AI không thể phân tích nội dung lúc này.');
+  }
+  return payload as AiListeningAssistResponse;
+}
+
+function getAudioDurationFromUrl(url: string): Promise<number> {
+  return new Promise((resolve, reject) => {
+    if (typeof window === 'undefined') {
+      reject(new Error('Không thể đọc thời lượng ngoài trình duyệt.'));
+      return;
+    }
+    const audio = new Audio();
+    audio.preload = 'metadata';
+    const timer = window.setTimeout(() => {
+      audio.onloadedmetadata = null;
+      audio.onerror = null;
+      reject(new Error('Hết thời gian đọc thời lượng tệp âm thanh.'));
+    }, 10000);
+    audio.onloadedmetadata = () => {
+      window.clearTimeout(timer);
+      const d = audio.duration;
+      audio.onloadedmetadata = null;
+      audio.onerror = null;
+      if (Number.isFinite(d) && d > 0) resolve(d);
+      else reject(new Error('Không xác định được thời lượng tệp âm thanh.'));
+    };
+    audio.onerror = () => {
+      window.clearTimeout(timer);
+      audio.onloadedmetadata = null;
+      audio.onerror = null;
+      reject(new Error('Không thể tải metadata của tệp âm thanh.'));
+    };
+    audio.src = url;
+  });
+}
+
+/**
+ * Tìm vị trí frame MP3 hợp lệ đầu tiên (bỏ qua thẻ ID3v2 hoặc byte rác ở đầu file khiến decodeAudioData lỗi)
+ */
+function stripLeadingId3OrFindMp3Sync(buf: ArrayBuffer): ArrayBuffer {
+  const bytes = new Uint8Array(buf);
+  let startOffset = 0;
+  // Kiểm tra ID3v2 header ("ID3")
+  if (bytes.length > 10 && bytes[0] === 0x49 && bytes[1] === 0x44 && bytes[2] === 0x33) {
+    const id3Size =
+      ((bytes[6] & 0x7f) << 21) |
+      ((bytes[7] & 0x7f) << 14) |
+      ((bytes[8] & 0x7f) << 7) |
+      (bytes[9] & 0x7f);
+    startOffset = Math.min(bytes.length, 10 + id3Size);
+  }
+  // Quét tìm frame sync MP3 (0xFF followed by 0xE0..0xFF)
+  const searchLimit = Math.min(bytes.length - 1, startOffset + 65536);
+  for (let i = startOffset; i < searchLimit; i++) {
+    if (bytes[i] === 0xff && (bytes[i + 1] & 0xe0) === 0xe0) {
+      return buf.slice(i);
+    }
+  }
+  return startOffset > 0 && startOffset < bytes.length ? buf.slice(startOffset) : buf;
+}
+
+/**
+ * Nhận diện giọng nói tiếng Anh trực tiếp từ URL Audio hoặc File Audio bằng mô hình Whisper (Transformers.js WebAssembly)
+ * và trả về cả toàn bộ Transcript lẫn từng đoạn Timestamp (segments).
+ */
+export async function transcribeAudioWithWhisperInBrowser(
+  audioSource: File | string,
+  onProgress?: (statusText: string) => void
+): Promise<{
+  fullTranscript: string;
+  durationSeconds: number;
+  segments: TranscriptSegment[];
+}> {
+  onProgress?.('Đang tải và giải mã sóng âm 16kHz...');
+  let clipStart: number | undefined;
+  let clipEnd: number | undefined;
+  let cleanUrl = '';
+  let arrayBuffer: ArrayBuffer;
+
+  if (typeof audioSource === 'string') {
+    const hashIdx = audioSource.indexOf('#');
+    cleanUrl = hashIdx === -1 ? audioSource.trim() : audioSource.slice(0, hashIdx).trim();
+    if (hashIdx !== -1) {
+      const frag = audioSource.slice(hashIdx + 1);
+      const m = frag.match(/^t=(\d+(?:\.\d+)?)(?:,(\d+(?:\.\d+)?))?/i);
+      if (m) {
+        clipStart = Math.max(0, Number(m[1]) || 0);
+        if (m[2] !== undefined) {
+          const parsedEnd = Number(m[2]);
+          if (Number.isFinite(parsedEnd) && parsedEnd > clipStart) clipEnd = parsedEnd;
+        }
+      }
+    }
+
+    const res = await fetch(cleanUrl);
+    if (!res.ok) {
+      throw new Error('Không thể tải tệp âm thanh từ máy chủ để AI nhận diện giọng nói.');
+    }
+    const contentType = (res.headers.get('content-type') || '').toLowerCase();
+    if (contentType.includes('text/html') || contentType.includes('application/json')) {
+      throw new Error('Đường dẫn Audio URL không trỏ đến tệp âm thanh hợp lệ (máy chủ trả về HTML/JSON).');
+    }
+    arrayBuffer = await res.arrayBuffer();
+  } else {
+    arrayBuffer = await audioSource.arrayBuffer();
+  }
+
+  // Nếu file dài (>15MB) và có mốc #t=start,end, cắt sẵn đúng vùng byte của đoạn câu trước khi decodeAudioData
+  const MAX_DIRECT_DECODE_BYTES = 15 * 1024 * 1024;
+  let alreadyByteSliced = false;
+  if (arrayBuffer.byteLength > MAX_DIRECT_DECODE_BYTES) {
+    if (clipStart !== undefined && clipEnd !== undefined && clipEnd > clipStart) {
+      const sliceDuration = clipEnd - clipStart;
+      if (sliceDuration > 300) {
+        throw new Error(
+          `Đoạn âm thanh cần AI nghe đang dài ${Math.round(sliceDuration / 60)} phút (quá lớn để giải mã trên trình duyệt). Hãy chỉnh mốc #t=start,end dưới 5 phút hoặc dùng file âm thanh đã cắt theo từng câu.`
+        );
+      }
+      const totalDur = cleanUrl
+        ? await getAudioDurationFromUrl(cleanUrl).catch(() => 0)
+        : 0;
+      if (totalDur > 0) {
+        const startRatio = Math.max(0, (clipStart - 0.5) / totalDur);
+        const endRatio = Math.min(1, (clipEnd + 0.5) / totalDur);
+        const startByte = Math.floor(arrayBuffer.byteLength * startRatio);
+        const endByte = Math.min(arrayBuffer.byteLength, Math.ceil(arrayBuffer.byteLength * endRatio));
+        arrayBuffer = stripLeadingId3OrFindMp3Sync(arrayBuffer.slice(startByte, endByte));
+        alreadyByteSliced = true;
+      }
+    } else {
+      throw new Error(
+        `Tệp âm thanh quá lớn (${(arrayBuffer.byteLength / (1024 * 1024)).toFixed(1)} MB) để AI tự nghe toàn bộ trong 1 lần trên trình duyệt. Hãy dùng file từng câu (<15 MB) hoặc chia mốc #t=start,end ngắn hơn cho từng câu trước khi bấm AI.`
+      );
+    }
+  }
+
+  // Giải mã về PCM 16000Hz mono cho mô hình Whisper
+  const OfflineCtx =
+    typeof window !== 'undefined'
+      ? window.OfflineAudioContext ||
+        (window as unknown as { webkitOfflineAudioContext: typeof OfflineAudioContext }).webkitOfflineAudioContext
+      : undefined;
+  const AudioCtx =
+    typeof window !== 'undefined'
+      ? window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext
+      : undefined;
+
+  if (!AudioCtx || !OfflineCtx) {
+    throw new Error('Trình duyệt không hỗ trợ Web Audio API để giải mã âm thanh.');
+  }
+
+  const tempCtx = new AudioCtx();
+  let decoded: AudioBuffer;
+  try {
+    try {
+      decoded = await tempCtx.decodeAudioData(arrayBuffer.slice(0));
+    } catch {
+      // Thử lại lần 2 sau khi loại bỏ thẻ ID3v2 / byte thừa ở đầu file MP3
+      const cleanedBuffer = stripLeadingId3OrFindMp3Sync(arrayBuffer);
+      try {
+        decoded = await tempCtx.decodeAudioData(cleanedBuffer.slice(0));
+      } catch {
+        throw new Error(
+          'Trình duyệt không giải mã được tệp âm thanh này sang sóng âm (file quá dài hoặc mã hóa MP3 VBR không chuẩn). Hãy thử với file từng câu (.mp3/.wav chuẩn) hoặc dán sẵn Transcript tiếng Anh rồi bấm nút AI để tự dịch & giải thích.'
+        );
+      }
+    }
+  } finally {
+    void tempCtx.close().catch(() => {});
+  }
+
+  // Nếu file chưa bị cắt byte nhưng có mốc #t=start,end -> chỉ lấy đúng đoạn [clipStart, clipEnd] để AI Whisper nghe
+  const sliceStartSec = !alreadyByteSliced && clipStart !== undefined ? Math.min(decoded.duration, clipStart) : 0;
+  const sliceEndSec =
+    !alreadyByteSliced && clipEnd !== undefined
+      ? Math.min(decoded.duration, Math.max(sliceStartSec + 0.5, clipEnd))
+      : decoded.duration;
+  const effectiveDurSec = Math.max(0.5, sliceEndSec - sliceStartSec);
+
+  const durationSeconds = Math.round(effectiveDurSec * 10) / 10;
+  const targetSampleRate = 16000;
+  const offlineCtx = new OfflineCtx(1, Math.max(1, Math.ceil(effectiveDurSec * targetSampleRate)), targetSampleRate);
+  const sourceNode = offlineCtx.createBufferSource();
+  sourceNode.buffer = decoded;
+  sourceNode.connect(offlineCtx.destination);
+  sourceNode.start(0, sliceStartSec, effectiveDurSec);
+  const renderedBuffer = await offlineCtx.startRendering();
+  const pcmData = renderedBuffer.getChannelData(0);
+
+  onProgress?.('Đang tải mô hình AI Whisper (nhận diện giọng nói tiếng Anh)...');
+  // Nạp động Transformers.js từ CDN để không làm nặng bundle Next.js
+  const transformersUrl = 'https://cdn.jsdelivr.net/npm/@xenova/transformers@2.17.2';
+  const transformers = (await import(/* webpackIgnore: true */ transformersUrl)) as {
+    pipeline: (
+      task: string,
+      model: string,
+      opts?: Record<string, unknown>
+    ) => Promise<
+      (
+        audio: Float32Array,
+        params?: Record<string, unknown>
+      ) => Promise<{
+        text?: string;
+        chunks?: Array<{ text?: string; timestamp?: [number, number | null] }>;
+      }>
+    >;
+    env: { allowLocalModels: boolean; useBrowserCache: boolean };
+  };
+  transformers.env.allowLocalModels = false;
+  transformers.env.useBrowserCache = true;
+
+  const transcriber = await transformers.pipeline('automatic-speech-recognition', 'Xenova/whisper-tiny.en');
+  onProgress?.('AI đang nghe và chép lời thoại kèm mốc thời gian...');
+  const output = await transcriber(pcmData, {
+    chunk_length_s: 30,
+    stride_length_s: 5,
+    return_timestamps: true,
+  });
+
+  const fullTranscript = (output?.text || '').trim();
+  const rawChunks = Array.isArray(output?.chunks) ? output.chunks : [];
+  const segments: TranscriptSegment[] = rawChunks
+    .map((c, idx) => {
+      const start = Math.round((c.timestamp?.[0] ?? 0) * 10) / 10;
+      const rawEnd = c.timestamp?.[1] ?? durationSeconds;
+      const end = Math.round(Math.max(start + 0.8, rawEnd) * 10) / 10;
+      return {
+        id: idx + 1,
+        startTime: start,
+        endTime: end,
+        text: (c.text || '').trim(),
+        translation: '',
+      };
+    })
+    .filter((s) => Boolean(s.text));
+
+  return {
+    fullTranscript,
+    durationSeconds,
+    segments:
+      segments.length > 0
+        ? segments
+        : buildTranscriptSegmentsFromText(fullTranscript, '', durationSeconds),
+  };
+}
+
+/**
+ * Phân tích văn bản dán nhanh (Quick Paste từ Word / PDF / Bảng Excel TSV) thành danh sách câu hỏi Listening
+ */
+export function parseQuickPastedListeningQuestions(
+  rawText: string,
+  part: DictationQuestion['part'],
+  isDictation: boolean
+): DictationQuestion[] {
+  const trimmed = rawText.trim();
+  if (!trimmed) return [];
+
+  // 1. Trường hợp copy từ bảng Excel / Google Sheets (ngăn cách bởi dấu Tab \t)
+  const lines = trimmed.split(/\r?\n/).filter((l) => l.trim().length > 0);
+  const tabLines = lines.filter((l) => l.includes('\t'));
+  if (tabLines.length >= 1) {
+    const rows = lines.map((l) => l.split('\t').map((cell) => cell.trim()));
+    // Kiểm tra xem dòng đầu có phải dòng tiêu đề không
+    const firstRowLower = rows[0].map((c) => c.toLowerCase());
+    const hasHeader = firstRowLower.some((c) =>
+      ['transcript', 'question', 'audiourl', 'optiona', 'correctanswer', 'lời thoại', 'câu hỏi', 'đáp án'].includes(c)
+    );
+    const dataRows = hasHeader ? rows.slice(1) : rows;
+    if (dataRows.length > 0) {
+      return dataRows.map((cols, idx): DictationQuestion => {
+        if (isDictation) {
+          // Cột cho Dictation: [Transcript, Bản dịch TV, AudioUrl?, ImageUrl?]
+          return {
+            id: idx + 1,
+            part,
+            fullTranscript: cols[0] || '',
+            vietnameseTranslation: cols[1] || '',
+            audioUrl: cols[2] || '',
+            imageUrl: cols[3] || '',
+            explanation: '',
+            segments: buildTranscriptSegmentsFromText(cols[0] || '', cols[1] || ''),
+          };
+        }
+        // Cột cho Luyện nghe: [Câu hỏi/Transcript, Đáp án A, B, C, D, Đáp án đúng, Dịch TV/Giải thích, AudioUrl?, ImageUrl?]
+        const qText = cols[0] || '';
+        const optA = cols[1] || '';
+        const optB = cols[2] || '';
+        const optC = cols[3] || '';
+        const optD = cols[4] || '';
+        const ansRaw = (cols[5] || 'A').toUpperCase().trim();
+        const correctAnswer: 'A' | 'B' | 'C' | 'D' = ['A', 'B', 'C', 'D'].includes(ansRaw)
+          ? (ansRaw as 'A' | 'B' | 'C' | 'D')
+          : 'A';
+        const translationOrExp = cols[6] || '';
+        const fullTranscript =
+          cols[7] || `(${optA ? 'A' : ''}) ${optA} (B) ${optB} (C) ${optC}${optD ? ` (D) ${optD}` : ''}`.trim();
+        return {
+          id: idx + 1,
+          part,
+          question: qText,
+          options: { A: optA, B: optB, C: optC, D: optD },
+          optionTranslations: { A: '', B: '', C: '', D: '' },
+          correctAnswer,
+          fullTranscript,
+          vietnameseTranslation: translationOrExp,
+          explanation: translationOrExp,
+          audioUrl: cols[8] || '',
+          imageUrl: cols[9] || '',
+        };
+      });
+    }
+  }
+
+  // 2. Trường hợp copy đoạn văn bản từ Word / PDF (chia khối theo Câu 1, Question 1, 1., hoặc dòng trống đôi)
+  const blocks = trimmed
+    .split(/\n(?=(?:Câu|Question|Q)\s*\d+[\.:\)]|\d{1,3}[\.\)]\s+)/i)
+    .map((b) => b.trim())
+    .filter(Boolean);
+
+  const effectiveBlocks = blocks.length > 1 ? blocks : trimmed.split(/\r?\n\s*\r?\n+/).map((b) => b.trim()).filter(Boolean);
+
+  return effectiveBlocks.map((block, idx) => {
+    const blockLines = block.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+    let questionText = '';
+    const opts: { A: string; B: string; C: string; D: string } = { A: '', B: '', C: '', D: '' };
+    let correctAnswer: 'A' | 'B' | 'C' | 'D' = 'A';
+    let transcript = '';
+    let translation = '';
+    let explanation = '';
+
+    for (const line of blockLines) {
+      const optMatch = line.match(/^(?:\(\s*([A-D])\s*\)|([A-D])[\.\)])\s*(.+)$/i);
+      const ansMatch = line.match(/^(?:Answer|Correct|Đáp án|Key)\s*[:\-]?\s*\(?([A-D])\)?/i);
+      const transMatch = line.match(/^(?:Transcript|Script|Lời thoại)\s*[:\-]\s*(.+)$/i);
+      const viMatch = line.match(/^(?:Translation|Dịch|Nghĩa)\s*[:\-]\s*(.+)$/i);
+      const expMatch = line.match(/^(?:Explanation|Giải thích)\s*[:\-]\s*(.+)$/i);
+
+      if (ansMatch) {
+        correctAnswer = ansMatch[1].toUpperCase() as 'A' | 'B' | 'C' | 'D';
+      } else if (transMatch) {
+        transcript = transMatch[1].trim();
+      } else if (viMatch) {
+        translation = viMatch[1].trim();
+      } else if (expMatch) {
+        explanation = expMatch[1].trim();
+      } else if (optMatch) {
+        const key = (optMatch[1] || optMatch[2]).toUpperCase() as 'A' | 'B' | 'C' | 'D';
+        opts[key] = optMatch[3].trim();
+      } else if (!questionText) {
+        questionText = line.replace(/^(?:(?:Câu|Question|Q)\s*\d+[\.:\)]|\d{1,3}[\.\)])\s*/i, '').trim();
+      } else {
+        transcript = transcript ? `${transcript} ${line}` : line;
+      }
+    }
+
+    if (!transcript) {
+      if (opts.A || opts.B || opts.C) {
+        transcript = `(A) ${opts.A} (B) ${opts.B} (C) ${opts.C}${opts.D ? ` (D) ${opts.D}` : ''}`.trim();
+      } else {
+        transcript = questionText;
+      }
+    }
+
+    const hasOpts = Boolean(opts.A || opts.B || opts.C || opts.D);
+    return {
+      id: idx + 1,
+      part,
+      audioUrl: '',
+      question: isDictation && !hasOpts ? undefined : questionText,
+      options: isDictation && !hasOpts ? undefined : opts,
+      optionTranslations: isDictation && !hasOpts ? undefined : { A: '', B: '', C: '', D: '' },
+      correctAnswer: isDictation && !hasOpts ? undefined : correctAnswer,
+      fullTranscript: transcript,
+      vietnameseTranslation: translation,
+      explanation,
+      segments: isDictation ? buildTranscriptSegmentsFromText(transcript, translation) : undefined,
+    };
+  });
+}
+
+/**
+ * Chuyển đổi các dòng từ file Excel (.xlsx) hoặc JSON trong gói .zip thành danh sách DictationQuestion
+ */
+export function mapStructuredRowsToQuestions(
+  rows: Array<Record<string, unknown>>,
+  part: DictationQuestion['part'],
+  isDictation: boolean
+): DictationQuestion[] {
+  return rows.map((row, idx) => {
+    const getStr = (...keys: string[]): string => {
+      for (const k of keys) {
+        const foundKey = Object.keys(row).find((rk) => rk.toLowerCase() === k.toLowerCase());
+        if (foundKey && row[foundKey] !== undefined && row[foundKey] !== null) {
+          return String(row[foundKey]).trim();
+        }
+      }
+      return '';
+    };
+
+    const rawOptions = row.options as Record<string, string> | undefined;
+    const optA = rawOptions?.A || getStr('optionA', 'A', 'dapAnA');
+    const optB = rawOptions?.B || getStr('optionB', 'B', 'dapAnB');
+    const optC = rawOptions?.C || getStr('optionC', 'C', 'dapAnC');
+    const optD = rawOptions?.D || getStr('optionD', 'D', 'dapAnD');
+    const ansRaw = (getStr('correctAnswer', 'answer', 'dapAnDung') || 'A').toUpperCase();
+    const correctAnswer: 'A' | 'B' | 'C' | 'D' = ['A', 'B', 'C', 'D'].includes(ansRaw)
+      ? (ansRaw as 'A' | 'B' | 'C' | 'D')
+      : 'A';
+
+    const transcript =
+      getStr('transcript', 'fullTranscript', 'script', 'loiThoai') ||
+      (optA || optB ? `(A) ${optA} (B) ${optB} (C) ${optC}${optD ? ` (D) ${optD}` : ''}`.trim() : '');
+    const translation = getStr('vietnameseTranslation', 'translation', 'dichNghia');
+
+    // Giữ đáp án A/B/C/D cho cả bài Nghe chép (học viên vừa chép vừa chọn đáp án) nếu file có dữ liệu đáp án
+    const hasOptions = Boolean(optA || optB || optC || optD);
+    const rawOptTrans = row.optionTranslations as Record<string, string> | undefined;
+    return {
+      id: idx + 1,
+      part,
+      audioUrl: getStr('audioUrl', 'audio'),
+      imageUrl: getStr('imageUrl', 'image'),
+      question: getStr('question', 'questionText', 'cauHoi'),
+      options: isDictation && !hasOptions ? undefined : { A: optA, B: optB, C: optC, D: optD },
+      optionTranslations:
+        isDictation && !hasOptions
+          ? undefined
+          : {
+              A: rawOptTrans?.A || getStr('optionTranslationA', 'dichA'),
+              B: rawOptTrans?.B || getStr('optionTranslationB', 'dichB'),
+              C: rawOptTrans?.C || getStr('optionTranslationC', 'dichC'),
+              D: rawOptTrans?.D || getStr('optionTranslationD', 'dichD'),
+            },
+      correctAnswer: isDictation && !hasOptions ? undefined : correctAnswer,
+      fullTranscript: transcript,
+      vietnameseTranslation: translation,
+      explanation: getStr('explanation', 'giaiThich'),
+      trapNote: getStr('trapNote', 'bayDeThi'),
+      segments: isDictation ? buildTranscriptSegmentsFromText(transcript, translation) : undefined,
+    };
+  });
+}
+
+/**
+ * Tạo bộ đệm file Excel (.xlsx) chuẩn OpenXML ngay trên trình duyệt để giảng viên tải file mẫu .xlsx về điền
+ */
+export function buildSampleExcelXlsxBlob(headers: string[], rowValues: string[]): Blob {
+  const escapeXml = (s: string) =>
+    s
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&apos;');
+
+  const colIndexToLetter = (idx: number): string => {
+    let n = idx + 1;
+    let letters = '';
+    while (n > 0) {
+      const rem = (n - 1) % 26;
+      letters = String.fromCharCode(65 + rem) + letters;
+      n = Math.floor((n - 1) / 26);
+    }
+    return letters;
+  };
+
+  const buildRowXml = (cells: string[], rowNum: number) =>
+    `<row r="${rowNum}">${cells
+      .map(
+        (val, cIdx) =>
+          `<c r="${colIndexToLetter(cIdx)}${rowNum}" t="inlineStr"><is><t>${escapeXml(val)}</t></is></c>`
+      )
+      .join('')}</row>`;
+
+  const sheetXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
+  <sheetData>
+    ${buildRowXml(headers, 1)}
+    ${buildRowXml(rowValues, 2)}
+  </sheetData>
+</worksheet>`;
+
+  const workbookXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
+  <sheets><sheet name="TOEIC_Import" sheetId="1" r:id="rId1"/></sheets>
+</workbook>`;
+
+  const workbookRelsXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+  <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/>
+</Relationships>`;
+
+  const rootRelsXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+  <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/>
+</Relationships>`;
+
+  const contentTypesXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
+  <Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>
+  <Default Extension="xml" ContentType="application/xml"/>
+  <Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>
+  <Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>
+</Types>`;
+
+  const encoder = new TextEncoder();
+  const files: Array<{ name: string; data: Uint8Array }> = [
+    { name: '[Content_Types].xml', data: encoder.encode(contentTypesXml) },
+    { name: '_rels/.rels', data: encoder.encode(rootRelsXml) },
+    { name: 'xl/workbook.xml', data: encoder.encode(workbookXml) },
+    { name: 'xl/_rels/workbook.xml.rels', data: encoder.encode(workbookRelsXml) },
+    { name: 'xl/worksheets/sheet1.xml', data: encoder.encode(sheetXml) },
+  ];
+
+  // CRC32 table cho định dạng ZIP STORE
+  const crcTable = new Uint32Array(256);
+  for (let n = 0; n < 256; n++) {
+    let c = n;
+    for (let k = 0; k < 8; k++) {
+      c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
+    }
+    crcTable[n] = c >>> 0;
+  }
+  const crc32 = (buf: Uint8Array): number => {
+    let c = 0xffffffff;
+    for (let i = 0; i < buf.length; i++) {
+      c = crcTable[(c ^ buf[i]) & 0xff] ^ (c >>> 8);
+    }
+    return (c ^ 0xffffffff) >>> 0;
+  };
+
+  const localParts: Uint8Array[] = [];
+  const centralParts: Uint8Array[] = [];
+  let offset = 0;
+
+  for (const f of files) {
+    const nameBytes = encoder.encode(f.name);
+    const crc = crc32(f.data);
+    const size = f.data.length;
+
+    const localHeader = new Uint8Array(30 + nameBytes.length);
+    const lv = new DataView(localHeader.buffer);
+    lv.setUint32(0, 0x04034b50, true);
+    lv.setUint16(4, 20, true);
+    lv.setUint16(6, 0, true);
+    lv.setUint16(8, 0, true);
+    lv.setUint16(10, 0, true);
+    lv.setUint16(12, 0, true);
+    lv.setUint32(14, crc, true);
+    lv.setUint32(18, size, true);
+    lv.setUint32(22, size, true);
+    lv.setUint16(26, nameBytes.length, true);
+    lv.setUint16(28, 0, true);
+    localHeader.set(nameBytes, 30);
+
+    const centralHeader = new Uint8Array(46 + nameBytes.length);
+    const cv = new DataView(centralHeader.buffer);
+    cv.setUint32(0, 0x02014b50, true);
+    cv.setUint16(4, 20, true);
+    cv.setUint16(6, 20, true);
+    cv.setUint16(8, 0, true);
+    cv.setUint16(10, 0, true);
+    cv.setUint16(12, 0, true);
+    cv.setUint16(14, 0, true);
+    cv.setUint32(16, crc, true);
+    cv.setUint32(20, size, true);
+    cv.setUint32(24, size, true);
+    cv.setUint16(28, nameBytes.length, true);
+    cv.setUint16(30, 0, true);
+    cv.setUint16(32, 0, true);
+    cv.setUint16(34, 0, true);
+    cv.setUint16(36, 0, true);
+    cv.setUint32(38, 0, true);
+    cv.setUint32(42, offset, true);
+    centralHeader.set(nameBytes, 46);
+
+    localParts.push(localHeader, f.data);
+    centralParts.push(centralHeader);
+    offset += localHeader.length + size;
+  }
+
+  const cdSize = centralParts.reduce((acc, p) => acc + p.length, 0);
+  const eocd = new Uint8Array(22);
+  const ev = new DataView(eocd.buffer);
+  ev.setUint32(0, 0x06054b50, true);
+  ev.setUint16(4, 0, true);
+  ev.setUint16(6, 0, true);
+  ev.setUint16(8, files.length, true);
+  ev.setUint16(10, files.length, true);
+  ev.setUint32(12, cdSize, true);
+  ev.setUint32(16, offset, true);
+  ev.setUint16(20, 0, true);
+
+  const totalLen = offset + cdSize + eocd.length;
+  const combined = new Uint8Array(totalLen);
+  let pos = 0;
+  for (const part of [...localParts, ...centralParts, eocd]) {
+    combined.set(part, pos);
+    pos += part.length;
+  }
+
+  return new Blob([combined.buffer], {
+    type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+  });
 }
 
 export async function saveListeningProgress(req: {

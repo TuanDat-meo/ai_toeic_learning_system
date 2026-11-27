@@ -6,7 +6,7 @@ export const dynamic = "force-dynamic";
 
 const AUDIO_EXTENSIONS = new Set([".mp3", ".wav", ".ogg", ".m4a"]);
 const IMAGE_EXTENSIONS = new Set([".png", ".jpg", ".jpeg", ".webp"]);
-const MAX_AUDIO_BYTES = 50 * 1024 * 1024; // 50 MB
+const MAX_AUDIO_BYTES = 150 * 1024 * 1024; // 150 MB (hỗ trợ cả file băng full đề TOEIC 45–60 phút)
 const MAX_IMAGE_BYTES = 15 * 1024 * 1024; // 15 MB
 
 function sanitizeBaseName(name: string): string {
@@ -123,7 +123,7 @@ export async function POST(req: NextRequest) {
         return NextResponse.json(
           {
             error: isAudio
-              ? `Dung lượng tệp âm thanh "${originalName}" không hợp lệ (tối đa 50 MB).`
+              ? `Dung lượng tệp âm thanh "${originalName}" không hợp lệ (tối đa 150 MB).`
               : `Dung lượng tệp hình ảnh "${originalName}" không hợp lệ (tối đa 15 MB).`,
           },
           { status: 400 }
