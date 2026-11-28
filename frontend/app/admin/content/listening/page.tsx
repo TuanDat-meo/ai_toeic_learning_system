@@ -14,6 +14,7 @@ import {
   updateListeningCardStatus,
   updateListeningUnit,
   updateListeningUnitStatus,
+  inferToeicPartByQuestionNumber,
 } from "@/lib/api/listening";
 import { ListeningHeader, ListeningAdminTab } from "@/components/admin/content/listening/ListeningHeader";
 import {
@@ -196,7 +197,7 @@ export default function ListeningPage() {
   const [dictationFormTranscript, setDictationFormTranscript] = useState("");
   const [dictationFormTranslation, setDictationFormTranslation] = useState("");
   const [dictationFormTestNum, setDictationFormTestNum] = useState(1);
-  const [dictationFormPart, setDictationFormPart] = useState<"Part 1" | "Part 2" | "Part 3" | "Part 4">("Part 1");
+  const [dictationFormPart, setDictationFormPart] = useState<"ALL" | "Part 1" | "Part 2" | "Part 3" | "Part 4">("Part 1");
   const [dictationFormYear, setDictationFormYear] = useState<string>("2024");
   const [dictationFormQuestions, setDictationFormQuestions] = useState(1);
   const [dictationFormContentStatus, setDictationFormContentStatus] = useState<"DRAFT" | "PUBLISHED">("PUBLISHED");
@@ -261,46 +262,108 @@ export default function ListeningPage() {
     e.preventDefault();
     const targetStatus = statusOverride || dictationFormContentStatus;
     if (!dictationFormTitle.trim()) {
-      triggerToast("Vui lòng nhập tiêu đề bài nghe chép! ⚠️");
+      triggerToast("Vui lòng nhập tiêu đề bài luyện nghe! ⚠️");
       return;
     }
-    const normalizedQuestions = dictationQuestionsList.map((q, idx) => ({
-      ...q,
-      id: idx + 1,
-      part: dictationFormPart,
-      audioUrl: (q.audioUrl || "").trim(),
-      fullTranscript: (q.fullTranscript || "").trim(),
-      vietnameseTranslation: (q.vietnameseTranslation || "").trim(),
-    }));
+
+    const normalizedQuestions = dictationQuestionsList.map((q, idx) => {
+      const resolvedPart: DictationCardData["part"] =
+        dictationFormPart === "ALL"
+          ? q.part || inferToeicPartByQuestionNumber(idx + 1)
+          : editingDictationCard
+          ? (dictationFormPart as DictationCardData["part"])
+          : q.part || (dictationFormPart as DictationCardData["part"]);
+      return {
+        ...q,
+        id: idx + 1,
+        part: resolvedPart,
+        audioUrl: (q.audioUrl || "").trim(),
+        fullTranscript: (q.fullTranscript || "").trim(),
+        vietnameseTranslation: (q.vietnameseTranslation || "").trim(),
+      };
+    });
+
     const firstQ = normalizedQuestions[0];
     if (targetStatus === "PUBLISHED" && (!firstQ || !firstQ.fullTranscript || !firstQ.audioUrl)) {
       triggerToast("Để xuất bản, vui lòng nhập đầy đủ Audio MP3 và Transcript cho các câu! ⚠️");
       return;
     }
 
-    const request = {
-      title: dictationFormTitle.trim(),
-      testNumber: dictationFormTestNum,
-      part: dictationFormPart,
-      year: dictationFormYear,
-      totalQuestions: normalizedQuestions.length,
-      audioUrl: firstQ?.audioUrl || "",
-      fullTranscript: firstQ?.fullTranscript || "",
-      vietnameseTranslation: firstQ?.vietnameseTranslation || "",
-      questions: normalizedQuestions,
-      contentStatus: targetStatus,
-    };
+    const distinctParts = Array.from(new Set(normalizedQuestions.map((q) => q.part)));
+    const shouldSplitByPart = !editingDictationCard && (dictationFormPart === "ALL" || distinctParts.length > 1);
+
     try {
+      const statusLabel = targetStatus === "DRAFT" ? "Bản nháp" : "Đã xuất bản";
+      if (shouldSplitByPart) {
+        const partOrder: DictationCardData["part"][] = ["Part 1", "Part 2", "Part 3", "Part 4"];
+        const createdCards: DictationCardData[] = [];
+        const baseTitle = dictationFormTitle.trim().replace(/\s*-\s*Part\s*[1-4]\b/i, "").trim();
+
+        for (const p of partOrder) {
+          const partQuestions = normalizedQuestions
+            .filter((q) => q.part === p)
+            .map((q, i) => ({ ...q, id: i + 1, part: p }));
+          if (partQuestions.length === 0) continue;
+
+          const pFirst = partQuestions[0];
+          const cardTitle = distinctParts.length === 1 ? dictationFormTitle.trim() : `${baseTitle} - ${p}`;
+          const saved = await createListeningCard({
+            title: cardTitle,
+            testNumber: dictationFormTestNum,
+            part: p,
+            year: dictationFormYear,
+            totalQuestions: partQuestions.length,
+            audioUrl: pFirst?.audioUrl || "",
+            fullTranscript: pFirst?.fullTranscript || "",
+            vietnameseTranslation: pFirst?.vietnameseTranslation || "",
+            questions: partQuestions,
+            contentStatus: targetStatus,
+          });
+          createdCards.push(saved);
+        }
+
+        setDictationCards((prev) => [...createdCards, ...prev]);
+        triggerToast(
+          `Đã tự động tách & tạo ${createdCards.length} bài (${createdCards.map((c) => `${c.part}: ${c.totalQuestions} câu`).join(", ")} · ${statusLabel})! 🎉`
+        );
+        setShowDictationModal(false);
+        return;
+      }
+
+      const targetSinglePart: DictationCardData["part"] =
+        dictationFormPart === "ALL" ? firstQ?.part || "Part 1" : dictationFormPart;
+      const singlePartQuestions = normalizedQuestions.map((q, idx) => ({
+        ...q,
+        id: idx + 1,
+        part: targetSinglePart,
+      }));
+
+      const request = {
+        title: dictationFormTitle.trim(),
+        testNumber: dictationFormTestNum,
+        part: targetSinglePart,
+        year: dictationFormYear,
+        totalQuestions: singlePartQuestions.length,
+        audioUrl: firstQ?.audioUrl || "",
+        fullTranscript: firstQ?.fullTranscript || "",
+        vietnameseTranslation: firstQ?.vietnameseTranslation || "",
+        questions: singlePartQuestions,
+        contentStatus: targetStatus,
+      };
+
       const savedCard = editingDictationCard
         ? await updateListeningCard(editingDictationCard.id, request)
         : await createListeningCard(request);
-      setDictationCards((prev) => editingDictationCard
-        ? prev.map((card) => card.id === savedCard.id ? savedCard : card)
-        : [savedCard, ...prev]);
-      const statusLabel = targetStatus === "DRAFT" ? "Bản nháp" : "Đã xuất bản";
-      triggerToast(editingDictationCard
-        ? `Đã cập nhật bài nghe "${dictationFormTitle}" (${normalizedQuestions.length} câu · ${statusLabel})! 💾`
-        : `Đã tạo bài nghe "${dictationFormTitle}" (${normalizedQuestions.length} câu · ${statusLabel})! 🎉`);
+      setDictationCards((prev) =>
+        editingDictationCard
+          ? prev.map((card) => (card.id === savedCard.id ? savedCard : card))
+          : [savedCard, ...prev]
+      );
+      triggerToast(
+        editingDictationCard
+          ? `Đã cập nhật bài nghe "${dictationFormTitle}" (${singlePartQuestions.length} câu · ${statusLabel})! 💾`
+          : `Đã tạo bài nghe "${dictationFormTitle}" (${singlePartQuestions.length} câu · ${statusLabel})! 🎉`
+      );
       setShowDictationModal(false);
     } catch (error) {
       triggerToast(error instanceof Error ? error.message : "Không thể lưu bài nghe.");

@@ -312,12 +312,37 @@ export async function POST(req: NextRequest) {
         if (ext === ".json") {
           try {
             const parsed = JSON.parse(text);
+            const extractFromArray = (arr: Array<Record<string, unknown>>): Array<Record<string, unknown>> => {
+              const hasNestedQuestions = arr.some((item) => item && Array.isArray(item.questions));
+              if (!hasNestedQuestions) return arr;
+              // Nếu file có cả bản ghi DICTATION và UNIT (như ets_2024_test_01_listening.json), chỉ lấy DICTATION để tránh nhân đôi 100 câu
+              const hasDictation = arr.some(
+                (item) => String(item?.recordType || "").toUpperCase() === "DICTATION"
+              );
+              const filteredCards = hasDictation
+                ? arr.filter((item) => String(item?.recordType || "").toUpperCase() === "DICTATION")
+                : arr;
+              const flattened: Array<Record<string, unknown>> = [];
+              for (const card of filteredCards) {
+                if (card && Array.isArray(card.questions)) {
+                  const cardPart = card.part;
+                  for (const q of card.questions as Array<Record<string, unknown>>) {
+                    flattened.push({
+                      ...q,
+                      part: q.part || cardPart,
+                    });
+                  }
+                }
+              }
+              return flattened.length > 0 ? flattened : arr;
+            };
+
             if (Array.isArray(parsed)) {
-              structuredRows = parsed;
+              structuredRows = extractFromArray(parsed as Array<Record<string, unknown>>);
             } else if (parsed && Array.isArray(parsed.questions)) {
               structuredRows = parsed.questions;
             } else if (parsed && Array.isArray(parsed.items)) {
-              structuredRows = parsed.items;
+              structuredRows = extractFromArray(parsed.items as Array<Record<string, unknown>>);
             }
           } catch {
             // ignore invalid json

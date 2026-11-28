@@ -638,11 +638,40 @@ export async function transcribeAudioWithWhisperInBrowser(
 }
 
 /**
+ * Suy luận Part chuẩn của đề thi TOEIC 100 câu theo số thứ tự câu (1-based):
+ * Câu 1–6: Part 1 | Câu 7–31: Part 2 | Câu 32–70: Part 3 | Câu 71+: Part 4
+ */
+export function inferToeicPartByQuestionNumber(qNum1Based: number): DictationQuestion['part'] {
+  if (qNum1Based <= 6) return 'Part 1';
+  if (qNum1Based <= 31) return 'Part 2';
+  if (qNum1Based <= 70) return 'Part 3';
+  return 'Part 4';
+}
+
+export function resolveQuestionPart(
+  rawPart: string | undefined,
+  idxZeroBased: number,
+  totalCount: number,
+  defaultPart: DictationQuestion['part'] | 'ALL'
+): DictationQuestion['part'] {
+  const cleaned = (rawPart || '').trim().toUpperCase();
+  if (cleaned === 'PART 1' || cleaned === 'PART_1' || cleaned === 'P1' || cleaned === '1') return 'Part 1';
+  if (cleaned === 'PART 2' || cleaned === 'PART_2' || cleaned === 'P2' || cleaned === '2') return 'Part 2';
+  if (cleaned === 'PART 3' || cleaned === 'PART_3' || cleaned === 'P3' || cleaned === '3') return 'Part 3';
+  if (cleaned === 'PART 4' || cleaned === 'PART_4' || cleaned === 'P4' || cleaned === '4') return 'Part 4';
+
+  if (defaultPart === 'ALL' || totalCount >= 45) {
+    return inferToeicPartByQuestionNumber(idxZeroBased + 1);
+  }
+  return defaultPart;
+}
+
+/**
  * Phân tích văn bản dán nhanh (Quick Paste từ Word / PDF / Bảng Excel TSV) thành danh sách câu hỏi Listening
  */
 export function parseQuickPastedListeningQuestions(
   rawText: string,
-  part: DictationQuestion['part'],
+  part: DictationQuestion['part'] | 'ALL',
   isDictation: boolean
 ): DictationQuestion[] {
   const trimmed = rawText.trim();
@@ -656,16 +685,24 @@ export function parseQuickPastedListeningQuestions(
     // Kiểm tra xem dòng đầu có phải dòng tiêu đề không
     const firstRowLower = rows[0].map((c) => c.toLowerCase());
     const hasHeader = firstRowLower.some((c) =>
-      ['transcript', 'question', 'audiourl', 'optiona', 'correctanswer', 'lời thoại', 'câu hỏi', 'đáp án'].includes(c)
+      ['part', 'phần', 'transcript', 'question', 'audiourl', 'optiona', 'correctanswer', 'lời thoại', 'câu hỏi', 'đáp án'].includes(c)
     );
+    const hasPartCol = hasHeader && (firstRowLower[0] === 'part' || firstRowLower[0] === 'phần' || firstRowLower[0] === 'phần thi');
     const dataRows = hasHeader ? rows.slice(1) : rows;
     if (dataRows.length > 0) {
-      return dataRows.map((cols, idx): DictationQuestion => {
+      return dataRows.map((rawCols, idx): DictationQuestion => {
+        const rowPart = resolveQuestionPart(
+          hasPartCol ? rawCols[0] : undefined,
+          idx,
+          dataRows.length,
+          part
+        );
+        const cols = hasPartCol ? rawCols.slice(1) : rawCols;
         if (isDictation) {
           // Cột cho Dictation: [Transcript, Bản dịch TV, AudioUrl?, ImageUrl?]
           return {
             id: idx + 1,
-            part,
+            part: rowPart,
             fullTranscript: cols[0] || '',
             vietnameseTranslation: cols[1] || '',
             audioUrl: cols[2] || '',
@@ -689,7 +726,7 @@ export function parseQuickPastedListeningQuestions(
           cols[7] || `(${optA ? 'A' : ''}) ${optA} (B) ${optB} (C) ${optC}${optD ? ` (D) ${optD}` : ''}`.trim();
         return {
           id: idx + 1,
-          part,
+          part: rowPart,
           question: qText,
           options: { A: optA, B: optB, C: optC, D: optD },
           optionTranslations: { A: '', B: '', C: '', D: '' },
@@ -755,9 +792,10 @@ export function parseQuickPastedListeningQuestions(
     }
 
     const hasOpts = Boolean(opts.A || opts.B || opts.C || opts.D);
+    const resolvedBlockPart = resolveQuestionPart(undefined, idx, effectiveBlocks.length, part);
     return {
       id: idx + 1,
-      part,
+      part: resolvedBlockPart,
       audioUrl: '',
       question: isDictation && !hasOpts ? undefined : questionText,
       options: isDictation && !hasOpts ? undefined : opts,
@@ -776,7 +814,7 @@ export function parseQuickPastedListeningQuestions(
  */
 export function mapStructuredRowsToQuestions(
   rows: Array<Record<string, unknown>>,
-  part: DictationQuestion['part'],
+  part: DictationQuestion['part'] | 'ALL',
   isDictation: boolean
 ): DictationQuestion[] {
   return rows.map((row, idx) => {
@@ -789,6 +827,13 @@ export function mapStructuredRowsToQuestions(
       }
       return '';
     };
+
+    const rowPart = resolveQuestionPart(
+      getStr('part', 'phan', 'phanThi'),
+      idx,
+      rows.length,
+      part
+    );
 
     const rawOptions = row.options as Record<string, string> | undefined;
     const optA = rawOptions?.A || getStr('optionA', 'A', 'dapAnA');
@@ -810,7 +855,7 @@ export function mapStructuredRowsToQuestions(
     const rawOptTrans = row.optionTranslations as Record<string, string> | undefined;
     return {
       id: idx + 1,
-      part,
+      part: rowPart,
       audioUrl: getStr('audioUrl', 'audio'),
       imageUrl: getStr('imageUrl', 'image'),
       question: getStr('question', 'questionText', 'cauHoi'),

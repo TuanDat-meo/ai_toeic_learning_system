@@ -38,14 +38,16 @@ import {
   parseQuickPastedListeningQuestions,
   mapStructuredRowsToQuestions,
   buildSampleExcelXlsxBlob,
+  inferToeicPartByQuestionNumber,
 } from "@/lib/api/listening";
 
 interface SmartMediaAssistantProps {
-  part: "Part 1" | "Part 2" | "Part 3" | "Part 4";
+  part: "ALL" | "Part 1" | "Part 2" | "Part 3" | "Part 4";
   defaultFolderSlug?: string;
   questionsList: DictationQuestion[];
   setQuestionsList: React.Dispatch<React.SetStateAction<DictationQuestion[]>>;
   onTotalQuestionsChange?: (count: number) => void;
+  onAutoDetectMultiPart?: () => void;
   isDictation?: boolean;
   activeIdx?: number;
 }
@@ -56,6 +58,7 @@ const SmartListeningMediaAssistant: React.FC<SmartMediaAssistantProps> = ({
   questionsList,
   setQuestionsList,
   onTotalQuestionsChange,
+  onAutoDetectMultiPart,
   isDictation = false,
   activeIdx = 0,
 }) => {
@@ -71,11 +74,13 @@ const SmartListeningMediaAssistant: React.FC<SmartMediaAssistantProps> = ({
   const effectiveGroupSize = !isDictation && isPart34 && groupThreeForPart34 ? 3 : 1;
   const safeCurrentIdx = Math.min(activeIdx, Math.max(0, questionsList.length - 1));
 
-  const createBlankQuestion = (id: number): DictationQuestion =>
-    isDictation
+  const createBlankQuestion = (id: number): DictationQuestion => {
+    const resolvedPart: DictationQuestion["part"] =
+      part === "ALL" ? inferToeicPartByQuestionNumber(id) : part;
+    return isDictation
       ? {
           id,
-          part,
+          part: resolvedPart,
           audioUrl: "",
           fullTranscript: "",
           vietnameseTranslation: "",
@@ -83,7 +88,7 @@ const SmartListeningMediaAssistant: React.FC<SmartMediaAssistantProps> = ({
         }
       : {
           id,
-          part,
+          part: resolvedPart,
           audioUrl: "",
           fullTranscript: "",
           vietnameseTranslation: "",
@@ -94,19 +99,21 @@ const SmartListeningMediaAssistant: React.FC<SmartMediaAssistantProps> = ({
           explanation: "",
           trapNote: "",
         };
+  };
 
   // Trích xuất chỉ số câu (0-based) hoặc khoảng câu từ tên file (VD: q1.mp3 -> [0], g62_64.jpg -> [61,62,63], c1.mp3 -> cụm 1)
   const extractTargetIndices = (fileName: string, totalExisting: number, fallbackIdx: number): number[] => {
     const base = fileName.replace(/\.[^.]+$/, "").toLowerCase();
+    const isFullTestMode = part === "ALL" || totalExisting > 40;
     // Dạng g62_64 hoặc 32-34
     const rangeMatch = base.match(/(?:q|g|c|cau|_|-|^)(\d{1,3})[_-](\d{1,3})$/i);
     if (rangeMatch) {
       const startNum = Number(rangeMatch[1]);
       const endNum = Number(rangeMatch[2]);
       if (startNum >= 1 && endNum >= startNum && endNum - startNum <= 5) {
-        const offset = startNum > 100 ? 100 : startNum >= 71 && part === "Part 4" ? 70 : startNum >= 32 && part === "Part 3" ? 31 : startNum >= 7 && part === "Part 2" ? 6 : 0;
-        const normalizedStart = totalExisting <= 40 && offset > 0 ? startNum - offset : startNum;
-        const normalizedEnd = totalExisting <= 40 && offset > 0 ? endNum - offset : endNum;
+        const offset = startNum > 100 ? 100 : !isFullTestMode && startNum >= 71 && part === "Part 4" ? 70 : !isFullTestMode && startNum >= 32 && part === "Part 3" ? 31 : !isFullTestMode && startNum >= 7 && part === "Part 2" ? 6 : 0;
+        const normalizedStart = !isFullTestMode && offset > 0 ? startNum - offset : startNum;
+        const normalizedEnd = !isFullTestMode && offset > 0 ? endNum - offset : endNum;
         const indices: number[] = [];
         for (let n = normalizedStart; n <= normalizedEnd; n++) {
           if (n >= 1) indices.push(n - 1);
@@ -115,11 +122,32 @@ const SmartListeningMediaAssistant: React.FC<SmartMediaAssistantProps> = ({
       }
     }
 
-    // Dạng c1..c13 hoặc talk1..talk10 (nhóm hội thoại / bài nói)
-    const convMatch = base.match(/(?:^|[_-])(?:c|conv|talk|group)(\d{1,2})$/i);
+    // Dạng talk1..talk10 hoặc p4_t1..p4_t10 (bài nói Part 4 -> câu 71..100 khi ở chế độ Cả đề)
+    const talkMatch = base.match(/(?:^|[_-])(?:talk|p4_t)(\d{1,2})$/i);
+    if (talkMatch) {
+      const groupNum = Number(talkMatch[1]);
+      if (groupNum >= 1) {
+        if (isFullTestMode) {
+          const baseIdx = 70 + (groupNum - 1) * 3;
+          return [baseIdx, baseIdx + 1, baseIdx + 2];
+        }
+        if (effectiveGroupSize === 3) {
+          const baseIdx = (groupNum - 1) * 3;
+          return [baseIdx, baseIdx + 1, baseIdx + 2];
+        }
+        return [groupNum - 1];
+      }
+    }
+
+    // Dạng c1..c13 hoặc conv1..conv13 (hội thoại Part 3 -> câu 32..70 khi ở chế độ Cả đề)
+    const convMatch = base.match(/(?:^|[_-])(?:c|conv|group)(\d{1,2})$/i);
     if (convMatch) {
       const groupNum = Number(convMatch[1]);
       if (groupNum >= 1) {
+        if (isFullTestMode) {
+          const baseIdx = 31 + (groupNum - 1) * 3;
+          return [baseIdx, baseIdx + 1, baseIdx + 2];
+        }
         if (effectiveGroupSize === 3) {
           const baseIdx = (groupNum - 1) * 3;
           return [baseIdx, baseIdx + 1, baseIdx + 2];
@@ -205,8 +233,19 @@ const SmartListeningMediaAssistant: React.FC<SmartMediaAssistantProps> = ({
           });
         });
 
-        const reindexed = next.map((q, i) => ({ ...q, id: i + 1 }));
+        const reindexed = next.map((q, i) => ({
+          ...q,
+          id: i + 1,
+          part:
+            part === "ALL" || next.length >= 45
+              ? q.part || inferToeicPartByQuestionNumber(i + 1)
+              : q.part || part,
+        }));
         updatedCount = reindexed.length;
+        const distinctParts = new Set(reindexed.map((q) => q.part));
+        if (distinctParts.size > 1 || reindexed.length >= 45) {
+          onAutoDetectMultiPart?.();
+        }
         return reindexed;
       });
 
@@ -345,6 +384,10 @@ const SmartListeningMediaAssistant: React.FC<SmartMediaAssistantProps> = ({
       if (finalCount > 0) {
         onTotalQuestionsChange?.(finalCount);
       }
+      const distinctImportedParts = new Set(baseQuestions.map((q) => q.part));
+      if (distinctImportedParts.size > 1 || finalCount >= 45) {
+        onAutoDetectMultiPart?.();
+      }
       setStatusMessage({
         type: "ok",
         text:
@@ -362,11 +405,12 @@ const SmartListeningMediaAssistant: React.FC<SmartMediaAssistantProps> = ({
     }
   };
 
-  // Tải file Excel (.xlsx) mẫu ngay tại modal
+  // Tải file Excel (.xlsx) mẫu ngay tại modal (có sẵn cột part riêng cho từng câu hỏi)
   const handleDownloadListeningExcelSample = () => {
     const headers = isDictation
-      ? ["transcript", "vietnameseTranslation", "audioUrl", "imageUrl"]
+      ? ["part", "transcript", "vietnameseTranslation", "audioUrl", "imageUrl"]
       : [
+          "part",
           "question",
           "optionA",
           "optionB",
@@ -382,12 +426,14 @@ const SmartListeningMediaAssistant: React.FC<SmartMediaAssistantProps> = ({
         ];
     const sampleRow = isDictation
       ? [
+          "Part 1",
           "Some workers are setting up a conference room for the annual shareholders meeting.",
           "Một số công nhân đang sắp xếp phòng hội thảo cho cuộc họp cổ đông thường niên.",
           "/ets_2024_lc/test_1/q1.mp3",
           "/ets_2024_lc/test_1/q1.jpg",
         ]
       : [
+          "Part 1",
           "Look at the picture marked number 1 in your test book.",
           "She's eating in a picnic area.",
           "She's waiting in line at a food truck.",
@@ -419,6 +465,10 @@ const SmartListeningMediaAssistant: React.FC<SmartMediaAssistantProps> = ({
         text: "Không tìm thấy nội dung câu hỏi hợp lệ trong đoạn văn bản đã dán.",
       });
       return;
+    }
+    const distinctParts = new Set(parsed.map((q) => q.part));
+    if (distinctParts.size > 1 || parsed.length >= 45) {
+      onAutoDetectMultiPart?.();
     }
     setQuestionsList((prev) => {
       // Giữ lại audioUrl / imageUrl đã upload trước đó nếu có
@@ -474,8 +524,9 @@ const SmartListeningMediaAssistant: React.FC<SmartMediaAssistantProps> = ({
 
       // TẦNG 2: Gọi AI Biên tập sư TOEIC (Ollama / Dịch tự động) để dịch tiếng Việt, tách đáp án A/B/C/D và viết giải thích + bẫy
       setAiProgressText("AI Biên tập sư đang dịch tiếng Việt, tách đáp án & phân tích bẫy TOEIC...");
+      const effectiveQPart = targetQ.part || (part === "ALL" ? inferToeicPartByQuestionNumber(safeCurrentIdx + 1) : part);
       const aiEdit = await requestAiListeningAssist({
-        part,
+        part: effectiveQPart,
         transcript: transcriptText,
         question: targetQ.question,
         options: targetQ.options,
@@ -1103,8 +1154,8 @@ interface DictationFormModalProps {
   setDictationFormTranslation: (val: string) => void;
   dictationFormTestNum: number;
   setDictationFormTestNum: (val: number) => void;
-  dictationFormPart: "Part 1" | "Part 2" | "Part 3" | "Part 4";
-  setDictationFormPart: (val: "Part 1" | "Part 2" | "Part 3" | "Part 4") => void;
+  dictationFormPart: "ALL" | "Part 1" | "Part 2" | "Part 3" | "Part 4";
+  setDictationFormPart: (val: "ALL" | "Part 1" | "Part 2" | "Part 3" | "Part 4") => void;
   dictationFormYear: string;
   setDictationFormYear: (val: string) => void;
   dictationFormQuestions: number;
@@ -1146,30 +1197,41 @@ export const DictationFormModal: React.FC<DictationFormModalProps> = ({
   const showCustomSourceInput = customSourceMode || (!isPresetSource && Boolean(dictationFormYear));
 
   const safeIdx = Math.min(activeIdx, Math.max(0, dictationQuestionsList.length - 1));
+  const defaultNewQPart: DictationQuestion["part"] =
+    dictationFormPart === "ALL" ? inferToeicPartByQuestionNumber(safeIdx + 1) : dictationFormPart;
   const currentQ: DictationQuestion = dictationQuestionsList[safeIdx] || {
     id: 1,
-    part: dictationFormPart,
+    part: defaultNewQPart,
     audioUrl: "",
     fullTranscript: "",
     vietnameseTranslation: "",
     explanation: "",
   };
+  const currentQPart: DictationQuestion["part"] =
+    dictationFormPart === "ALL"
+      ? currentQ.part || inferToeicPartByQuestionNumber(safeIdx + 1)
+      : dictationFormPart;
+  const hasMultiplePartsInList = new Set(dictationQuestionsList.map((q) => q.part)).size > 1;
+  const isMultiPartMode = dictationFormPart === "ALL" || hasMultiplePartsInList;
 
   const updateCurrentQuestion = (patch: Partial<DictationQuestion>) => {
     setDictationQuestionsList((prev) => {
       if (prev.length === 0) {
-        return [{ id: 1, part: dictationFormPart, audioUrl: "", fullTranscript: "", vietnameseTranslation: "", explanation: "", ...patch }];
+        return [{ id: 1, part: defaultNewQPart, audioUrl: "", fullTranscript: "", vietnameseTranslation: "", explanation: "", ...patch }];
       }
       return prev.map((item, idx) => (idx === safeIdx ? { ...item, ...patch } : item));
     });
   };
 
   const handleAddQuestion = () => {
+    const nextIdx1Based = dictationQuestionsList.length + 1;
+    const nextPart: DictationQuestion["part"] =
+      dictationFormPart === "ALL" ? inferToeicPartByQuestionNumber(nextIdx1Based) : dictationFormPart;
     const nextList: DictationQuestion[] = [
       ...dictationQuestionsList,
       {
-        id: dictationQuestionsList.length + 1,
-        part: dictationFormPart,
+        id: nextIdx1Based,
+        part: nextPart,
         audioUrl: currentQ.audioUrl || "",
         fullTranscript: "",
         vietnameseTranslation: "",
@@ -1316,9 +1378,25 @@ export const DictationFormModal: React.FC<DictationFormModalProps> = ({
               <label className="block text-slate-700 font-bold mb-1">Phần thi</label>
               <select
                 value={dictationFormPart}
-                onChange={(e) => setDictationFormPart(e.target.value as "Part 1" | "Part 2" | "Part 3" | "Part 4")}
+                onChange={(e) => {
+                  const nextVal = e.target.value as "ALL" | "Part 1" | "Part 2" | "Part 3" | "Part 4";
+                  setDictationFormPart(nextVal);
+                  if (nextVal === "ALL") {
+                    setDictationQuestionsList((prev) =>
+                      prev.map((q, idx) => ({
+                        ...q,
+                        part: q.part || inferToeicPartByQuestionNumber(idx + 1),
+                      }))
+                    );
+                  } else {
+                    setDictationQuestionsList((prev) => prev.map((q) => ({ ...q, part: nextVal })));
+                  }
+                }}
                 className="w-full px-2.5 py-2 rounded-xl border border-slate-200 text-xs font-medium focus:outline-hidden focus:border-blue-500 bg-white"
               >
+                {!editingDictationCard && (
+                  <option value="ALL">📚 Cả đề (Part 1–4 · Tự tách)</option>
+                )}
                 <option value="Part 1">Part 1 (Tranh)</option>
                 <option value="Part 2">Part 2 (Hỏi đáp)</option>
                 <option value="Part 3">Part 3 (Hội thoại)</option>
@@ -1382,16 +1460,52 @@ export const DictationFormModal: React.FC<DictationFormModalProps> = ({
             questionsList={dictationQuestionsList}
             setQuestionsList={setDictationQuestionsList}
             onTotalQuestionsChange={setDictationFormQuestions}
+            onAutoDetectMultiPart={() => {
+              if (!editingDictationCard) setDictationFormPart("ALL");
+            }}
             isDictation={true}
             activeIdx={safeIdx}
           />
 
+          {isMultiPartMode && !editingDictationCard && (
+            <div className="rounded-xl border border-indigo-200 bg-indigo-50/70 px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
+              <div className="text-indigo-900 font-medium">
+                <span className="font-bold">📚 Chế độ Cả đề (Tự động tách từng Part khi Lưu): </span>
+                {(["Part 1", "Part 2", "Part 3", "Part 4"] as const)
+                  .map((p) => {
+                    const cnt = dictationQuestionsList.filter(
+                      (q, i) => (q.part || inferToeicPartByQuestionNumber(i + 1)) === p
+                    ).length;
+                    return `${p}: ${cnt} câu`;
+                  })
+                  .join(" • ")}
+              </div>
+              <button
+                type="button"
+                onClick={() =>
+                  setDictationQuestionsList((prev) =>
+                    prev.map((q, idx) => ({ ...q, part: inferToeicPartByQuestionNumber(idx + 1) }))
+                  )
+                }
+                className="px-2.5 py-1 rounded-lg bg-white hover:bg-indigo-100 text-indigo-700 border border-indigo-300 text-[11px] font-bold cursor-pointer transition"
+                title="Gán tự động Câu 1–6: Part 1, Câu 7–31: Part 2, Câu 32–70: Part 3, Câu 71+: Part 4"
+              >
+                ⚡ Tự gán chuẩn 100 câu TOEIC (1–6 · 7–31 · 32–70 · 71+)
+              </button>
+            </div>
+          )}
+
           {/* DANH SÁCH CÂU HỎI TRONG BÀI CHÉP CHÍNH TẢ */}
           <div className="rounded-2xl border border-slate-200 bg-slate-50 p-4 space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-slate-200">
-              <div className="flex items-center gap-1.5 flex-wrap">
+              <div className="flex items-center gap-1.5 flex-wrap max-h-36 overflow-y-auto pr-1">
                 {dictationQuestionsList.map((qItem, idx) => {
                   const isReady = Boolean(qItem.audioUrl?.trim() && qItem.fullTranscript?.trim());
+                  const qShortPart = (
+                    dictationFormPart === "ALL"
+                      ? qItem.part || inferToeicPartByQuestionNumber(idx + 1)
+                      : dictationFormPart
+                  ).replace("Part ", "P");
                   return (
                     <button
                       key={idx}
@@ -1404,6 +1518,15 @@ export const DictationFormModal: React.FC<DictationFormModalProps> = ({
                       }`}
                     >
                       <span>Câu {idx + 1}</span>
+                      {isMultiPartMode && (
+                        <span
+                          className={`text-[10px] px-1 rounded ${
+                            idx === safeIdx ? "bg-blue-500 text-white" : "bg-slate-100 text-slate-500"
+                          }`}
+                        >
+                          {qShortPart}
+                        </span>
+                      )}
                       {isReady && <CheckCircle2 className={`w-3 h-3 ${idx === safeIdx ? "text-emerald-200" : "text-emerald-600"}`} />}
                     </button>
                   );
@@ -1428,14 +1551,35 @@ export const DictationFormModal: React.FC<DictationFormModalProps> = ({
               </div>
 
               {dictationQuestionsList.length > 1 && (
-                <button
-                  type="button"
-                  onClick={() => handleRemoveQuestion(safeIdx)}
-                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-600 border border-rose-200 text-xs font-bold transition cursor-pointer"
-                >
-                  <Trash2 className="w-3.5 h-3.5" />
-                  <span>Xóa câu {safeIdx + 1}</span>
-                </button>
+                <div className="flex items-center gap-2">
+                  {isMultiPartMode && (
+                    <div className="inline-flex items-center gap-1 bg-white px-2 py-1 rounded-lg border border-slate-200">
+                      <span className="text-[11px] font-semibold text-slate-500">Phần của Câu {safeIdx + 1}:</span>
+                      <select
+                        value={currentQPart}
+                        onChange={(e) =>
+                          updateCurrentQuestion({
+                            part: e.target.value as DictationQuestion["part"],
+                          })
+                        }
+                        className="text-xs font-bold text-blue-700 bg-transparent focus:outline-hidden cursor-pointer"
+                      >
+                        <option value="Part 1">Part 1</option>
+                        <option value="Part 2">Part 2</option>
+                        <option value="Part 3">Part 3</option>
+                        <option value="Part 4">Part 4</option>
+                      </select>
+                    </div>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => handleRemoveQuestion(safeIdx)}
+                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-600 border border-rose-200 text-xs font-bold transition cursor-pointer"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                    <span>Xóa câu {safeIdx + 1}</span>
+                  </button>
+                </div>
               )}
             </div>
 
@@ -1571,14 +1715,14 @@ export const DictationFormModal: React.FC<DictationFormModalProps> = ({
                     }
                     className="px-2.5 py-1 rounded-lg border border-emerald-300 bg-emerald-50 text-emerald-800 text-xs font-bold focus:outline-hidden"
                   >
-                    {(dictationFormPart === "Part 2" ? ["A", "B", "C"] : ["A", "B", "C", "D"]).map((ans) => (
+                    {(currentQPart === "Part 2" ? ["A", "B", "C"] : ["A", "B", "C", "D"]).map((ans) => (
                       <option key={ans} value={ans}>{ans}</option>
                     ))}
                   </select>
                 </div>
               </div>
 
-              {(dictationFormPart === "Part 3" || dictationFormPart === "Part 4") && (
+              {(currentQPart === "Part 3" || currentQPart === "Part 4") && (
                 <input
                   type="text"
                   placeholder="Câu dẫn câu hỏi (Part 3 / Part 4), VD: What is the conversation mainly about?"
@@ -1589,7 +1733,7 @@ export const DictationFormModal: React.FC<DictationFormModalProps> = ({
               )}
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                {((dictationFormPart === "Part 2" ? ["A", "B", "C"] : ["A", "B", "C", "D"]) as readonly ("A" | "B" | "C" | "D")[]).map((key) => (
+                {((currentQPart === "Part 2" ? ["A", "B", "C"] : ["A", "B", "C", "D"]) as readonly ("A" | "B" | "C" | "D")[]).map((key) => (
                   <div key={key} className="space-y-1 bg-slate-50/70 p-2 rounded-xl border border-slate-200/80">
                     <div className="flex items-center justify-between">
                       <span className="text-[11px] font-bold text-slate-700">Phương án {key}</span>
