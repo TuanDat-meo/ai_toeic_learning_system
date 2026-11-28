@@ -37,7 +37,7 @@ import com.toeic.ai.toeic_api.questionbank.QuestionBankService;
 @Service
 public class ContentImportService {
     private static final long MAX_FILE_SIZE = 256L * 1024 * 1024;
-    private static final int PREVIEW_LIMIT = 100;
+    private static final int PREVIEW_LIMIT = 20;
 
     private final JdbcTemplate jdbcTemplate;
     private final NamedParameterJdbcTemplate namedParameterJdbcTemplate;
@@ -171,6 +171,14 @@ public class ContentImportService {
     @Transactional
     public BatchDetails previewExtractedText(ContentType type, String fileName, String text, UUID uploadedBy,
             String vocabularySetId, String vocabularySetName, String releaseAt) {
+        return previewExtractedText(type, fileName, text, uploadedBy, vocabularySetId, vocabularySetName,
+                releaseAt, null, Map.of());
+    }
+
+    @Transactional
+    public BatchDetails previewExtractedText(ContentType type, String fileName, String text, UUID uploadedBy,
+            String vocabularySetId, String vocabularySetName, String releaseAt,
+            String recognitionInstructions, Map<String, String> vocabularyFieldMapping) {
         if (type == null) {
             throw new IllegalArgumentException("Chọn loại nội dung cần nhập.");
         }
@@ -178,7 +186,7 @@ public class ContentImportService {
             throw new IllegalArgumentException("Văn bản trích xuất rỗng.");
         }
         List<Map<String, Object>> recognizedItems = recognizer != null
-                ? recognizer.recognize(type, text) : List.of();
+                ? recognizer.recognize(type, text, recognitionInstructions, vocabularyFieldMapping) : List.of();
         if (recognizedItems.isEmpty()) {
             throw new IllegalArgumentException("Không thể nhận diện nội dung " + type + " từ văn bản trích xuất.");
         }
@@ -225,19 +233,16 @@ public class ContentImportService {
         List<ParsedImportRow> targetedRows = new ArrayList<>(rows.size());
         for (ParsedImportRow row : rows) {
             ObjectNode data = row.data().deepCopy();
-            boolean hasTarget = hasText(data, "setId") || hasText(data, "set_id")
-                    || hasText(data, "topic") || hasText(data, "category") || hasText(data, "setName");
-            if (!hasTarget) {
-                if (!targetId.isEmpty()) {
-                    data.put("setId", targetId);
-                    data.put("setName", existingSetName);
-                } else if (!targetName.isEmpty()) {
-                    data.put("setId", generatedSetId);
-                    data.put("setName", targetName);
-                } else {
-                    throw new IllegalArgumentException("Dòng " + row.rowNumber()
-                            + " chưa có setId/topic. Hãy chọn bộ từ vựng có sẵn hoặc nhập tên bộ mới.");
-                }
+            if (!targetId.isEmpty()) {
+                data.put("setId", targetId);
+                data.put("setName", existingSetName);
+            } else if (!targetName.isEmpty()) {
+                data.put("setId", generatedSetId);
+                data.put("setName", targetName);
+            } else if (!hasText(data, "setId") && !hasText(data, "set_id")
+                    && !hasText(data, "topic") && !hasText(data, "category")) {
+                throw new IllegalArgumentException("Dòng " + row.rowNumber()
+                        + " chưa có setId/topic. Hãy chọn bộ từ vựng có sẵn hoặc nhập tên bộ mới.");
             }
             targetedRows.add(new ParsedImportRow(row.rowNumber(), data));
         }
@@ -264,6 +269,7 @@ public class ContentImportService {
         for (ParsedImportRow row : rows) {
             ContentPayloadValidator.ValidationResult result = validator.validate(type, row.data());
             List<String> errors = new ArrayList<>(result.errors());
+            appendRecognitionIssue(row.data(), errors);
             if (errors.isEmpty()) {
                 dedupeKeys.add(result.dedupeKey());
                 if (type == ContentType.MOCK_TEST) {
@@ -292,7 +298,7 @@ public class ContentImportService {
         UUID sourceId = UUID.randomUUID();
         jdbcTemplate.update(
                 "INSERT INTO content_sources (id, name, type, reference) VALUES (?, ?, ?, ?)",
-                sourceId, fileName, sourceType, "Content import");
+                sourceId, truncateByCodePoints(fileName, 255), sourceType, "Content import");
         UUID batchId = UUID.randomUUID();
         jdbcTemplate.update(
                 "INSERT INTO import_batches (id, source_id, file_name, total_records, success_count, "
@@ -342,8 +348,35 @@ public class ContentImportService {
 
     @Transactional(readOnly = true)
     public BatchDetails getBatch(UUID batchId, int requestedOffset, int requestedLimit) {
+        return getBatch(batchId, requestedOffset, requestedLimit, null, null);
+    }
+
+    @Transactional(readOnly = true)
+    public BatchDetails getBatch(UUID batchId, int requestedOffset, int requestedLimit,
+            String requestedStatus, String requestedSearch) {
+        return getBatch(batchId, requestedOffset, requestedLimit, requestedStatus, requestedSearch, null);
+    }
+
+    @Transactional(readOnly = true)
+    public BatchDetails getBatch(UUID batchId, int requestedOffset, int requestedLimit,
+            String requestedStatus, String requestedSearch, String requestedCategory) {
         int offset = Math.max(0, Math.min(requestedOffset, ImportFileParser.MAX_ROWS));
         int limit = Math.max(1, Math.min(requestedLimit, PREVIEW_LIMIT));
+        String category = requestedCategory == null || requestedCategory.isBlank()
+                || "ALL".equalsIgnoreCase(requestedCategory.trim())
+                ? null : requestedCategory.trim().toUpperCase(Locale.ROOT);
+        if (category != null && !Set.of("MISSING_FIELDS", "UNCERTAIN",
+                "AUTO_FILLED_VALID", "AUTO_FILLED_INVALID").contains(category)) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Bộ lọc phân loại không hợp lệ.");
+        }
+        String status = category != null ? null : requestedStatus == null || requestedStatus.isBlank()
+                || "ALL".equalsIgnoreCase(requestedStatus.trim())
+                ? null : requestedStatus.trim().toUpperCase(Locale.ROOT);
+        if (status != null && !Set.of("VALID", "INVALID", "DUPLICATE", "PUBLISHED", "DELETED").contains(status)) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Bộ lọc trạng thái không hợp lệ.");
+        }
+        String search = requestedSearch == null || requestedSearch.isBlank()
+                ? null : "%" + escapeLike(requestedSearch.trim().toLowerCase(Locale.ROOT)) + "%";
         BatchSummary summary;
         try {
             summary = jdbcTemplate.queryForObject(batchSummarySql()
@@ -352,16 +385,243 @@ public class ContentImportService {
         } catch (EmptyResultDataAccessException exception) {
             throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Không tìm thấy lô nhập.");
         }
+        StringBuilder filterSql = new StringBuilder(" WHERE item.import_batch_id = ?");
+        List<Object> filterParameters = new ArrayList<>();
+        filterParameters.add(batchId);
+        if (category != null) {
+            switch (category) {
+                case "MISSING_FIELDS" -> filterSql.append("""
+                         AND item.status = 'INVALID'
+                         AND EXISTS (
+                             SELECT 1
+                             FROM jsonb_array_elements_text(
+                                 CASE WHEN jsonb_typeof(item.validation_errors) = 'array'
+                                     THEN item.validation_errors ELSE '[]'::jsonb END
+                             ) AS error(value)
+                             WHERE error.value ~* '(thiếu trường|thiếu dữ liệu|cần có|bắt buộc|required|missing required)'
+                         )
+                        """);
+                case "UNCERTAIN" -> filterSql.append("""
+                         AND item.status = 'INVALID'
+                         AND NOT EXISTS (
+                             SELECT 1
+                             FROM jsonb_array_elements_text(
+                                 CASE WHEN jsonb_typeof(item.validation_errors) = 'array'
+                                     THEN item.validation_errors ELSE '[]'::jsonb END
+                             ) AS error(value)
+                             WHERE error.value ~* '(thiếu trường|thiếu dữ liệu|cần có|bắt buộc|required|missing required)'
+                         )
+                        """);
+                case "AUTO_FILLED_VALID" -> filterSql.append("""
+                         AND item.status = 'VALID'
+                         AND item.raw_data ->> '_dictionaryAutoFilled' = 'true'
+                        """);
+                case "AUTO_FILLED_INVALID" -> filterSql.append("""
+                         AND item.status = 'INVALID'
+                         AND item.raw_data ->> '_dictionaryAutoFilled' = 'true'
+                        """);
+                default -> throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                        "Bộ lọc phân loại không hợp lệ.");
+            }
+        }
+        if (status != null) {
+            filterSql.append(" AND item.status = ?");
+            filterParameters.add(status);
+        }
+        if (search != null) {
+            filterSql.append("""
+                     AND (item.normalized_data::text ILIKE ? ESCAPE '!'
+                          OR item.raw_data::text ILIKE ? ESCAPE '!'
+                          OR item.validation_errors::text ILIKE ? ESCAPE '!'
+                          OR item.row_number::text ILIKE ? ESCAPE '!')
+                    """);
+            filterParameters.add(search);
+            filterParameters.add(search);
+            filterParameters.add(search);
+            filterParameters.add(search);
+        }
+        filterSql.append(' ');
+        Long matchingRecords = jdbcTemplate.queryForObject(
+                "SELECT count(*) FROM import_items item" + filterSql, Long.class, filterParameters.toArray());
+        List<Object> itemParameters = new ArrayList<>(filterParameters);
+        itemParameters.add(limit);
+        itemParameters.add(offset);
         List<PreviewItem> items = jdbcTemplate.query(
-                "SELECT id, row_number, status, raw_data, normalized_data, validation_errors, duplicate_of_content_id, duplicate_resolution "
-                        + "FROM import_items WHERE import_batch_id = ? ORDER BY row_number LIMIT ? OFFSET ?",
+                """
+                SELECT item.id, item.row_number, item.status, item.raw_data, item.normalized_data,
+                       item.validation_errors, item.duplicate_of_content_id, item.duplicate_resolution,
+                       COALESCE(published.title, batch_duplicate.title) AS duplicate_of_title,
+                       COALESCE(published.payload_json, batch_duplicate.normalized_data) AS duplicate_of_data,
+                       batch_duplicate.row_number AS duplicate_of_row_number,
+                       CASE WHEN published.id IS NOT NULL THEN 'PUBLISHED'
+                            WHEN batch_duplicate.id IS NOT NULL THEN 'BATCH'
+                            ELSE NULL END AS duplicate_source
+                FROM import_items item
+                LEFT JOIN imported_content published ON published.id = item.duplicate_of_content_id
+                LEFT JOIN LATERAL (
+                    SELECT source.id, source.row_number, source.title, source.normalized_data
+                    FROM import_items source
+                    WHERE source.import_batch_id = item.import_batch_id
+                      AND source.id <> item.id
+                      AND source.dedupe_key = item.dedupe_key
+                      AND source.row_number < item.row_number
+                      AND source.status IN ('VALID', 'PUBLISHED')
+                    ORDER BY source.row_number
+                    LIMIT 1
+                ) batch_duplicate ON item.duplicate_of_content_id IS NULL
+                """ + filterSql + """
+                ORDER BY item.row_number
+                LIMIT ? OFFSET ?
+                """,
                 (rs, rowNum) -> new PreviewItem(rs.getObject("id", UUID.class), rs.getInt("row_number"),
                         rs.getString("status"), readJsonObject(rs.getString("raw_data")),
                         readJsonObject(rs.getString("normalized_data")),
                         readStringList(rs.getString("validation_errors")),
-                        rs.getObject("duplicate_of_content_id", UUID.class), rs.getString("duplicate_resolution")),
-                batchId, limit, offset);
-        return new BatchDetails(summary, items, offset, limit, summary.totalRecords() > offset + items.size());
+                        rs.getObject("duplicate_of_content_id", UUID.class),
+                        rs.getString("duplicate_of_title"),
+                        readJsonObject(rs.getString("duplicate_of_data")),
+                        (Integer) rs.getObject("duplicate_of_row_number"),
+                        rs.getString("duplicate_source"), rs.getString("duplicate_resolution")),
+                itemParameters.toArray());
+        long totalMatchingRecords = matchingRecords == null ? 0 : matchingRecords;
+        StringBuilder countScopeSql = new StringBuilder(" WHERE item.import_batch_id = ?");
+        List<Object> countParameters = new ArrayList<>();
+        countParameters.add(batchId);
+        if (category == null && status != null) {
+            countScopeSql.append(" AND item.status = ?");
+            countParameters.add(status);
+        }
+        if (search != null) {
+            countScopeSql.append("""
+                     AND (item.normalized_data::text ILIKE ? ESCAPE '!'
+                          OR item.raw_data::text ILIKE ? ESCAPE '!'
+                          OR item.validation_errors::text ILIKE ? ESCAPE '!'
+                          OR item.row_number::text ILIKE ? ESCAPE '!')
+                    """);
+            countParameters.add(search);
+            countParameters.add(search);
+            countParameters.add(search);
+            countParameters.add(search);
+        }
+        PreviewFilterCounts filterCounts = jdbcTemplate.queryForObject("""
+                SELECT count(*) AS all_count,
+                       count(*) FILTER (WHERE item.status = 'INVALID'
+                           AND EXISTS (
+                               SELECT 1
+                               FROM jsonb_array_elements_text(
+                                   CASE WHEN jsonb_typeof(item.validation_errors) = 'array'
+                                       THEN item.validation_errors ELSE '[]'::jsonb END
+                               ) AS error(value)
+                               WHERE error.value ~* '(thiếu trường|thiếu dữ liệu|cần có|bắt buộc|required|missing required)'
+                           )) AS missing_fields_count,
+                       count(*) FILTER (WHERE item.status = 'INVALID'
+                           AND NOT EXISTS (
+                               SELECT 1
+                               FROM jsonb_array_elements_text(
+                                   CASE WHEN jsonb_typeof(item.validation_errors) = 'array'
+                                       THEN item.validation_errors ELSE '[]'::jsonb END
+                               ) AS error(value)
+                               WHERE error.value ~* '(thiếu trường|thiếu dữ liệu|cần có|bắt buộc|required|missing required)'
+                           )) AS uncertain_count,
+                       count(*) FILTER (WHERE item.raw_data ->> '_dictionaryAutoFilled' = 'true'
+                           AND item.status = 'VALID') AS auto_filled_valid_count,
+                       count(*) FILTER (WHERE item.raw_data ->> '_dictionaryAutoFilled' = 'true'
+                           AND item.status = 'INVALID') AS auto_filled_invalid_count
+                FROM import_items item
+                """ + countScopeSql, (rs, rowNum) -> new PreviewFilterCounts(
+                rs.getLong("all_count"),
+                rs.getLong("missing_fields_count"),
+                rs.getLong("uncertain_count"),
+                rs.getLong("auto_filled_valid_count"),
+                rs.getLong("auto_filled_invalid_count")), countParameters.toArray());
+        return new BatchDetails(summary, items, offset, limit, totalMatchingRecords,
+                totalMatchingRecords > offset + items.size(), filterCounts);
+    }
+
+    @Transactional(readOnly = true)
+    public String exportBatchReviewCsv(UUID batchId) {
+        try {
+            jdbcTemplate.queryForObject("SELECT id FROM import_batches WHERE id = ?", UUID.class, batchId);
+        } catch (EmptyResultDataAccessException exception) {
+            throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Không tìm thấy lô nhập.");
+        }
+
+        List<String> rows = jdbcTemplate.query(
+                """
+                SELECT item.row_number, item.status, item.raw_data, item.normalized_data,
+                       item.validation_errors, item.duplicate_resolution,
+                       COALESCE(published.title, batch_duplicate.title,
+                                published.payload_json ->> 'word',
+                                batch_duplicate.normalized_data ->> 'word') AS duplicate_of_title,
+                       batch_duplicate.row_number AS duplicate_of_row_number,
+                       CASE WHEN published.id IS NOT NULL THEN 'PUBLISHED'
+                            WHEN batch_duplicate.id IS NOT NULL THEN 'BATCH'
+                            ELSE NULL END AS duplicate_source,
+                       COALESCE(published.payload_json, batch_duplicate.normalized_data)::text
+                           AS duplicate_of_data
+                FROM import_items item
+                LEFT JOIN imported_content published ON published.id = item.duplicate_of_content_id
+                LEFT JOIN LATERAL (
+                    SELECT source.id, source.row_number, source.title, source.normalized_data
+                    FROM import_items source
+                    WHERE source.import_batch_id = item.import_batch_id
+                      AND source.id <> item.id
+                      AND source.dedupe_key = item.dedupe_key
+                      AND source.row_number < item.row_number
+                      AND source.status IN ('VALID', 'PUBLISHED')
+                    ORDER BY source.row_number
+                    LIMIT 1
+                ) batch_duplicate ON item.duplicate_of_content_id IS NULL
+                WHERE item.import_batch_id = ?
+                ORDER BY item.row_number
+                """,
+                (rs, rowNum) -> {
+                    JsonNode raw = readJson(rs.getString("raw_data"));
+                    JsonNode normalized = readJson(rs.getString("normalized_data"));
+                    JsonNode duplicate = readJson(rs.getString("duplicate_of_data"));
+                    return String.join(",",
+                            csvCell(rs.getInt("row_number")),
+                            csvCell(rs.getString("status")),
+                            csvCell(firstReportText(normalized, raw, "word", "title", "questionText", "term")),
+                            csvCell(firstReportText(normalized, raw, "pos", "partOfSpeech")),
+                            csvCell(firstReportText(normalized, raw, "ipa")),
+                            csvCell(firstReportText(normalized, raw, "meaning", "explanation", "rule",
+                                    "content", "passage", "transcript")),
+                            csvCell(String.join(" | ", readStringList(rs.getString("validation_errors")))),
+                            csvCell(rs.getString("duplicate_source")),
+                            csvCell(rs.getObject("duplicate_of_row_number")),
+                            csvCell(rs.getString("duplicate_of_title")),
+                            csvCell(rs.getString("duplicate_resolution")),
+                            csvCell(toJson(duplicate)),
+                            csvCell(toJson(normalized)),
+                            csvCell(toJson(raw)));
+                }, batchId);
+
+        String header = "row_number,status,word_or_title,part_of_speech,ipa,meaning_or_content,"
+                + "validation_errors,duplicate_source,duplicate_row_number,duplicate_target,"
+                + "duplicate_resolution,duplicate_target_json,normalized_data_json,raw_data_json";
+        return "\uFEFF" + header + "\r\n" + String.join("\r\n", rows) + (rows.isEmpty() ? "" : "\r\n");
+    }
+
+    private String firstReportText(JsonNode primary, JsonNode fallback, String... fields) {
+        for (String field : fields) {
+            String value = primary.path(field).asText("").trim();
+            if (value.isBlank()) value = fallback.path(field).asText("").trim();
+            if (!value.isBlank()) return value;
+        }
+        return "";
+    }
+
+    private String csvCell(Object value) {
+        String text = value == null ? "" : String.valueOf(value);
+        if (text.matches("^[\\s\\u0000-\\u0020]*[=+@-].*")) {
+            text = "'" + text;
+        }
+        return "\"" + text.replace("\"", "\"\"") + "\"";
+    }
+
+    private String escapeLike(String value) {
+        return value.replace("!", "!!").replace("%", "!%").replace("_", "!_");
     }
 
     @Transactional
@@ -416,6 +676,95 @@ public class ContentImportService {
         }
         refreshBatchPreview(batchId, type);
         return getBatch(batchId, 0, PREVIEW_LIMIT);
+    }
+
+    @Transactional
+    public BatchDetails updateVocabularyPreviewItems(UUID batchId, List<VocabularyPreviewItemUpdate> updates) {
+        requireEditableVocabularyBatch(batchId);
+        if (updates == null || updates.isEmpty() || updates.size() > ImportFileParser.MAX_ROWS) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                    "Cập nhật hàng loạt phải có từ 1 đến " + ImportFileParser.MAX_ROWS + " dòng.");
+        }
+        Set<UUID> itemIds = new java.util.HashSet<>();
+        for (VocabularyPreviewItemUpdate update : updates) {
+            if (update == null || update.itemId() == null || update.data() == null
+                    || !itemIds.add(update.itemId())) {
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                        "Danh sách cập nhật có dòng thiếu mã, dữ liệu hoặc bị trùng.");
+            }
+            int updated = jdbcTemplate.update(
+                    "UPDATE import_items SET raw_data = ?::jsonb, duplicate_resolution = NULL "
+                            + "WHERE id = ? AND import_batch_id = ?",
+                    toJson(objectMapper.valueToTree(update.data())), update.itemId(), batchId);
+            if (updated == 0) {
+                throw new ResponseStatusException(HttpStatus.NOT_FOUND,
+                        "Không tìm thấy một trong các dòng xem trước cần cập nhật.");
+            }
+        }
+        refreshVocabularyPreview(batchId);
+        return getBatch(batchId, 0, PREVIEW_LIMIT);
+    }
+
+    @Transactional
+    public BatchDetails approveVocabularyPreviewItem(UUID batchId, UUID itemId) {
+        requireEditableVocabularyBatch(batchId);
+        List<JsonNode> normalizedItems = jdbcTemplate.query(
+                "SELECT normalized_data FROM import_items WHERE id = ? AND import_batch_id = ? AND status = 'INVALID'",
+                (rs, rowNum) -> readJson(rs.getString(1)), itemId, batchId);
+        if (!normalizedItems.isEmpty()) {
+            requireVocabularyPersistable(normalizedItems.getFirst());
+        }
+        int updated = jdbcTemplate.update("""
+                UPDATE import_items
+                SET raw_data = jsonb_set(raw_data, '{_manualApproved}', 'true'::jsonb, true),
+                    validation_errors = '[]'::jsonb,
+                    status = 'VALID'
+                WHERE id = ? AND import_batch_id = ? AND status = 'INVALID'
+                """, itemId, batchId);
+        if (updated == 0) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT,
+                    "Dòng không còn ở trạng thái lỗi để duyệt.");
+        }
+        refreshVocabularyPreview(batchId);
+        return getBatch(batchId, 0, PREVIEW_LIMIT);
+    }
+
+    @Transactional
+    public BatchDetails approveAutoFilledInvalidVocabularyItems(UUID batchId) {
+        requireEditableVocabularyBatch(batchId);
+        List<JsonNode> normalizedItems = jdbcTemplate.query(
+                "SELECT normalized_data FROM import_items WHERE import_batch_id = ? "
+                        + "AND status = 'INVALID' AND raw_data ->> '_dictionaryAutoFilled' = 'true'",
+                (rs, rowNum) -> readJson(rs.getString(1)), batchId);
+        if (normalizedItems.isEmpty()) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT,
+                    "Không còn mục auto điền đang lỗi để duyệt.");
+        }
+        normalizedItems.forEach(this::requireVocabularyPersistable);
+        int approvedCount = jdbcTemplate.update("""
+                UPDATE import_items
+                SET raw_data = jsonb_set(raw_data, '{_manualApproved}', 'true'::jsonb, true),
+                    validation_errors = '[]'::jsonb,
+                    status = 'VALID'
+                WHERE import_batch_id = ?
+                  AND status = 'INVALID'
+                  AND raw_data ->> '_dictionaryAutoFilled' = 'true'
+                """, batchId);
+        if (approvedCount == 0) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT,
+                    "Không còn mục auto điền đang lỗi để duyệt.");
+        }
+        refreshVocabularyPreview(batchId);
+        return getBatch(batchId, 0, PREVIEW_LIMIT);
+    }
+
+    private void requireVocabularyPersistable(JsonNode normalizedData) {
+        List<String> storageErrors = validator.vocabularyPersistenceErrors(normalizedData);
+        if (!storageErrors.isEmpty()) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT,
+                    "Không thể duyệt mục này vì dữ liệu vượt giới hạn lưu trữ. "
+                            + String.join(" ", storageErrors));
+        }
     }
 
     private JsonNode vocabularyPayload(Map<String, Object> data) {
@@ -552,6 +901,40 @@ public class ContentImportService {
         refreshBatchPreview(batchId, ContentType.VOCABULARY);
     }
 
+    private void restoreMissingVocabularyBatchTarget(UUID batchId) {
+        List<VocabularyBatchTarget> targets = jdbcTemplate.query(
+                """
+                SELECT DISTINCT normalized_data ->> 'setId' AS set_id,
+                                normalized_data ->> 'setName' AS set_name
+                FROM import_items
+                WHERE import_batch_id = ?
+                  AND NULLIF(BTRIM(normalized_data ->> 'setId'), '') IS NOT NULL
+                """,
+                (rs, rowNum) -> new VocabularyBatchTarget(rs.getString("set_id"), rs.getString("set_name")),
+                batchId);
+        if (targets.size() != 1) return;
+
+        VocabularyBatchTarget target = targets.getFirst();
+        jdbcTemplate.update(
+                """
+                UPDATE import_items
+                SET raw_data = jsonb_set(
+                        jsonb_set(COALESCE(raw_data, '{}'::jsonb), '{setId}', to_jsonb(?::text), true),
+                        '{setName}', to_jsonb(?::text), true),
+                    normalized_data = jsonb_set(
+                        jsonb_set(COALESCE(normalized_data, '{}'::jsonb), '{setId}', to_jsonb(?::text), true),
+                        '{setName}', to_jsonb(?::text), true)
+                WHERE import_batch_id = ?
+                  AND NULLIF(BTRIM(normalized_data ->> 'setId'), '') IS NULL
+                  AND NULLIF(BTRIM(normalized_data ->> 'set_id'), '') IS NULL
+                  AND NULLIF(BTRIM(normalized_data ->> 'topic'), '') IS NULL
+                  AND NULLIF(BTRIM(normalized_data ->> 'category'), '') IS NULL
+                  AND NULLIF(BTRIM(normalized_data ->> 'setName'), '') IS NULL
+                """,
+                target.setId(), target.setName() == null ? "" : target.setName(),
+                target.setId(), target.setName() == null ? "" : target.setName(), batchId);
+    }
+
     private void refreshBatchPreview(UUID batchId, ContentType type) {
         List<PreviewRevalidation> rows = jdbcTemplate.query(
                 "SELECT id, raw_data, duplicate_resolution FROM import_items WHERE import_batch_id = ? ORDER BY row_number, id",
@@ -573,6 +956,12 @@ public class ContentImportService {
             PreviewRevalidation row = rows.get(i);
             ContentPayloadValidator.ValidationResult result = validations.get(i);
             List<String> errors = new ArrayList<>(result.errors());
+            appendRecognitionIssue(row.rawData(), errors);
+            boolean manuallyApproved = row.rawData().path("_manualApproved").asBoolean(false);
+            if (manuallyApproved) {
+                List<String> persistenceErrors = validator.vocabularyPersistenceErrors(result.normalizedData());
+                errors.removeIf(error -> !persistenceErrors.contains(error));
+            }
             UUID existingId = errors.isEmpty() ? existingContent.get(result.dedupeKey()) : null;
             boolean duplicateInFile = errors.isEmpty() && !seenKeys.add(result.dedupeKey());
             ObjectNode normalized = result.normalizedData();
@@ -582,9 +971,10 @@ public class ContentImportService {
             String dedupeKey = "CREATE_NEW".equals(row.duplicateResolution())
                     ? result.dedupeKey() + ":" + row.id() : result.dedupeKey();
             String status = !errors.isEmpty() ? "INVALID"
-                    : "CREATE_NEW".equals(row.duplicateResolution()) ? "VALID"
+                    : "CREATE_NEW".equals(row.duplicateResolution())
+                            || "ADD_MEANING".equals(row.duplicateResolution()) ? "VALID"
                     : existingId != null || duplicateInFile ? "DUPLICATE" : "VALID";
-            if ("VALID".equals(status) || "ADD_MEANING".equals(row.duplicateResolution())) validCount++;
+            if ("VALID".equals(status)) validCount++;
             else failedCount++;
             jdbcTemplate.update(
                     "UPDATE import_items SET normalized_data = ?::jsonb, validation_errors = ?::jsonb, "
@@ -598,6 +988,11 @@ public class ContentImportService {
                         + "status = ?, completed_at = CASE WHEN ? = 0 THEN now() ELSE NULL END WHERE id = ?",
                 rows.size(), validCount, failedCount, validCount == 0 ? "NO_VALID_ROWS" : "PREVIEW",
                 validCount, batchId);
+    }
+
+    private void appendRecognitionIssue(JsonNode rawData, List<String> errors) {
+        String issue = rawData.path(DocumentContentRecognizer.RECOGNITION_ISSUE_FIELD).asText("").trim();
+        if (!issue.isBlank()) errors.add(issue);
     }
 
     @Transactional
@@ -623,10 +1018,30 @@ public class ContentImportService {
         if (!"PREVIEW".equals(batch.status())) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "Lô nhập này đã được xử lý và không thể publish lại.");
         }
+        if (batch.contentType() == ContentType.VOCABULARY) {
+            restoreMissingVocabularyBatchTarget(batchId);
+            List<String> storageErrors = jdbcTemplate.query(
+                    "SELECT row_number, normalized_data FROM import_items "
+                            + "WHERE import_batch_id = ? AND status = 'VALID' ORDER BY row_number",
+                    (rs, rowNum) -> {
+                        List<String> errors = validator.vocabularyPersistenceErrors(
+                                readJson(rs.getString("normalized_data")));
+                        return errors.isEmpty() ? ""
+                                : "Dòng " + rs.getInt("row_number") + ": " + String.join(" ", errors);
+                    },
+                    batchId).stream().filter(message -> !message.isBlank()).toList();
+            if (!storageErrors.isEmpty()) {
+                throw new ResponseStatusException(HttpStatus.CONFLICT,
+                        "Không thể publish vì có dòng vượt giới hạn lưu trữ. Hãy bấm kiểm tra lại trong preview, "
+                                + "sửa các dòng được báo lỗi rồi publish lại. "
+                                + String.join(" ", storageErrors));
+            }
+            refreshVocabularyPreview(batchId);
+        }
 
         List<ResolvedDuplicate> sameBatchAdditions = jdbcTemplate.query(
                 "SELECT id, dedupe_key, normalized_data FROM import_items "
-                        + "WHERE import_batch_id = ? AND status = 'DUPLICATE' "
+                        + "WHERE import_batch_id = ? AND status IN ('DUPLICATE', 'VALID') "
                         + "AND duplicate_resolution = 'ADD_MEANING' AND duplicate_of_content_id IS NULL "
                         + "ORDER BY row_number FOR UPDATE",
                 (rs, rowNum) -> new ResolvedDuplicate(rs.getObject("id", UUID.class), null,
@@ -654,7 +1069,9 @@ public class ContentImportService {
 
         List<PublishableItem> validItems = jdbcTemplate.query(
                 "SELECT id, dedupe_key, title, normalized_data FROM import_items "
-                        + "WHERE import_batch_id = ? AND status = 'VALID' ORDER BY row_number FOR UPDATE",
+                        + "WHERE import_batch_id = ? AND status = 'VALID' "
+                        + "AND duplicate_resolution IS DISTINCT FROM 'ADD_MEANING' "
+                        + "ORDER BY row_number FOR UPDATE",
                 (rs, rowNum) -> new PublishableItem(rs.getObject("id", UUID.class), rs.getString("dedupe_key"),
                         rs.getString("title"), readJson(rs.getString("normalized_data"))),
                 batchId);
@@ -759,7 +1176,7 @@ public class ContentImportService {
 
         List<ResolvedDuplicate> meaningAdditions = jdbcTemplate.query(
                 "SELECT id, duplicate_of_content_id, normalized_data FROM import_items "
-                        + "WHERE import_batch_id = ? AND status = 'DUPLICATE' "
+                        + "WHERE import_batch_id = ? AND status IN ('DUPLICATE', 'VALID') "
                         + "AND duplicate_resolution = 'ADD_MEANING' ORDER BY row_number FOR UPDATE",
                 (rs, rowNum) -> new ResolvedDuplicate(rs.getObject("id", UUID.class),
                         rs.getObject("duplicate_of_content_id", UUID.class), null,
@@ -984,6 +1401,13 @@ public class ContentImportService {
         };
     }
 
+    private String truncateByCodePoints(String value, int maxLength) {
+        int codePointCount = value.codePointCount(0, value.length());
+        return codePointCount <= maxLength
+                ? value
+                : value.substring(0, value.offsetByCodePoints(0, maxLength));
+    }
+
     private Timestamp parseReleaseAt(ContentType type, String value) {
         if (value == null || value.isBlank()) return null;
         if (type != ContentType.VOCABULARY) {
@@ -1055,6 +1479,7 @@ public class ContentImportService {
 
     private record BatchForPublish(UUID id, ContentType contentType, String status, int totalRecords,
             Instant releaseAt, UUID scheduledBy) { }
+    private record VocabularyBatchTarget(String setId, String setName) { }
     private record EditableBatch(ContentType contentType, String status) { }
     private record PreviewRevalidation(UUID id, JsonNode rawData, String duplicateResolution) { }
     private record DuplicatePreviewItem(JsonNode rawData, JsonNode normalizedData,
@@ -1068,10 +1493,14 @@ public class ContentImportService {
             int validCount, int invalidCount, int duplicateCount, int publishedCount, String status,
             Instant createdAt, Instant completedAt, Instant releaseAt) { }
     public record PreviewItem(UUID id, int rowNumber, String status, Map<String, Object> rawData,
-            Map<String, Object> normalizedData,
-            List<String> errors, UUID duplicateOfContentId, String duplicateResolution) { }
+            Map<String, Object> normalizedData, List<String> errors, UUID duplicateOfContentId,
+            String duplicateOfTitle, Map<String, Object> duplicateOfData, Integer duplicateOfRowNumber,
+            String duplicateSource, String duplicateResolution) { }
+    public record VocabularyPreviewItemUpdate(UUID itemId, Map<String, Object> data) { }
     public record BatchDetails(BatchSummary batch, List<PreviewItem> items, int offset,
-            int limit, boolean hasMore) { }
+            int limit, long totalMatchingRecords, boolean hasMore, PreviewFilterCounts filterCounts) { }
+    public record PreviewFilterCounts(long all, long missingFields, long uncertain,
+            long autoFilledValid, long autoFilledInvalid) { }
     public record PublishedContent(UUID id, ContentType contentType, String title,
             JsonNode payload, Instant publishedAt) { }
 }

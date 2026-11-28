@@ -39,6 +39,26 @@ class ContentPayloadValidatorTest {
     }
 
     @Test
+    void reportsOverlongTitleButReturnsDatabaseSafeTitle() throws Exception {
+        String title = "T".repeat(499) + "😀x";
+        var raw = new ObjectMapper().createObjectNode()
+                .put("title", title)
+                .put("rule", "A validation rule");
+
+        var result = validator.validate(ContentType.GRAMMAR, raw);
+
+        assertThat(result.errors()).contains("Tiêu đề không được vượt quá 500 ký tự.");
+        assertThat(result.title().codePointCount(0, result.title().length())).isEqualTo(500);
+        assertThat(result.title()).doesNotEndWith("\uD83D");
+
+        var supplementaryTitle = validator.validate(
+                ContentType.GRAMMAR,
+                new ObjectMapper().createObjectNode().put("title", "😀".repeat(300)).put("rule", "A rule"));
+        assertThat(supplementaryTitle.errors()).doesNotContain("Tiêu đề không được vượt quá 500 ký tự.");
+        assertThat(supplementaryTitle.title().codePointCount(0, supplementaryTitle.title().length())).isEqualTo(300);
+    }
+
+    @Test
     void normalizesVocabularyAndItsArrayFields() throws Exception {
         var raw = new ObjectMapper().readTree("""
                 {
@@ -71,6 +91,71 @@ class ContentPayloadValidatorTest {
         assertThat(result.valid()).isTrue();
         assertThat(result.normalizedData().path("setId").asText()).isEqualTo("import-custom");
         assertThat(result.normalizedData().path("setName").asText()).isEqualTo("TOEIC Office");
+    }
+
+    @Test
+    void flagsVocabularyFieldsThatExceedDatabaseColumnLimits() throws Exception {
+        var raw = new ObjectMapper().createObjectNode()
+                .put("word", "schedule")
+                .put("meaning", "lịch trình")
+                .put("ipa", "ɪ".repeat(129));
+
+        var result = validator.validate(ContentType.VOCABULARY, raw);
+
+        assertThat(result.errors())
+                .contains("Trường \"ipa\" vượt giới hạn lưu trữ 128 ký tự.");
+    }
+
+    @Test
+    void flagsVocabularyRowsWithLikelyMisassignedTextColumns() throws Exception {
+        var raw = new ObjectMapper().readTree("""
+                {
+                  "word":"aboard",
+                  "meaning":"(adv) ở nước ngoài; (n) nước ngoài",
+                  "exampleEn":"Go to aboard",
+                  "exampleVi":"Đi nước ngoài"
+                }
+                """);
+
+        var result = validator.validate(ContentType.VOCABULARY, raw);
+
+        assertThat(result.valid()).isFalse();
+        assertThat(result.errors())
+                .anyMatch(error -> error.contains("nhãn từ loại lẫn trong nội dung"));
+    }
+
+    @Test
+    void flagsEnglishSentenceFragmentsMixedIntoVietnameseVocabularyColumns() throws Exception {
+        var raw = new ObjectMapper().readTree("""
+                {
+                  "word":"abuse",
+                  "meaning":"lạm dụng quyền hạn of the company",
+                  "exampleVi":"Công ty have xử lý vi phạm"
+                }
+                """);
+
+        var result = validator.validate(ContentType.VOCABULARY, raw);
+
+        assertThat(result.valid()).isFalse();
+        assertThat(result.errors())
+                .anyMatch(error -> error.contains("meaning") && error.contains("câu tiếng Anh"))
+                .anyMatch(error -> error.contains("exampleVi") && error.contains("nội dung tiếng Anh"));
+    }
+
+    @Test
+    void acceptsVietnameseMeaningAndExampleColumnsWithoutQualityErrors() throws Exception {
+        var raw = new ObjectMapper().readTree("""
+                {
+                  "word":"abandon",
+                  "meaning":"Từ bỏ, bỏ",
+                  "exampleEn":"Drivers caught in the snowstorm had to abandon their vehicles.",
+                  "exampleVi":"Những người tài xế bị kẹt trong bão tuyết phải bỏ xe lại."
+                }
+                """);
+
+        var result = validator.validate(ContentType.VOCABULARY, raw);
+
+        assertThat(result.valid()).isTrue();
     }
 
     @Test

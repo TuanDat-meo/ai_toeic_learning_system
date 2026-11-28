@@ -151,7 +151,7 @@ export const CONTENT_TYPES: ContentTypeConfig[] = [
     label: 'Từ vựng',
     required: 'word, meaning',
     sample: { word: 'schedule', meaning: 'a plan of activities', pos: 'noun', ipa: '/ˈskedʒuːl/', exampleEn: 'Check the schedule.', exampleVi: 'Kiểm tra lịch trình.', audioUrl: 'https://example.com/schedule.mp3', imageUrl: 'https://example.com/schedule.png', synonyms: ['timetable'], level: 'EASY' },
-    documentExtensions: ['pdf', 'png', 'jpg', 'jpeg', 'webp', 'doc', 'docx', 'md'],
+    documentExtensions: ['pdf', 'png', 'jpg', 'jpeg', 'webp', 'doc', 'docx', 'txt', 'md'],
     mediaExtensions: ['mp3', 'wav', 'png', 'jpg', 'jpeg', 'webp'],
   },
   {
@@ -187,7 +187,7 @@ export const CONTENT_TYPES: ContentTypeConfig[] = [
       summaryTable: '| Chủ ngữ | Động từ |\n|---|---|\n| He/She/It | V(s/es) |',
       reference: 'Tài liệu ngữ pháp TOEIC',
     },
-    documentExtensions: ['pdf', 'png', 'jpg', 'jpeg', 'webp', 'doc', 'docx', 'md'],
+    documentExtensions: ['pdf', 'png', 'jpg', 'jpeg', 'webp', 'doc', 'docx', 'txt', 'md'],
     mediaExtensions: ['png', 'jpg', 'jpeg', 'webp', 'mp3', 'wav'],
   },
   {
@@ -231,7 +231,7 @@ export const CONTENT_TYPES: ContentTypeConfig[] = [
     label: 'Câu hỏi',
     required: 'part, questionText, options, correctAnswer, explanation, skill, difficulty',
     sample: { part: 'PART_5', questionText: 'The manager ____ the report.', options: [{ id: 'A', text: 'review' }, { id: 'B', text: 'reviews' }, { id: 'C', text: 'reviewing' }, { id: 'D', text: 'reviewed' }], correctAnswer: 'B', explanation: 'The singular subject takes reviews.', skill: 'Grammar', difficulty: 'EASY', imageUrl: 'https://example.com/part1_photo.png', audioUrl: 'https://example.com/part1_audio.mp3' },
-    documentExtensions: ['pdf', 'doc', 'docx', 'md'],
+    documentExtensions: ['pdf', 'doc', 'docx', 'txt', 'md'],
     mediaExtensions: ['mp3', 'wav', 'm4a', 'mp4', 'png', 'jpg', 'jpeg', 'webp'],
   },
   {
@@ -239,7 +239,7 @@ export const CONTENT_TYPES: ContentTypeConfig[] = [
     label: 'Đề thi thử',
     required: 'title, description, durationMinutes, questionCodes',
     sample: { title: 'TOEIC Practice Test 01', description: 'Practice test for Parts 1–7.', durationMinutes: 120, questionCodes: ['P1-001', 'P5-001'] },
-    documentExtensions: ['pdf', 'png', 'jpg', 'jpeg', 'webp', 'doc', 'docx', 'md'],
+    documentExtensions: ['pdf', 'png', 'jpg', 'jpeg', 'webp', 'doc', 'docx', 'txt', 'md'],
     mediaExtensions: ['mp3', 'wav', 'm4a', 'mp4', 'png', 'jpg', 'jpeg', 'webp'],
     hidden: true,
   },

@@ -1,6 +1,6 @@
 # HeThongHoTroHocToeic
 
-Hệ thống hỗ trợ học TOEIC với giao diện học tập và quản trị, tài khoản người dùng, cùng cơ sở dữ liệu phục vụ nội dung và hoạt động học. Repository hiện có backend API cho xác thực, quản lý tài khoản và billing; một số màn hình nội dung, phân tích và recommendation vẫn là prototype dùng dữ liệu mẫu.
+Hệ thống hỗ trợ học TOEIC với giao diện học tập và quản trị, tài khoản người dùng, cùng cơ sở dữ liệu phục vụ nội dung và hoạt động học. Repository hiện có backend API cho xác thực, quản lý tài khoản và billing; backend không tự tạo bộ từ vựng hoặc chủ điểm ngữ pháp mẫu khi khởi động. Một số màn hình nội dung, phân tích và recommendation vẫn là prototype dùng dữ liệu mẫu riêng ở giao diện.
 
 ## Mục lục
 

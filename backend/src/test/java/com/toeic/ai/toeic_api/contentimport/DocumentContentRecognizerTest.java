@@ -1,14 +1,48 @@
 package com.toeic.ai.toeic_api.contentimport;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.springframework.test.web.client.match.MockRestRequestMatchers.requestTo;
+import static org.springframework.test.web.client.response.MockRestResponseCreators.withStatus;
+import static org.springframework.test.web.client.response.MockRestResponseCreators.withSuccess;
 
 import java.util.List;
 import java.util.Map;
 
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.MediaType;
+import org.springframework.test.web.client.MockRestServiceServer;
+import org.springframework.web.client.RestClient;
 
 class DocumentContentRecognizerTest {
     private final DocumentContentRecognizer recognizer = new DocumentContentRecognizer("", "gemini-2.5-flash");
+    private MockRestServiceServer geminiServer;
+
+    @AfterEach
+    void verifyGeminiRequests() {
+        if (geminiServer != null) geminiServer.verify();
+    }
+
+    @Test
+    void retriesTemporaryGeminiServiceUnavailableResponse() {
+        String uri = "https://generativelanguage.googleapis.com/v1beta/models/gemini-test:generateContent";
+        RestClient.Builder builder = RestClient.builder().baseUrl("https://generativelanguage.googleapis.com");
+        geminiServer = MockRestServiceServer.bindTo(builder).build();
+        geminiServer.expect(requestTo(uri)).andRespond(withStatus(HttpStatus.SERVICE_UNAVAILABLE));
+        geminiServer.expect(requestTo(uri)).andRespond(withSuccess(
+                """
+                {"candidates":[{"content":{"parts":[{"text":"[{\\"word\\":\\"abundance\\",\\"meaning\\":\\"sự phong phú\\"}]"}]}}]}
+                """,
+                MediaType.APPLICATION_JSON));
+        var geminiRecognizer = new DocumentContentRecognizer("test-key", "gemini-test", builder.build());
+
+        var recognized = geminiRecognizer.recognize(
+                ContentType.VOCABULARY, "unstructured source", "Map the source to vocabulary rows.", Map.of());
+
+        assertThat(recognized).containsExactly(Map.of("word", "abundance", "meaning", "sự phong phú"));
+    }
 
     @Test
     void combinesVocabularyParsingStrategiesToRecoverMixedLayoutRows() {
@@ -28,6 +62,345 @@ class DocumentContentRecognizerTest {
 
         assertThat(recognized).extracting(item -> item.get("word"))
                 .containsExactly("ability", "contribute", "benefit");
+    }
+
+    @Test
+    void reportsMissingGeminiConfigurationWhenCustomVocabularyRecognitionIsRequested() {
+        assertThatThrownBy(() -> recognizer.recognize(
+                ContentType.VOCABULARY,
+                "English term\tVietnamese meaning\nabundance\tdồi dào",
+                "Use the two columns as vocabulary and translation.",
+                Map.of("word", "English term", "meaning", "Vietnamese meaning")))
+                .isInstanceOf(org.springframework.web.server.ResponseStatusException.class)
+                .hasMessageContaining("Gemini API key");
+    }
+
+    @Test
+    void rejectsRecognitionInstructionsThatExceedTheSupportedLength() {
+        assertThatThrownBy(() -> recognizer.recognize(
+                ContentType.VOCABULARY, "abundance dồi dào", "x".repeat(4_001), Map.of()))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("4.000 ký tự");
+    }
+
+    @Test
+    void parsesNumberedVocabularyRowsWithInlinePartOfSpeechAndIpa() {
+        String text = """
+                Danh sách từ vựng TOEIC
+                STT
+                Từ vựng
+                1
+                abandon v. /ə'bændən/ bỏ, từ bỏ
+                2
+                about adv., prep. /ə'baut/ khoảng, về
+                3
+                unacceptable adj. /'ʌnək'septəbl/
+                """;
+
+        var recognized = recognizer.recognize(ContentType.VOCABULARY, text);
+
+        assertThat(recognized).hasSize(3);
+        assertThat(recognized.get(0))
+                .containsEntry("word", "abandon")
+                .containsEntry("pos", "v.")
+                .containsEntry("ipa", "/ə'bændən/")
+                .containsEntry("meaning", "bỏ, từ bỏ");
+        assertThat(recognized.get(1))
+                .containsEntry("word", "about")
+                .containsEntry("pos", "adv., prep.")
+                .containsEntry("meaning", "khoảng, về");
+        var validator = new ContentPayloadValidator();
+        assertThat(validator.validate(ContentType.VOCABULARY, new com.fasterxml.jackson.databind.ObjectMapper()
+                .valueToTree(recognized.get(0))).valid()).isTrue();
+        assertThat(validator.validate(ContentType.VOCABULARY, new com.fasterxml.jackson.databind.ObjectMapper()
+                .valueToTree(recognized.get(2))).errors())
+                .contains("Thiếu trường bắt buộc \"meaning\" hoặc một nghĩa trong \"senses\".");
+    }
+
+    @Test
+    void parsesNumberedVocabularyBlocksWithSeparateHeadwordsAndExamples() {
+        String text = """
+                TỪ VỰNG DÀNH CHO PHẦN ĐỌC HIỂU PART 7 TOEIC
+                TT
+                Từ vựng
+                1
+                Abandon (v)
+                /ə'bændən/
+                Drivers caught in the snowstorm had to abandon their vehicles.
+                Từ bỏ, bỏ
+                Những người tài xế bị kẹt trong bão tuyết phải bỏ xe lại để thoát thân.
+                2
+                Abandonment (n)
+                /ə'bændənmən/
+                sự bỏ rơi, tình trạng ruồng bỏ
+                """;
+
+        var recognized = recognizer.recognize(ContentType.VOCABULARY, text);
+
+        assertThat(recognized).hasSize(2);
+        assertThat(recognized.getFirst())
+                .containsEntry("word", "Abandon")
+                .containsEntry("pos", "v")
+                .containsEntry("ipa", "/ə'bændən/")
+                .containsEntry("meaning", "Từ bỏ, bỏ");
+        assertThat(recognized.get(1))
+                .containsEntry("word", "Abandonment")
+                .containsEntry("pos", "n")
+                .containsEntry("meaning", "sự bỏ rơi, tình trạng ruồng bỏ");
+    }
+
+    @Test
+    void parsesStackedOcrVocabularyRowsAndSeparatesExamplesFromMeanings() {
+        String text = """
+                TỪVỰNG DÀNH CHO PHẦN ĐỌC HIỂU PART 7 TOEIC
+                TT
+                Từvựng
+                Phiên âm
+                Ví dụ
+                1
+                Abandon (v)
+                /ə'bændən/
+                Drivers caught in the snowstorm had to
+                abandon their vehicles.
+                Từbỏ, bỏ
+                Những người tài xếbịkẹt trong bão
+                tuyết phải bỏ xe lại để thoát thân.
+                2
+                Abandonment (n)
+                /ə'bændənmən
+                t/
+                sựbỏrơi, tình trạng ruồng
+                bỏ
+                """;
+
+        var recognized = recognizer.recognize(ContentType.VOCABULARY, text);
+
+        assertThat(recognized).hasSize(2);
+        assertThat(recognized.getFirst())
+                .containsEntry("word", "Abandon")
+                .containsEntry("meaning", "Từ bỏ, bỏ")
+                .containsEntry("exampleEn", "Drivers caught in the snowstorm had to abandon their vehicles.")
+                .containsEntry("exampleVi",
+                        "Những người tài xế bị kẹt trong bão tuyết phải bỏ xe lại để thoát thân.");
+        assertThat(recognized.get(1))
+                .containsEntry("word", "Abandonment")
+                .containsEntry("meaning", "sự bỏ rơi, tình trạng ruồng bỏ");
+    }
+
+    @Test
+    void parsesInlinePosMeaningsAndVietnameseExampleTranslations() {
+        String text = """
+                TỪ VỰNG  PHIÊN ÂM  VÍ DỤ
+                346. Countermand /ˌkaʊntəˈmɑːnd/ (v) : hủy bỏ
+                An order to arrest the strike leaders had been countermanded
+                Lệnh bắt giữ các nhà lãnh đạo đình công đã được hủy bỏ
+                347. Aboard /ə'bɔ:d/ (adv) ởnước ngoài; (n) nước ngoài
+                Go to aboard
+                Đi nước ngoài
+                348. Credit /ˈkrɛdɪt/ (v): công nhận
+                (n) : lòng tin, uy tín, tín dụng
+                The letter of credit: thư tín dụng
+                The rumour is gaining credit
+                Tin đồn ngày càng có nhiều người tin
+                """;
+
+        var recognized = recognizer.recognize(ContentType.VOCABULARY, text);
+
+        assertThat(recognized).hasSize(3);
+        assertThat(recognized.getFirst())
+                .containsEntry("word", "Countermand")
+                .containsEntry("pos", "v")
+                .containsEntry("meaning", "hủy bỏ")
+                .containsEntry("exampleEn", "An order to arrest the strike leaders had been countermanded")
+                .containsEntry("exampleVi", "Lệnh bắt giữ các nhà lãnh đạo đình công đã được hủy bỏ");
+        assertThat(recognized.get(1))
+                .containsEntry("word", "Aboard")
+                .containsEntry("pos", "adv, n")
+                .containsEntry("meaning", "ở nước ngoài; nước ngoài")
+                .containsEntry("exampleVi", "Đi nước ngoài");
+        assertThat(recognized.get(2))
+                .containsEntry("word", "Credit")
+                .containsEntry("pos", "v, n")
+                .containsEntry("exampleEn", "The letter of credit; The rumour is gaining credit")
+                .containsEntry("exampleVi", "thư tín dụng; Tin đồn ngày càng có nhiều người tin");
+    }
+
+    @Test
+    void skipsMalformedNumberedTableRowWithoutTreatingNestedSensesAsNewWords() {
+        String text = """
+                Từ vựng    Phiên âm    Ví dụ
+                1267 pay(v/n) [pei]
+                (v) trả, thanh toán
+                (n) tiền lương
+                1. Pay something back: trả lại tiền
+                2. Pay off a debt: trả hết nợ
+                3. Pay attention: chú ý
+                4. Pay something off: trả nợ
+                1268 Payable /ˈpeɪəbəl/ có thể trả
+                """;
+
+        var recognized = recognizer.recognize(ContentType.VOCABULARY, text);
+
+        assertThat(recognized).hasSize(2);
+        assertThat(recognized.getFirst())
+                .containsEntry("word", "pay")
+                .containsKey(DocumentContentRecognizer.RECOGNITION_ISSUE_FIELD);
+        assertThat(recognized.getFirst().get(DocumentContentRecognizer.RECOGNITION_SOURCE_FIELD))
+                .asString()
+                .contains("1. Pay something back")
+                .contains("4. Pay something off");
+        assertThat(recognized.get(1))
+                .containsEntry("word", "Payable")
+                .containsEntry("meaning", "có thể trả")
+                .doesNotContainKey(DocumentContentRecognizer.RECOGNITION_ISSUE_FIELD);
+
+        var validator = new ContentPayloadValidator();
+        assertThat(validator.validate(ContentType.VOCABULARY,
+                new com.fasterxml.jackson.databind.ObjectMapper().valueToTree(recognized.getFirst()))
+                .errors()).noneMatch(error -> error.contains("recognition"));
+    }
+
+    @Test
+    void mergesInlineAndStackedRowsWithoutRecognizingNestedSenseNumbers() {
+        String text = """
+                Từ vựng    Phiên âm    Ví dụ
+                1267
+                Abandon (v)
+                /ə'bændən/
+                từ bỏ
+                1. abandon something
+                bỏ một thứ gì đó
+                1268 Acceptance (n) sự chấp nhận
+                """;
+
+        var recognized = recognizer.recognize(ContentType.VOCABULARY, text);
+
+        assertThat(recognized).extracting(item -> item.get("word"))
+                .containsExactly("Abandon", "Acceptance");
+    }
+
+    @Test
+    void ignoresStandaloneYearInTranslationSoLaterNumberedRowsArePreserved() {
+        String text = """
+                Từ vựng    Phiên âm    Ví dụ
+                121
+                Attempt (v)
+                attempt something
+                Cố gắng
+                Vd: Cô đã cố gắng trở lại vào năm
+                2001
+                Tôi đã thông qua kiểm tra xe máy của tôi
+                2002 I passed my motorcycle test at the age of 17
+                122
+                Attend (v)
+                attend the conference
+                Dự, có mặt
+                """;
+
+        var recognized = recognizer.recognize(ContentType.VOCABULARY, text);
+
+        assertThat(recognized).extracting(item -> item.get("word"))
+                .containsExactly("Attempt", "Attend");
+    }
+
+    @Test
+    void restoresJoinedVietnameseSyllablesInTranslatedExamples() {
+        String text = """
+                1
+                Ability (n)
+                /ə'biliti/
+                Applicants are sufficiently qualified.
+                Khảnăng, năng lực
+                Các ứng viên đủkhảnăng cho vị trí này.
+                """;
+
+        var recognized = recognizer.recognize(ContentType.VOCABULARY, text);
+
+        assertThat(recognized.getFirst())
+                .containsEntry("meaning", "Khả năng, năng lực")
+                .containsEntry("exampleVi", "Các ứng viên đủ khả năng cho vị trí này.");
+    }
+
+    @Test
+    void parsesVocabularyTableColumnsWithoutMixingMeaningsAndExamples() {
+        String text = """
+                TỪ VỰNG DÀNH CHO PHẦN ĐỌC HIỂU PART 7 TOEIC
+                TT Từ vựng Phiên âm Ví dụ
+                1 Abandon (v) /ə'bændən/ Drivers caught in the snowstorm had to
+                abandon their vehicles.
+                 Từ bỏ, bỏ  Những người tài xếbịkẹt trong bão
+                tuyết phải bỏ xe lại để thoát thân.
+                2 Abandonment (n) /ə'bændənmən
+                t/
+                 sự bỏ rơi, tình trạng ruồng
+                bỏ
+                3 Absence (n) 'æbsəns/ Absence without leave
+                 Sự vắng mặt  Sự vắng mặt không xin phép
+                """;
+
+        var recognized = recognizer.recognize(ContentType.VOCABULARY, text);
+
+        assertThat(recognized).hasSize(3);
+        assertThat(recognized.getFirst())
+                .containsEntry("word", "Abandon")
+                .containsEntry("pos", "v")
+                .containsEntry("meaning", "Từ bỏ, bỏ")
+                .containsEntry("exampleEn", "Drivers caught in the snowstorm had to abandon their vehicles.")
+                .containsEntry("exampleVi", "Những người tài xế bị kẹt trong bão tuyết phải bỏ xe lại để thoát thân.");
+        assertThat(recognized.get(1))
+                .containsEntry("word", "Abandonment")
+                .containsEntry("meaning", "sự bỏ rơi, tình trạng ruồng bỏ");
+        assertThat(recognized.get(2))
+                .containsEntry("word", "Absence")
+                .containsEntry("meaning", "Sự vắng mặt")
+                .containsEntry("exampleVi", "Sự vắng mặt không xin phép");
+
+        var collapsedColumns = recognizer.recognize(
+                ContentType.VOCABULARY,
+                text.replace("Từ bỏ, bỏ  Những", "Từ bỏ, bỏ Những"));
+        assertThat(collapsedColumns.getFirst())
+                .containsEntry("meaning", "Từ bỏ, bỏ")
+                .containsEntry("exampleVi", "Những người tài xế bị kẹt trong bão tuyết phải bỏ xe lại để thoát thân.");
+    }
+
+    @Test
+    void extractsMultiplePartOfSpeechLabelsFromVocabularyMeaning() {
+        String text = """
+                TỪ VỰNG DÀNH CHO PHẦN ĐỌC HIỂU PART 7 TOEIC
+                TT Từ vựng Phiên âm Ví dụ
+                1 Aboard /ə'bɔ:d/ Go to aboard
+                 (adv) ở nước ngoài; (n)
+                nước ngoài
+                 Đi nước ngoài
+                """;
+
+        var recognized = recognizer.recognize(ContentType.VOCABULARY, text);
+        var result = new ContentPayloadValidator().validate(
+                ContentType.VOCABULARY, new com.fasterxml.jackson.databind.ObjectMapper().valueToTree(recognized.getFirst()));
+
+        assertThat(recognized.getFirst())
+                .containsEntry("pos", "adv, n")
+                .containsEntry("meaning", "ở nước ngoài; nước ngoài")
+                .containsEntry("exampleVi", "Đi nước ngoài");
+        assertThat(result.valid()).isTrue();
+    }
+
+    @Test
+    void usesNativeVocabularyParserBeforeGeminiForFieldMappingOnly() {
+        var recognized = recognizer.recognize(
+                ContentType.VOCABULARY,
+                """
+                        1
+                        Abandon (v)
+                        /ə'bændən/
+                        Từ bỏ, bỏ
+                        """,
+                null,
+                Map.of("word", "Từ vựng"));
+
+        assertThat(recognized.getFirst())
+                .containsEntry("word", "Abandon")
+                .containsEntry("meaning", "Từ bỏ, bỏ");
     }
 
     @Test

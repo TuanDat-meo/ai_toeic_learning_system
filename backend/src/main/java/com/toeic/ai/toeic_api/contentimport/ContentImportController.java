@@ -7,6 +7,9 @@ import java.util.UUID;
 import jakarta.servlet.http.HttpServletRequest;
 
 import org.springframework.http.HttpStatus;
+import org.springframework.http.MediaType;
+import org.springframework.http.ResponseEntity;
+import org.springframework.http.ContentDisposition;
 import org.springframework.security.core.Authentication;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.DeleteMapping;
@@ -72,14 +75,27 @@ public class ContentImportController {
     @PostMapping("/parse-text-preview")
     @ResponseStatus(HttpStatus.CREATED)
     ContentImportService.BatchDetails parseTextPreview(@RequestParam ContentType type,
-            @RequestBody Map<String, String> payload, Authentication authentication,
+            @RequestBody Map<String, Object> payload, Authentication authentication,
             HttpServletRequest servletRequest) {
         ManagedUser actor = userAccountService.findManagedUser(authentication.getName());
-        String text = payload.getOrDefault("text", "");
-        String fileName = payload.getOrDefault("fileName", "extracted-document.json");
+        String text = payload.get("text") instanceof String value ? value : "";
+        String fileName = payload.get("fileName") instanceof String value ? value : "extracted-document.json";
+        String recognitionInstructions = payload.get("recognitionInstructions") instanceof String value ? value : null;
+        Map<String, String> vocabularyFieldMapping = new java.util.LinkedHashMap<>();
+        if (payload.get("vocabularyFieldMapping") instanceof Map<?, ?> mapping) {
+            mapping.forEach((key, value) -> {
+                if (key instanceof String field && value instanceof String sourceLabel
+                        && !sourceLabel.isBlank()) {
+                    vocabularyFieldMapping.put(field, sourceLabel);
+                }
+            });
+        }
         ContentImportService.BatchDetails result = importService.previewExtractedText(
-                type, fileName, text, actor.id(), payload.get("vocabularySetId"),
-                payload.get("vocabularySetName"), payload.get("releaseAt"));
+                type, fileName, text, actor.id(),
+                payload.get("vocabularySetId") instanceof String value ? value : null,
+                payload.get("vocabularySetName") instanceof String value ? value : null,
+                payload.get("releaseAt") instanceof String value ? value : null,
+                recognitionInstructions, vocabularyFieldMapping);
         auditLogService.record(actor.id(), "PREVIEW_IMPORT_TEXT", "IMPORT_BATCH", result.batch().id(),
                 "Tạo bản xem trước từ văn bản trích xuất " + fileName + " (" + type + ") gồm " + result.batch().totalRecords() + " mục.",
                 servletRequest.getRemoteAddr());
@@ -122,8 +138,26 @@ public class ContentImportController {
     @GetMapping("/batches/{batchId}")
     ContentImportService.BatchDetails getBatch(@PathVariable UUID batchId,
             @RequestParam(defaultValue = "0") int offset,
-            @RequestParam(defaultValue = "100") int limit) {
-        return importService.getBatch(batchId, offset, limit);
+            @RequestParam(defaultValue = "20") int limit,
+            @RequestParam(required = false) String status,
+            @RequestParam(required = false) String search,
+            @RequestParam(required = false) String category) {
+        return importService.getBatch(batchId, offset, limit, status, search, category);
+    }
+
+    @GetMapping(value = "/batches/{batchId}/review-report", produces = "text/csv")
+    ResponseEntity<String> downloadReviewReport(@PathVariable UUID batchId,
+            Authentication authentication, HttpServletRequest servletRequest) {
+        ManagedUser actor = userAccountService.findManagedUser(authentication.getName());
+        String report = importService.exportBatchReviewCsv(batchId);
+        auditLogService.record(actor.id(), "DOWNLOAD_IMPORT_REVIEW_REPORT", "IMPORT_BATCH", batchId,
+                "Tải báo cáo rà soát toàn bộ lô import " + batchId + ".",
+                servletRequest.getRemoteAddr());
+        return ResponseEntity.ok()
+                .contentType(new MediaType("text", "csv", java.nio.charset.StandardCharsets.UTF_8))
+                .header("Content-Disposition", ContentDisposition.attachment()
+                        .filename("import-review-" + batchId + ".csv").build().toString())
+                .body(report);
     }
 
     @PostMapping("/batches/{batchId}/items")
@@ -147,6 +181,43 @@ public class ContentImportController {
         ContentImportService.BatchDetails result = importService.updateVocabularyPreviewItem(batchId, itemId, data);
         auditLogService.record(actor.id(), "UPDATE_IMPORT_PREVIEW_ITEM", "IMPORT_ITEM", itemId,
                 "Cập nhật từ vựng trong bản xem trước import " + result.batch().fileName() + ".",
+                servletRequest.getRemoteAddr());
+        return result;
+    }
+
+    @PutMapping("/batches/{batchId}/items/bulk")
+    ContentImportService.BatchDetails updateVocabularyItems(@PathVariable UUID batchId,
+            @RequestBody List<ContentImportService.VocabularyPreviewItemUpdate> updates,
+            Authentication authentication, HttpServletRequest servletRequest) {
+        ManagedUser actor = userAccountService.findManagedUser(authentication.getName());
+        ContentImportService.BatchDetails result = importService.updateVocabularyPreviewItems(batchId, updates);
+        auditLogService.record(actor.id(), "BULK_UPDATE_IMPORT_PREVIEW_ITEMS", "IMPORT_BATCH", batchId,
+                "Cập nhật hàng loạt " + (updates == null ? 0 : updates.size())
+                        + " dòng từ vựng trong bản xem trước import "
+                        + result.batch().fileName() + ".",
+                servletRequest.getRemoteAddr());
+        return result;
+    }
+
+    @PutMapping("/batches/{batchId}/items/{itemId}/approve")
+    ContentImportService.BatchDetails approveVocabularyItem(@PathVariable UUID batchId,
+            @PathVariable UUID itemId, Authentication authentication, HttpServletRequest servletRequest) {
+        ManagedUser actor = userAccountService.findManagedUser(authentication.getName());
+        ContentImportService.BatchDetails result = importService.approveVocabularyPreviewItem(batchId, itemId);
+        auditLogService.record(actor.id(), "MANUALLY_APPROVE_IMPORT_ITEM", "IMPORT_ITEM", itemId,
+                "Duyệt thủ công dòng từ vựng có cảnh báo trong lô import " + result.batch().fileName() + ".",
+                servletRequest.getRemoteAddr());
+        return result;
+    }
+
+    @PutMapping("/batches/{batchId}/items/approve-auto-filled")
+    ContentImportService.BatchDetails approveAutoFilledVocabularyItems(@PathVariable UUID batchId,
+            Authentication authentication, HttpServletRequest servletRequest) {
+        ManagedUser actor = userAccountService.findManagedUser(authentication.getName());
+        ContentImportService.BatchDetails result = importService.approveAutoFilledInvalidVocabularyItems(batchId);
+        auditLogService.record(actor.id(), "BULK_APPROVE_AUTO_FILLED_IMPORT_ITEMS", "IMPORT_BATCH", batchId,
+                "Duyệt thủ công toàn bộ mục auto điền đang lỗi trong lô import "
+                        + result.batch().fileName() + ".",
                 servletRequest.getRemoteAddr());
         return result;
     }

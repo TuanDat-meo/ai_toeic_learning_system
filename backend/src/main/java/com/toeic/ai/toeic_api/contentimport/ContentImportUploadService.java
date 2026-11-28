@@ -1,7 +1,10 @@
 package com.toeic.ai.toeic_api.contentimport;
 
 import java.io.IOException;
+import java.io.ByteArrayInputStream;
+import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
+import java.util.zip.ZipInputStream;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
@@ -41,12 +44,12 @@ import software.amazon.awssdk.services.s3.model.PutObjectRequest;
 public class ContentImportUploadService {
     private static final long MAX_FILE_SIZE = 256L * 1024 * 1024;
     private static final Map<ContentType, Set<String>> DOCUMENT_EXTENSIONS = Map.of(
-            ContentType.VOCABULARY, Set.of("pdf", "png", "jpg", "jpeg", "webp", "doc", "docx", "md"),
-            ContentType.GRAMMAR, Set.of("pdf", "png", "jpg", "jpeg", "webp", "doc", "docx", "md"),
+            ContentType.VOCABULARY, Set.of("pdf", "png", "jpg", "jpeg", "webp", "doc", "docx", "txt", "md"),
+            ContentType.GRAMMAR, Set.of("pdf", "png", "jpg", "jpeg", "webp", "doc", "docx", "txt", "md"),
             ContentType.LISTENING, Set.of("pdf", "png", "jpg", "jpeg", "webp", "doc", "docx", "txt", "md"),
             ContentType.READING, Set.of("pdf", "png", "jpg", "jpeg", "webp", "doc", "docx", "txt", "html", "md"),
-            ContentType.QUESTION, Set.of("pdf", "doc", "docx", "md"),
-            ContentType.MOCK_TEST, Set.of("pdf", "png", "jpg", "jpeg", "webp", "doc", "docx", "md"));
+            ContentType.QUESTION, Set.of("pdf", "doc", "docx", "txt", "md"),
+            ContentType.MOCK_TEST, Set.of("pdf", "png", "jpg", "jpeg", "webp", "doc", "docx", "txt", "md"));
     private static final Map<ContentType, Set<String>> MEDIA_EXTENSIONS = Map.of(
             ContentType.VOCABULARY, Set.of("mp3", "wav", "png", "jpg", "jpeg", "webp"),
             ContentType.GRAMMAR, Set.of("png", "jpg", "jpeg", "webp", "mp3", "wav"),
@@ -101,14 +104,14 @@ public class ContentImportUploadService {
     }
 
     public DocumentExtraction extract(ContentType type, MultipartFile file) {
-        String extension = validateFile(file, type, type == null ? Set.of() : DOCUMENT_EXTENSIONS.get(type));
+        String extension = validateDocumentFile(file, type);
         String text = extractText(file, extension);
         String storageKey = store(file, type, extension, false);
         return new DocumentExtraction(safeFileName(file.getOriginalFilename()), type, text, storageKey);
     }
 
     public String extractTextOnly(ContentType type, MultipartFile file) {
-        String extension = validateFile(file, type, type == null ? Set.of() : DOCUMENT_EXTENSIONS.get(type));
+        String extension = validateDocumentFile(file, type);
         return extractText(file, extension);
     }
 
@@ -131,7 +134,7 @@ public class ContentImportUploadService {
     private String extractText(MultipartFile file, String extension) {
         try {
             return switch (extension) {
-                case "pdf", "png", "jpg", "jpeg", "webp" -> extractWithOcr(file);
+                case "pdf", "png", "jpg", "jpeg", "webp" -> extractWithOcr(file, extension);
                 case "doc" -> extractDoc(file);
                 case "docx" -> extractDocx(file);
                 case "html" -> Jsoup.parse(file.getInputStream(), StandardCharsets.UTF_8.name(), "").text();
@@ -143,12 +146,11 @@ public class ContentImportUploadService {
         }
     }
 
-    private String extractWithOcr(MultipartFile file) throws IOException {
+    private String extractWithOcr(MultipartFile file, String extension) throws IOException {
         if (ocrUrl.isBlank()) {
             throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE, "Chưa cấu hình dịch vụ PaddleOCR.");
         }
-        String ext = extension(file.getOriginalFilename());
-        String uploadName = asciiFileName(file.getOriginalFilename());
+        String uploadName = asciiFileNameWithExtension(file.getOriginalFilename(), extension);
         var resource = new ByteArrayResource(file.getBytes()) {
             @Override
             public String getFilename() {
@@ -157,7 +159,7 @@ public class ContentImportUploadService {
         };
         var multipart = new LinkedMultiValueMap<String, Object>();
         var partHeaders = new HttpHeaders();
-        String mimeType = CONTENT_TYPES.getOrDefault(ext, MediaType.APPLICATION_OCTET_STREAM_VALUE);
+        String mimeType = CONTENT_TYPES.getOrDefault(extension, MediaType.APPLICATION_OCTET_STREAM_VALUE);
         partHeaders.setContentType(MediaType.parseMediaType(mimeType));
         multipart.add("file", new HttpEntity<>(resource, partHeaders));
 
@@ -262,6 +264,90 @@ public class ContentImportUploadService {
         return extension;
     }
 
+    private String validateDocumentFile(MultipartFile file, ContentType type) {
+        Set<String> allowedExtensions = type == null ? Set.of() : DOCUMENT_EXTENSIONS.get(type);
+        if (type == null) {
+            throw new IllegalArgumentException("Chọn loại nội dung cần nhập.");
+        }
+        if (file == null || file.isEmpty()) {
+            throw new IllegalArgumentException("Chọn file có dữ liệu trước khi tiếp tục.");
+        }
+        if (file.getSize() > MAX_FILE_SIZE) {
+            throw new IllegalArgumentException("File không được vượt quá 256 MB.");
+        }
+        String name = file.getOriginalFilename();
+        if (name == null || name.isBlank()) {
+            throw new IllegalArgumentException("Không xác định được tên file.");
+        }
+
+        String extension;
+        try {
+            extension = detectDocumentExtension(file, extension(name));
+        } catch (IOException exception) {
+            throw new IllegalArgumentException("Không thể kiểm tra định dạng thực của file.");
+        }
+        if (!allowedExtensions.contains(extension)) {
+            String allowed = allowedExtensions.stream().sorted().map(value -> "." + value)
+                    .collect(Collectors.joining(", "));
+            throw new IllegalArgumentException(
+                    "Định dạng không được hỗ trợ hoặc không nhận dạng được. Loại nội dung này cho phép: "
+                            + allowed + ".");
+        }
+        return extension;
+    }
+
+    private String detectDocumentExtension(MultipartFile file, String filenameExtension) throws IOException {
+        byte[] bytes = file.getBytes();
+        if (startsWith(bytes, "%PDF-".getBytes(StandardCharsets.US_ASCII))) return "pdf";
+        if (startsWith(bytes, new byte[] {(byte) 0xD0, (byte) 0xCF, 0x11, (byte) 0xE0,
+                (byte) 0xA1, (byte) 0xB1, 0x1A, (byte) 0xE1})) return "doc";
+        if (startsWith(bytes, new byte[] { (byte) 0x89, 'P', 'N', 'G', 0x0D, 0x0A, 0x1A, 0x0A })) return "png";
+        if (startsWith(bytes, new byte[] { (byte) 0xFF, (byte) 0xD8, (byte) 0xFF })) return "jpg";
+        if (bytes.length >= 12 && new String(bytes, 0, 4, StandardCharsets.US_ASCII).equals("RIFF")
+                && new String(bytes, 8, 4, StandardCharsets.US_ASCII).equals("WEBP")) return "webp";
+        if (startsWith(bytes, new byte[] { 'P', 'K', 0x03, 0x04 }) && isWordDocument(bytes)) return "docx";
+
+        if (Set.of("txt", "md", "html").contains(filenameExtension) || isUtf8Text(bytes)) {
+            return filenameExtension.equals("html") ? "html"
+                    : filenameExtension.equals("md") ? "md" : "txt";
+        }
+        return filenameExtension;
+    }
+
+    private boolean isWordDocument(byte[] bytes) throws IOException {
+        boolean hasDocumentXml = false;
+        try (ZipInputStream zip = new ZipInputStream(new ByteArrayInputStream(bytes))) {
+            java.util.zip.ZipEntry entry;
+            while ((entry = zip.getNextEntry()) != null) {
+                if ("word/document.xml".equals(entry.getName())) {
+                    hasDocumentXml = true;
+                    break;
+                }
+            }
+        }
+        return hasDocumentXml;
+    }
+
+    private boolean isUtf8Text(byte[] bytes) {
+        if (bytes.length == 0) return false;
+        try {
+            String text = StandardCharsets.UTF_8.newDecoder().decode(ByteBuffer.wrap(bytes)).toString();
+            return text.indexOf('\0') < 0 && text.chars().filter(character ->
+                    !Character.isISOControl(character) || character == '\n' || character == '\r' || character == '\t')
+                    .count() >= text.length() * 0.9;
+        } catch (java.nio.charset.CharacterCodingException exception) {
+            return false;
+        }
+    }
+
+    private boolean startsWith(byte[] bytes, byte[] signature) {
+        if (bytes.length < signature.length) return false;
+        for (int index = 0; index < signature.length; index++) {
+            if (bytes[index] != signature[index]) return false;
+        }
+        return true;
+    }
+
     private static void appendLine(StringBuilder text, String value) {
         if (value != null && !value.isBlank()) {
             if (text.length() > 0) {
@@ -286,6 +372,13 @@ public class ContentImportUploadService {
             return "upload.file";
         }
         return filename.replaceAll("[^a-zA-Z0-9._-]", "_");
+    }
+
+    private static String asciiFileNameWithExtension(String filename, String extension) {
+        String safeName = asciiFileName(filename);
+        int dot = safeName.lastIndexOf('.');
+        String baseName = dot > 0 ? safeName.substring(0, dot) : safeName;
+        return baseName + "." + extension;
     }
 
     private static String trimTrailingSlash(String value) {

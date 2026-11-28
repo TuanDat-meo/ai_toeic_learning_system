@@ -25,8 +25,6 @@ import java.util.stream.Collectors;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
-import org.springframework.boot.context.event.ApplicationReadyEvent;
-import org.springframework.context.event.EventListener;
 import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
@@ -63,6 +61,21 @@ public class VocabularyService {
                         + "s.status, s.release_at "
                         + "FROM vocabulary_test_sets s "
                         + "WHERE s.status = 'PUBLISHED' AND (s.release_at IS NULL OR s.release_at <= now())");
+        List<Object> args = new ArrayList<>();
+        if (category != null && !category.isBlank() && !"all".equalsIgnoreCase(category)) {
+            query.append(" AND s.category = ?");
+            args.add(category);
+        }
+        query.append(" ORDER BY s.id ASC");
+        return jdbc.query(query.toString(), (rs, rowNum) -> mapSetSummary(rs), args.toArray());
+    }
+
+    public List<VocabularyTestSet> listAdminSetSummaries(String category) {
+        StringBuilder query = new StringBuilder(
+                "SELECT s.id, s.title, s.year, s.category, "
+                        + "COALESCE((SELECT COUNT(*) FROM vocabulary_items w WHERE w.set_id = s.id), s.word_count, 0) AS word_count, "
+                        + "s.status, s.release_at "
+                        + "FROM vocabulary_test_sets s WHERE 1=1");
         List<Object> args = new ArrayList<>();
         if (category != null && !category.isBlank() && !"all".equalsIgnoreCase(category)) {
             query.append(" AND s.category = ?");
@@ -2019,10 +2032,14 @@ public class VocabularyService {
 
     @Transactional
     public void deleteSet(String setId) {
+        List<String> words = jdbc.query(
+                "SELECT DISTINCT word FROM vocabulary_items WHERE set_id = ?",
+                (rs, rowNum) -> rs.getString("word"), setId);
         int rows = jdbc.update("DELETE FROM vocabulary_test_sets WHERE id = ?", setId);
         if (rows == 0) {
             throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Không tìm thấy bộ từ vựng: " + setId);
         }
+        cleanupDeletedVocabularyImportHistoryBulk(words);
     }
 
     @Transactional
@@ -2236,14 +2253,203 @@ public class VocabularyService {
 
     @Transactional
     public void deleteWord(String wordId) {
-        List<String> setIds = jdbc.query("SELECT set_id FROM vocabulary_items WHERE id = ?", (rs, rowNum) -> rs.getString("set_id"), wordId);
+        List<DeletedVocabularyWord> words = jdbc.query(
+                "SELECT set_id, word FROM vocabulary_items WHERE id = ?",
+                (rs, rowNum) -> new DeletedVocabularyWord(rs.getString("set_id"), rs.getString("word")),
+                wordId);
+        List<String> setIds = words.stream().map(DeletedVocabularyWord::setId).toList();
         if (setIds.isEmpty()) {
             throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Không tìm thấy từ vựng: " + wordId);
         }
         String setId = setIds.get(0);
+        String word = words.get(0).word();
         jdbc.update("DELETE FROM vocabulary_items WHERE id = ?", wordId);
         jdbc.update("UPDATE vocabulary_test_sets SET word_count = (SELECT count(*) FROM vocabulary_items WHERE set_id = ?), updated_at = now() WHERE id = ?", setId, setId);
+        cleanupDeletedVocabularyImportHistoryForWord(word);
     }
+
+    private void cleanupDeletedVocabularyImportHistoryBulk(List<String> deletedWords) {
+        List<String> normalizedWords = deletedWords.stream()
+                .filter(value -> value != null && !value.isBlank())
+                .map(value -> value.trim().toLowerCase(Locale.ROOT))
+                .distinct()
+                .toList();
+        if (normalizedWords.isEmpty()) return;
+
+        jdbc.execute("""
+                CREATE TEMP TABLE IF NOT EXISTS tmp_deleted_vocabulary_words (
+                    normalized_word text PRIMARY KEY
+                ) ON COMMIT DROP
+                """);
+        jdbc.execute("""
+                CREATE TEMP TABLE IF NOT EXISTS tmp_deleted_vocabulary_content (
+                    id uuid PRIMARY KEY
+                ) ON COMMIT DROP
+                """);
+        jdbc.execute("""
+                CREATE TEMP TABLE IF NOT EXISTS tmp_deleted_vocabulary_items (
+                    id uuid PRIMARY KEY,
+                    import_batch_id uuid NOT NULL
+                ) ON COMMIT DROP
+                """);
+        jdbc.update("TRUNCATE tmp_deleted_vocabulary_words, tmp_deleted_vocabulary_content, tmp_deleted_vocabulary_items");
+        jdbc.batchUpdate(
+                "INSERT INTO tmp_deleted_vocabulary_words (normalized_word) VALUES (?) ON CONFLICT DO NOTHING",
+                normalizedWords,
+                500,
+                (statement, word) -> statement.setString(1, word));
+
+        jdbc.update("""
+                INSERT INTO tmp_deleted_vocabulary_content (id)
+                SELECT DISTINCT content.id
+                FROM imported_content content
+                JOIN tmp_deleted_vocabulary_words deleted
+                  ON lower(trim(content.payload_json ->> 'word')) = deleted.normalized_word
+                WHERE content.content_type = 'VOCABULARY'
+                  AND NOT EXISTS (
+                      SELECT 1
+                      FROM vocabulary_items remaining
+                      WHERE lower(trim(remaining.word)) = deleted.normalized_word
+                  )
+                """);
+        jdbc.update("""
+                INSERT INTO tmp_deleted_vocabulary_items (id, import_batch_id)
+                SELECT DISTINCT item.id, item.import_batch_id
+                FROM import_items item
+                WHERE item.id IN (
+                    SELECT content.source_import_item_id
+                    FROM imported_content content
+                    JOIN tmp_deleted_vocabulary_content deleted ON deleted.id = content.id
+                    WHERE content.source_import_item_id IS NOT NULL
+                )
+                OR item.duplicate_of_content_id IN (
+                    SELECT id FROM tmp_deleted_vocabulary_content
+                )
+                """);
+        jdbc.update("""
+                UPDATE import_items item
+                SET raw_data = '{}'::jsonb, normalized_data = '{}'::jsonb,
+                    validation_errors = '[]'::jsonb, dedupe_key = NULL, title = NULL,
+                    duplicate_resolution = NULL, duplicate_of_content_id = NULL,
+                    status = 'DELETED'
+                FROM tmp_deleted_vocabulary_items deleted
+                WHERE item.id = deleted.id
+                """);
+        jdbc.update("""
+                DELETE FROM imported_content content
+                USING tmp_deleted_vocabulary_content deleted
+                WHERE content.id = deleted.id
+                """);
+        jdbc.update("""
+                UPDATE import_batches batch
+                SET status = CASE
+                        WHEN NOT EXISTS (SELECT 1 FROM import_items
+                                         WHERE import_batch_id = batch.id AND status <> 'DELETED')
+                            THEN 'DELETED'
+                        WHEN EXISTS (SELECT 1 FROM import_items
+                                     WHERE import_batch_id = batch.id AND status = 'DELETED')
+                            THEN 'PARTIAL_DELETED'
+                        ELSE batch.status
+                    END,
+                    completed_at = CASE
+                        WHEN NOT EXISTS (SELECT 1 FROM import_items
+                                         WHERE import_batch_id = batch.id AND status <> 'DELETED')
+                            THEN now()
+                        ELSE batch.completed_at
+                    END,
+                    success_count = (SELECT count(*) FROM import_items
+                                     WHERE import_batch_id = batch.id
+                                       AND (status IN ('VALID', 'PUBLISHED')
+                                            OR (status = 'DUPLICATE'
+                                                AND duplicate_resolution = 'ADD_MEANING'))),
+                    failed_count = (SELECT count(*) FROM import_items
+                                    WHERE import_batch_id = batch.id AND status IN ('INVALID', 'DUPLICATE'))
+                WHERE batch.id IN (
+                    SELECT DISTINCT import_batch_id FROM tmp_deleted_vocabulary_items
+                )
+                """);
+    }
+
+    private void cleanupDeletedVocabularyImportHistoryForWord(String normalizedWord) {
+        Integer remainingWords = jdbc.queryForObject(
+                "SELECT count(*) FROM vocabulary_items WHERE lower(trim(word)) = lower(trim(?))",
+                Integer.class, normalizedWord);
+        if (remainingWords != null && remainingWords > 0) return;
+
+        List<UUID> importedContentIds = jdbc.query(
+                """
+                SELECT id FROM imported_content
+                WHERE content_type = 'VOCABULARY'
+                  AND lower(trim(payload_json ->> 'word')) = lower(trim(?))
+                """,
+                (rs, rowNum) -> rs.getObject("id", UUID.class), normalizedWord);
+        List<UUID> affectedBatches = new ArrayList<>();
+        List<UUID> affectedItems = new ArrayList<>();
+        for (UUID importedContentId : importedContentIds) {
+            UUID sourceItemId = jdbc.queryForObject(
+                    "SELECT source_import_item_id FROM imported_content WHERE id = ?",
+                    UUID.class, importedContentId);
+            affectedItems.add(sourceItemId);
+            affectedItems.addAll(jdbc.query(
+                    "SELECT id FROM import_items WHERE duplicate_of_content_id = ?",
+                    (rs, rowNum) -> rs.getObject("id", UUID.class), importedContentId));
+            affectedBatches.addAll(jdbc.query(
+                    """
+                    SELECT DISTINCT import_batch_id
+                    FROM import_items
+                    WHERE id = ? OR duplicate_of_content_id = ?
+                    """,
+                    (rs, rowNum) -> rs.getObject("import_batch_id", UUID.class),
+                    sourceItemId, importedContentId));
+        }
+        for (UUID itemId : affectedItems.stream().distinct().toList()) {
+            jdbc.update(
+                    """
+                    UPDATE import_items
+                    SET raw_data = '{}'::jsonb, normalized_data = '{}'::jsonb,
+                        validation_errors = '[]'::jsonb, dedupe_key = NULL, title = NULL,
+                        duplicate_resolution = NULL, duplicate_of_content_id = NULL,
+                        status = 'DELETED'
+                    WHERE id = ?
+                    """,
+                    itemId);
+        }
+        for (UUID importedContentId : importedContentIds) {
+            jdbc.update("DELETE FROM imported_content WHERE id = ?", importedContentId);
+        }
+        for (UUID batchId : affectedBatches.stream().distinct().toList()) {
+            jdbc.update(
+                    """
+                    UPDATE import_batches
+                    SET status = CASE
+                            WHEN NOT EXISTS (SELECT 1 FROM import_items
+                                             WHERE import_batch_id = ? AND status <> 'DELETED')
+                                THEN 'DELETED'
+                            WHEN EXISTS (SELECT 1 FROM import_items
+                                         WHERE import_batch_id = ? AND status = 'DELETED')
+                                THEN 'PARTIAL_DELETED'
+                            ELSE status
+                        END,
+                        completed_at = CASE
+                            WHEN NOT EXISTS (SELECT 1 FROM import_items
+                                             WHERE import_batch_id = ? AND status <> 'DELETED')
+                                THEN now()
+                            ELSE completed_at
+                        END,
+                        success_count = (SELECT count(*) FROM import_items
+                                         WHERE import_batch_id = ?
+                                           AND (status IN ('VALID', 'PUBLISHED')
+                                                OR (status = 'DUPLICATE'
+                                                    AND duplicate_resolution = 'ADD_MEANING'))),
+                        failed_count = (SELECT count(*) FROM import_items
+                                        WHERE import_batch_id = ? AND status IN ('INVALID', 'DUPLICATE'))
+                    WHERE id = ?
+                    """,
+                    batchId, batchId, batchId, batchId, batchId, batchId);
+        }
+    }
+
+    private record DeletedVocabularyWord(String setId, String word) { }
 
     static String vocabularyAudioUrl(String audioUrl, String word) {
         String source = audioUrl == null ? "" : audioUrl.trim();
@@ -2360,7 +2566,8 @@ public class VocabularyService {
                         """, setId, title, topic);
             }
         } else {
-            setId = "ets2024-t1";
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                    "Cần chọn bộ từ vựng đích hoặc cung cấp chủ đề trước khi nhập từ.");
         }
 
         // Determine title and category for the test set
@@ -2487,118 +2694,6 @@ public class VocabularyService {
             ));
         }
         return senses;
-    }
-
-    @EventListener(ApplicationReadyEvent.class)
-    @Transactional
-    public void seedInitialDataIfEmpty() {
-        boolean initializeDefaultVocabulary = jdbc.update("""
-                INSERT INTO vocabulary_seed_state (seed_key)
-                VALUES ('default-vocabulary')
-                ON CONFLICT (seed_key) DO NOTHING
-                """) == 1;
-        if (!initializeDefaultVocabulary) {
-            jdbc.update("""
-                    UPDATE vocabulary_test_sets s
-                    SET word_count = (SELECT count(*) FROM vocabulary_items w WHERE w.set_id = s.id)
-                    """);
-            return;
-        }
-
-        jdbc.update("""
-                INSERT INTO vocabulary_test_sets (id, title, year, category, word_count, status)
-                VALUES ('ets2024-t1', 'ETS 2024 - Test 1 Vocabulary', '2024', '2024', 8, 'PUBLISHED')
-                ON CONFLICT (id) DO NOTHING
-                """);
-        jdbc.update("""
-                INSERT INTO vocabulary_test_sets (id, title, year, category, word_count, status)
-                VALUES ('ets2024-t2', 'ETS 2024 - Test 2 Vocabulary', '2024', '2024', 8, 'PUBLISHED')
-                ON CONFLICT (id) DO NOTHING
-                """);
-        jdbc.update("""
-                INSERT INTO vocabulary_test_sets (id, title, year, category, word_count, status)
-                VALUES ('600-essential', '600 Từ Vựng Thiết Yếu Cho TOEIC', '2024', '600_essential', 10, 'PUBLISHED')
-                ON CONFLICT (id) DO NOTHING
-                """);
-
-        Integer t1WordCount = jdbc.queryForObject(
-                "SELECT count(*) FROM vocabulary_items WHERE set_id = 'ets2024-t1'", Integer.class);
-        if (t1WordCount == null || t1WordCount == 0) {
-            String[][] wordsT1 = {
-                {"w-1", "negotiate", "/nəˈɡoʊʃieɪt/", "Verb", "Đàm phán, thương lượng hợp đồng", "The executive team successfully negotiated a lucrative distribution agreement.", "Ban điều hành đã thương lượng thành công thỏa thuận phân phối.", "B2", "true"},
-                {"w-2", "invoice", "/ˈɪnvɔɪs/", "Noun", "Hóa đơn thanh toán hàng hóa", "All invoices must be submitted to the finance department by the end of each month.", "Tất cả hóa đơn phải được nộp cho bộ phận tài chính vào cuối tháng.", "B1", "false"},
-                {"w-3", "implement", "/ˈɪmplɪment/", "Verb", "Triển khai, thực thi chính sách mới", "We plan to implement the revised safety protocol starting next Monday.", "Chúng tôi dự định thực thi quy trình an toàn đã sửa đổi vào thứ Hai tới.", "B2", "false"},
-                {"w-4", "itinerary", "/aɪˈtɪnəreri/", "Noun", "Lịch trình chuyến đi công tác", "The corporate travel coordinator emailed the complete flight itinerary.", "Điều phối viên đã gửi email lịch trình chuyến bay đầy đủ.", "B1", "false"},
-                {"w-5", "warranty", "/ˈwɔːrənti/", "Noun", "Phiếu bảo hành chất lượng sản phẩm", "The commercial air conditioner is covered by an extensive three-year warranty.", "Máy điều hòa thương mại được bảo hành toàn diện trong 3 năm.", "B1", "true"},
-                {"w-6", "collaborate", "/kəˈlæbəreɪt/", "Verb", "Hợp tác làm việc cùng nhau", "Our graphic designers collaborate closely with the copywriters on every ad campaign.", "Các nhà thiết kế đồ họa hợp tác chặt chẽ với người viết lời quảng cáo.", "B2", "false"},
-                {"w-7", "revenue", "/ˈrevənuː/", "Noun", "Doanh thu của doanh nghiệp", "Annual revenue increased by fifteen percent following the expansion into overseas markets.", "Doanh thu hàng năm tăng 15% sau khi mở rộng ra thị trường nước ngoài.", "B2", "true"},
-                {"w-8", "specifications", "/ˌspesɪfɪˈkeɪʃnz/", "Noun", "Thông số kỹ thuật chi tiết", "Engineers verified that the prototype strictly met all manufacturing specifications.", "Các kỹ sư xác nhận rằng mẫu thử nghiệm đáp ứng nghiêm ngặt thông số kỹ thuật.", "B2", "false"}
-            };
-
-            for (int i = 0; i < wordsT1.length; i++) {
-                String[] w = wordsT1[i];
-                jdbc.update("""
-                        INSERT INTO vocabulary_items (id, set_id, word, ipa, part_of_speech, meaning, example, example_meaning, level, starred, order_index)
-                        VALUES (?, 'ets2024-t1', ?, ?, ?, ?, ?, ?, ?, ?::boolean, ?)
-                        ON CONFLICT (id) DO NOTHING
-                        """, w[0], w[1], w[2], w[3], w[4], w[5], w[6], w[7], Boolean.parseBoolean(w[8]), i);
-            }
-        }
-
-        Integer t2WordCount = jdbc.queryForObject(
-                "SELECT count(*) FROM vocabulary_items WHERE set_id = 'ets2024-t2'", Integer.class);
-        if (t2WordCount == null || t2WordCount == 0) {
-            String[][] wordsT2 = {
-                {"w-t2-1", "compromise", "/ˈkɑːmprəmaɪz/", "Noun", "Sự thỏa hiệp, thỏa thuận nhượng bộ", "The management reached a compromise with the union over working hours.", "Ban quản lý đã đạt được thỏa thuận thỏa hiệp với công đoàn về giờ làm việc.", "B2", "true"},
-                {"w-t2-2", "delegate", "/ˈdelɪɡeɪt/", "Verb", "Ủy thác, phân công nhiệm vụ", "A successful manager knows how to delegate responsibilities effectively.", "Một người quản lý thành công biết cách phân công trách nhiệm một cách hiệu quả.", "B2", "false"},
-                {"w-t2-3", "facilitate", "/fəˈsɪlɪteɪt/", "Verb", "Tạo điều kiện thuận lợi, hỗ trợ tiến trình", "The new software is designed to facilitate communication between departments.", "Phần mềm mới được thiết kế để tạo điều kiện liên lạc thuận lợi giữa các phòng ban.", "B2", "false"},
-                {"w-t2-4", "mandatory", "/ˈmændətɔːri/", "Adjective", "Bắt buộc theo quy định", "Attendance at the workplace safety workshop is mandatory for all personnel.", "Tham dự hội thảo an toàn lao động là bắt buộc đối với tất cả nhân viên.", "B1", "true"},
-                {"w-t2-5", "lucrative", "/ˈluːkrətɪv/", "Adjective", "Sinh lợi nhiều, mang lại lợi nhuận cao", "The merger opened up lucrative opportunities in the international market.", "Vụ sáp nhập đã mở ra những cơ hội sinh lời lớn tại thị trường quốc tế.", "B2", "false"},
-                {"w-t2-6", "reimburse", "/ˌriːɪmˈbɜːrs/", "Verb", "Hoàn trả chi phí, bồi hoàn tiền", "The company will reimburse travel expenses within five business days.", "Công ty sẽ hoàn trả các khoản chi phí đi lại trong vòng năm ngày làm việc.", "B1", "true"},
-                {"w-t2-7", "preliminary", "/prɪˈlɪmɪneri/", "Adjective", "Sơ bộ, mở đầu, chuẩn bị", "The preliminary findings of the financial audit will be released tomorrow.", "Các kết quả sơ bộ của đợt kiểm toán tài chính sẽ được công bố vào ngày mai.", "B2", "false"},
-                {"w-t2-8", "tenant", "/ˈtenənt/", "Noun", "Người thuê nhà, bên thuê mặt bằng", "All tenants are required to follow the building noise regulations after 10 PM.", "Tất cả khách thuê được yêu cầu tuân thủ quy định về tiếng ồn sau 10 giờ tối.", "B1", "false"}
-            };
-
-            for (int i = 0; i < wordsT2.length; i++) {
-                String[] w = wordsT2[i];
-                jdbc.update("""
-                        INSERT INTO vocabulary_items (id, set_id, word, ipa, part_of_speech, meaning, example, example_meaning, level, starred, order_index)
-                        VALUES (?, 'ets2024-t2', ?, ?, ?, ?, ?, ?, ?, ?::boolean, ?)
-                        ON CONFLICT (id) DO NOTHING
-                        """, w[0], w[1], w[2], w[3], w[4], w[5], w[6], w[7], Boolean.parseBoolean(w[8]), i);
-            }
-        }
-
-        Integer w600Count = jdbc.queryForObject(
-                "SELECT count(*) FROM vocabulary_items WHERE set_id = '600-essential'", Integer.class);
-        if (w600Count == null || w600Count == 0) {
-            String[][] words600 = {
-                {"w-600-1", "abide by", "/əˈbaɪd baɪ/", "Verb", "Tuân thủ, tuân theo hợp đồng", "Both parties agreed to abide by the terms stated in the agreement.", "Cả hai bên đã đồng ý tuân thủ các điều khoản được nêu trong hợp đồng.", "B1", "true"},
-                {"w-600-2", "agreement", "/əˈɡriːmənt/", "Noun", "Hợp đồng, sự thỏa thuận", "The commercial agreement was signed after weeks of negotiations.", "Hợp đồng thương mại đã được ký kết sau nhiều tuần đàm phán.", "A2", "false"},
-                {"w-600-3", "assurance", "/əˈʃʊrəns/", "Noun", "Sự cam đoan, sự bảo đảm", "The sales director gave his assurance that the delivery would arrive on schedule.", "Giám đốc bán hàng đã cam đoan rằng hàng sẽ đến đúng lịch trình.", "B2", "false"},
-                {"w-600-4", "cancellation", "/ˌkænsəˈleɪʃn/", "Noun", "Sự hủy bỏ, chấm dứt", "The client clause specifies penalty fees in case of late contract cancellation.", "Điều khoản khách hàng quy định mức phí phạt trong trường hợp hủy hợp đồng trễ.", "B1", "true"},
-                {"w-600-5", "determine", "/dɪˈtɜːrmɪn/", "Verb", "Xác định, quyết định một cách rõ ràng", "Market research helped the committee determine the most competitive retail price.", "Nghiên cứu thị trường đã giúp ủy ban xác định mức giá bán lẻ cạnh tranh nhất.", "B1", "false"},
-                {"w-600-6", "engage", "/ɪnˈɡeɪdʒ/", "Verb", "Tham gia, cam kết tham gia", "The firm decided to engage an external consulting agency for market entry.", "Công ty đã quyết định thuê một đơn vị tư vấn bên ngoài để tiếp cận thị trường.", "B2", "false"},
-                {"w-600-7", "establish", "/ɪˈstæblɪʃ/", "Verb", "Thiết lập, thành lập mối quan hệ", "The two enterprises collaborated to establish long-term strategic cooperation.", "Hai doanh nghiệp đã hợp tác nhằm thiết lập mối quan hệ chiến lược lâu dài.", "B1", "true"},
-                {"w-600-8", "obligate", "/ˈɑːblɪɡeɪt/", "Verb", "Bắt buộc, ràng buộc nghĩa vụ", "The confidentiality clause obligates employees to protect proprietary data.", "Điều khoản bảo mật ràng buộc nhân viên phải bảo vệ dữ liệu độc quyền.", "B2", "false"},
-                {"w-600-9", "party", "/ˈpɑːrti/", "Noun", "Bên tham gia hợp đồng / thỏa thuận", "The contract is only legally binding when signed by both interested parties.", "Hợp đồng chỉ có hiệu lực pháp lý khi được ký bởi cả hai bên liên quan.", "B1", "false"},
-                {"w-600-10", "provision", "/prəˈvɪʒn/", "Noun", "Điều khoản hợp đồng, sự dự phòng", "Under the provisions of the lease, rent will increase by three percent annually.", "Theo các điều khoản của hợp đồng thuê, tiền thuê sẽ tăng 3% hàng năm.", "B2", "true"}
-            };
-
-            for (int i = 0; i < words600.length; i++) {
-                String[] w = words600[i];
-                jdbc.update("""
-                        INSERT INTO vocabulary_items (id, set_id, word, ipa, part_of_speech, meaning, example, example_meaning, level, starred, order_index)
-                        VALUES (?, '600-essential', ?, ?, ?, ?, ?, ?, ?, ?::boolean, ?)
-                        ON CONFLICT (id) DO NOTHING
-                        """, w[0], w[1], w[2], w[3], w[4], w[5], w[6], w[7], Boolean.parseBoolean(w[8]), i);
-            }
-        }
-
-        jdbc.update("""
-                UPDATE vocabulary_test_sets s
-                SET word_count = (SELECT count(*) FROM vocabulary_items w WHERE w.set_id = s.id)
-                """);
     }
 
     private VocabularyTestSet mapSetSummary(ResultSet rs) throws SQLException {

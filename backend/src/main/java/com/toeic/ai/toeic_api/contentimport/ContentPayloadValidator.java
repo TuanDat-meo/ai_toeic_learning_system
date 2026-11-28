@@ -20,11 +20,14 @@ import com.toeic.ai.toeic_api.vocabulary.VocabularyPartOfSpeech;
 
 @Component
 public class ContentPayloadValidator {
+    private static final String DICTIONARY_AUTO_FILLED_FIELD = "_dictionaryAutoFilled";
+    private static final String MANUAL_APPROVED_FIELD = "_manualApproved";
     private static final Set<String> VOCABULARY_FIELDS = Set.of(
             "word", "meaning", "pos", "partOfSpeech", "ipa", "example", "exampleEn",
             "exampleVi", "topic", "category", "setName", "setId", "set_id", "level", "synonyms", "antonyms",
             "collocations", "audioUrl", "imageUrl", "senses", "subCategory", "sub_category",
-            "wordFamily", "word_family");
+            "wordFamily", "word_family", DocumentContentRecognizer.RECOGNITION_ISSUE_FIELD,
+            DocumentContentRecognizer.RECOGNITION_SOURCE_FIELD);
     private static final Set<String> GRAMMAR_FIELDS = Set.of(
             "title", "titleVi", "titleEn", "englishTitle", "english_title",
             "code", "topicCode", "codeName", "category",
@@ -61,7 +64,9 @@ public class ContentPayloadValidator {
         List<String> errors = new ArrayList<>();
         Set<String> allowedFields = fieldsFor(type);
         raw.fieldNames().forEachRemaining(field -> {
-            if (!allowedFields.contains(field)) {
+            if (!allowedFields.contains(field)
+                    && !(type == ContentType.VOCABULARY
+                            && Set.of(DICTIONARY_AUTO_FILLED_FIELD, MANUAL_APPROVED_FIELD).contains(field))) {
                 errors.add("Không nhận diện được cột \"" + field + "\".");
             }
         });
@@ -76,8 +81,10 @@ public class ContentPayloadValidator {
         }
 
         String title = titleFor(type, normalized);
-        if (title.length() > 500) {
+        int titleCodePoints = title.codePointCount(0, title.length());
+        if (titleCodePoints > 500) {
             errors.add("Tiêu đề không được vượt quá 500 ký tự.");
+            title = title.substring(0, title.offsetByCodePoints(0, 500));
         }
         return new ValidationResult(normalized, List.copyOf(errors), digest(identityFor(type, normalized)), title);
     }
@@ -147,6 +154,7 @@ public class ContentPayloadValidator {
         copyText(raw, out, "example", errors, false);
         copyText(raw, out, "exampleEn", errors, false);
         copyText(raw, out, "exampleVi", errors, false);
+        validateVocabularyTextColumns(out, errors);
         copyText(raw, out, "subCategory", errors, false);
         if (!raw.has("subCategory")) copyText(raw, out, "sub_category", errors, false);
         if (out.has("sub_category")) out.put("subCategory", out.remove("sub_category").asText());
@@ -169,7 +177,68 @@ public class ContentPayloadValidator {
         copyText(raw, out, "audioUrl", errors, false);
         copyText(raw, out, "imageUrl", errors, false);
         validateUrl(out, "audioUrl", errors);
-        validateUrl(out, "imageUrl", errors);
+        errors.addAll(vocabularyPersistenceErrors(out));
+    }
+
+    public List<String> vocabularyPersistenceErrors(JsonNode vocabulary) {
+        List<String> errors = new ArrayList<>();
+        validateStorageLength(vocabulary, "word", 128, errors);
+        validateStorageLength(vocabulary, "ipa", 128, errors);
+        validateStorageLength(vocabulary, "pos", 64, errors);
+        validateStorageLength(vocabulary, "setId", 64, errors);
+        validateStorageLength(vocabulary, "category", 255, errors);
+        validateStorageLength(vocabulary, "setName", 255, errors);
+        JsonNode senses = vocabulary.path("senses");
+        if (senses.isArray()) {
+            for (int index = 0; index < senses.size(); index++) {
+                JsonNode sense = senses.get(index);
+                validateStorageLength(sense, "partOfSpeech", 64, "senses[" + index + "].partOfSpeech", errors);
+                validateStorageLength(sense, "subCategory", 128, "senses[" + index + "].subCategory", errors);
+            }
+        }
+        return List.copyOf(errors);
+    }
+
+    private void validateStorageLength(JsonNode data, String field, int maxCodePoints, List<String> errors) {
+        validateStorageLength(data, field, maxCodePoints, field, errors);
+    }
+
+    private void validateStorageLength(
+            JsonNode data, String field, int maxCodePoints, String label, List<String> errors) {
+        JsonNode value = data.path(field);
+        if (!value.isTextual()) return;
+        String text = value.asText();
+        int length = text.codePointCount(0, text.length());
+        if (length > maxCodePoints) {
+            errors.add("Trường \"" + label + "\" vượt giới hạn lưu trữ " + maxCodePoints + " ký tự.");
+        }
+    }
+
+    private void validateVocabularyTextColumns(ObjectNode vocabulary, List<String> errors) {
+        String meaning = vocabulary.path("meaning").asText();
+        if (meaning.matches("(?is).*\\((?:n|v|adj|adv|prep|conj|pron|interj)\\).*")) {
+            errors.add("Trường \"meaning\" có nhãn từ loại lẫn trong nội dung; hãy rà soát lại các cột đã trích xuất.");
+        }
+
+        if (containsVietnameseDiacritics(meaning) && containsEnglishSentenceMarker(meaning)) {
+            errors.add("Trường \"meaning\" có dấu hiệu chứa câu tiếng Anh; hãy rà soát lại việc tách cột.");
+        }
+        String exampleVi = vocabulary.path("exampleVi").asText();
+        if (containsVietnameseDiacritics(exampleVi) && containsEnglishSentenceMarker(exampleVi)) {
+            errors.add("Trường \"exampleVi\" có dấu hiệu chứa nội dung tiếng Anh; hãy rà soát lại việc tách cột.");
+        }
+        if (containsVietnameseDiacritics(vocabulary.path("exampleEn").asText())) {
+            errors.add("Trường \"exampleEn\" có dấu hiệu chứa nội dung tiếng Việt; hãy rà soát lại việc tách cột.");
+        }
+    }
+
+    private boolean containsVietnameseDiacritics(String value) {
+        String decomposed = Normalizer.normalize(value, Normalizer.Form.NFD);
+        return decomposed.matches("(?s).*\\p{M}.*") || value.matches("(?s).*[đĐ].*");
+    }
+
+    private boolean containsEnglishSentenceMarker(String value) {
+        return value.matches("(?iuU).*\\b(?:the|a|an|to|of|is|are|was|were|and|with|for|by|have|has)\\b.*");
     }
 
     private void normalizeVocabularySenses(JsonNode raw, ObjectNode out, List<String> errors) {

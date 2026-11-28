@@ -18,6 +18,7 @@ import org.springframework.http.MediaType;
 import org.springframework.mock.web.MockMultipartFile;
 import org.springframework.test.web.client.MockRestServiceServer;
 import org.springframework.web.client.RestClient;
+import org.apache.poi.xwpf.usermodel.XWPFDocument;
 
 import software.amazon.awssdk.core.sync.RequestBody;
 import software.amazon.awssdk.services.s3.S3Client;
@@ -74,7 +75,8 @@ class ContentImportUploadServiceTest {
 
     @Test
     void rejectsDocumentFormatNotAllowedForTheSelectedContentType() {
-        var file = new MockMultipartFile("file", "vocabulary.txt", "text/plain", "word".getBytes());
+        var file = new MockMultipartFile("file", "vocabulary.exe", "application/octet-stream",
+                new byte[] { 0, 1, 2, 3 });
 
         assertThatThrownBy(() -> service.extract(ContentType.VOCABULARY, file))
                 .isInstanceOf(IllegalArgumentException.class)
@@ -101,6 +103,38 @@ class ContentImportUploadServiceTest {
 
         assertThat(result.text()).isEqualTo("schedule");
         ocrServer.verify();
+    }
+
+    @Test
+    void detectsWordDocumentRenamedWithPdfExtensionAndExtractsItWithoutOcr() throws Exception {
+        byte[] docxBytes;
+        try (var document = new XWPFDocument(); var output = new java.io.ByteArrayOutputStream()) {
+            document.createParagraph().createRun().setText("abundance plentiful; dồi dào");
+            document.write(output);
+            docxBytes = output.toByteArray();
+        }
+        var file = new MockMultipartFile("file", "Danh-sach-3000-tu-vung-TOEIC.docx.pdf",
+                "application/pdf", docxBytes);
+
+        var result = service.extract(ContentType.VOCABULARY, file);
+
+        assertThat(result.text()).contains("abundance plentiful; dồi dào");
+        verify(s3Client).putObject(any(PutObjectRequest.class), any(RequestBody.class));
+    }
+
+    @Test
+    void detectsWordDocumentContentEvenWhenItsFilenameExtensionIsUnknown() throws Exception {
+        byte[] docxBytes;
+        try (var document = new XWPFDocument(); var output = new java.io.ByteArrayOutputStream()) {
+            document.createParagraph().createRun().setText("reliable đáng tin cậy");
+            document.write(output);
+            docxBytes = output.toByteArray();
+        }
+        var file = new MockMultipartFile("file", "vocabulary.upload", "application/octet-stream", docxBytes);
+
+        var text = service.extractTextOnly(ContentType.VOCABULARY, file);
+
+        assertThat(text).contains("reliable đáng tin cậy");
     }
 
     @Test

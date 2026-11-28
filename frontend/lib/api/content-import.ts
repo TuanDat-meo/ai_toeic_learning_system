@@ -1,4 +1,4 @@
-import { apiRequest, uploadAuthRequest, writeAuthRequest } from './client';
+import { apiBlobRequest, apiRequest, uploadAuthRequest, writeAuthRequest } from './client';
 
 export type ImportedContentType =
   | 'VOCABULARY'
@@ -17,7 +17,7 @@ export type ImportBatchSummary = {
   invalidCount: number;
   duplicateCount: number;
   publishedCount: number;
-  status: 'PREVIEW' | 'SCHEDULED' | 'PUBLISHED' | 'PARTIAL' | 'NO_VALID_ROWS';
+  status: 'PREVIEW' | 'SCHEDULED' | 'PUBLISHED' | 'PARTIAL' | 'PARTIAL_DELETED' | 'NO_VALID_ROWS' | 'DELETED';
   createdAt: string;
   completedAt: string | null;
   releaseAt: string | null;
@@ -26,11 +26,15 @@ export type ImportBatchSummary = {
 export type ImportPreviewItem = {
   id: string;
   rowNumber: number;
-  status: 'VALID' | 'INVALID' | 'DUPLICATE' | 'PUBLISHED';
+  status: 'VALID' | 'INVALID' | 'DUPLICATE' | 'PUBLISHED' | 'DELETED';
   rawData: Record<string, unknown> | null;
   normalizedData: Record<string, unknown> | null;
   errors: string[];
   duplicateOfContentId: string | null;
+  duplicateOfTitle: string | null;
+  duplicateOfData: Record<string, unknown> | null;
+  duplicateOfRowNumber: number | null;
+  duplicateSource: 'PUBLISHED' | 'BATCH' | null;
   duplicateResolution: 'ADD_MEANING' | 'CREATE_NEW' | null;
 };
 
@@ -39,7 +43,30 @@ export type ImportBatchDetails = {
   items: ImportPreviewItem[];
   offset: number;
   limit: number;
+  totalMatchingRecords: number;
   hasMore: boolean;
+  filterCounts: {
+    all: number;
+    missingFields: number;
+    uncertain: number;
+    autoFilledValid: number;
+    autoFilledInvalid: number;
+  };
+};
+
+export type ImportReviewCategory =
+  | 'MISSING_FIELDS'
+  | 'UNCERTAIN'
+  | 'AUTO_FILLED_VALID'
+  | 'AUTO_FILLED_INVALID';
+
+export type VocabularyRecognitionFieldMapping = {
+  word?: string;
+  meaning?: string;
+  pos?: string;
+  ipa?: string;
+  exampleEn?: string;
+  exampleVi?: string;
 };
 
 export type ContentImportDocumentExtraction = {
@@ -100,9 +127,18 @@ export function listContentImportBatches(limit = 30) {
   return apiRequest<ImportBatchSummary[]>(`/api/admin/data/import/batches?limit=${limit}`);
 }
 
-export function getContentImportBatch(batchId: string, offset = 0, limit = 100) {
+export function getContentImportBatch(
+  batchId: string,
+  offset = 0,
+  limit = 20,
+  filters?: { status?: string; search?: string; category?: ImportReviewCategory | null },
+) {
+  const query = new URLSearchParams({ offset: String(offset), limit: String(limit) });
+  if (filters?.status && filters.status !== 'ALL') query.set('status', filters.status);
+  if (filters?.search?.trim()) query.set('search', filters.search.trim());
+  if (filters?.category) query.set('category', filters.category);
   return apiRequest<ImportBatchDetails>(
-    `/api/admin/data/import/batches/${encodeURIComponent(batchId)}?offset=${offset}&limit=${limit}`,
+    `/api/admin/data/import/batches/${encodeURIComponent(batchId)}?${query.toString()}`,
   );
 }
 
@@ -123,6 +159,31 @@ export function updateVocabularyPreviewItem(
     'PUT',
     `/api/admin/data/import/batches/${encodeURIComponent(batchId)}/items/${encodeURIComponent(itemId)}`,
     data,
+  );
+}
+
+export function updateVocabularyPreviewItems(
+  batchId: string,
+  updates: { itemId: string; data: Record<string, unknown> }[],
+) {
+  return writeAuthRequest<ImportBatchDetails>(
+    'PUT',
+    `/api/admin/data/import/batches/${encodeURIComponent(batchId)}/items/bulk`,
+    updates,
+  );
+}
+
+export function approveVocabularyPreviewItem(batchId: string, itemId: string) {
+  return writeAuthRequest<ImportBatchDetails>(
+    'PUT',
+    `/api/admin/data/import/batches/${encodeURIComponent(batchId)}/items/${encodeURIComponent(itemId)}/approve`,
+  );
+}
+
+export function approveAutoFilledVocabularyPreviewItems(batchId: string) {
+  return writeAuthRequest<ImportBatchDetails>(
+    'PUT',
+    `/api/admin/data/import/batches/${encodeURIComponent(batchId)}/items/approve-auto-filled`,
   );
 }
 
@@ -159,6 +220,12 @@ export function revalidateContentImportBatch(batchId: string) {
   );
 }
 
+export function downloadContentImportReviewReport(batchId: string) {
+  return apiBlobRequest(
+    `/api/admin/data/import/batches/${encodeURIComponent(batchId)}/review-report`,
+  );
+}
+
 export function publishContentImport(batchId: string, options?: { alsoSyncListeningQuestionsToBank?: boolean }) {
   return writeAuthRequest<ImportBatchSummary>(
     'POST',
@@ -174,6 +241,8 @@ export function parseTextToContentImportPreview(
     vocabularySetId?: string;
     vocabularySetName?: string;
     releaseAt?: string;
+    recognitionInstructions?: string;
+    vocabularyFieldMapping?: VocabularyRecognitionFieldMapping;
   },
 ) {
   return writeAuthRequest<ImportBatchDetails>(

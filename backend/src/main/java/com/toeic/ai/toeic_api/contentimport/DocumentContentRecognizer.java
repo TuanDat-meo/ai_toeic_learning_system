@@ -13,11 +13,16 @@ import java.util.regex.Pattern;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.stereotype.Component;
+import org.springframework.web.client.HttpStatusCodeException;
 import org.springframework.web.client.RestClient;
+import org.springframework.web.server.ResponseStatusException;
 
+import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -25,10 +30,12 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 @Component
 public class DocumentContentRecognizer {
     private static final Logger log = LoggerFactory.getLogger(DocumentContentRecognizer.class);
+    public static final String RECOGNITION_ISSUE_FIELD = "recognitionIssue";
+    public static final String RECOGNITION_SOURCE_FIELD = "recognitionSourceText";
 
     private static final Set<String> NOISE_LINES = Set.of(
             "stt", "từ vựng", "loại từ", "phiên âm", "nghĩa của từ", "nghĩa", "ví dụ",
-            "mochimochi", "mochidemy.com", "page", "trang");
+            "mochimochi", "mochidemy.com", "page", "trang", "tt");
 
     private static final Set<String> COMMON_POS = Set.of(
             "n", "v", "adj", "adv", "prep", "conj", "pron", "interj", "abbr", "abbr.",
@@ -37,23 +44,92 @@ public class DocumentContentRecognizer {
 
     private static final Pattern SINGLE_LINE_PATTERN = Pattern.compile(
             "^\\s*(?:\\d+[\\.\\)]\\s*)?([A-Za-z\\s\\-\\']{2,40})\\s*(?:[\\(\\[]([a-zA-Z\\s,\\.\\/]+)[\\)\\]])?\\s*(?:/([^/]+)/)?\\s*[:\\-–—]\\s*(.+)$");
+    private static final Pattern VOCABULARY_ROW_NUMBER = Pattern.compile("^\\s*(\\d{1,4})[.)]?\\s*(.*)$");
+    private static final Pattern NUMBERED_VOCABULARY_TABLE_ROW = Pattern.compile(
+            "(?i)^\\s*\\d{1,4}[.)]?\\s+[a-z][a-z\\s'’\\-]{1,59}(?:\\s|/|\\(|$).*");
+    private static final Pattern VOCABULARY_PART_OF_SPEECH = Pattern.compile(
+            "(?i)\\s+((?:n\\s*\\.\\s*,\\s*v\\s*\\.|v\\s*\\.\\s*,\\s*n\\s*\\.|"
+                    + "adj\\s*\\.\\s*,\\s*adv\\s*\\.|adv\\s*\\.\\s*,\\s*adj\\s*\\.|"
+                    + "n\\s*\\.\\s*,\\s*adj\\s*\\.|adj\\s*\\.\\s*,\\s*n\\s*\\.|"
+                    + "v\\s*\\.\\s*,\\s*adj\\s*\\.|adj\\s*\\.\\s*,\\s*v\\s*\\.|"
+                    + "adv\\s*\\.\\s*,\\s*prep\\s*\\.|prep\\s*\\.\\s*,\\s*adv\\s*\\.|"
+                    + "phr\\s*\\.?\\s*v\\s*\\.?|modal\\s+v\\s*\\.?|"
+                    + "noun|verb|adjective|adverb|preposition|conjunction|pronoun|interjection|determiner|"
+                    + "n|v|adj|adv|prep|conj|pron|interj|det|aux)\\s*\\.?)\\s*$");
+    private static final Pattern PARENTHETICAL_PART_OF_SPEECH = Pattern.compile(
+            "(?i)\\s*\\(((?:n|v|a|adj|adv|prep|conj|pron|interj|phr\\.?\\s*v\\.?|abbr\\.?|modal\\s+v\\.?)"
+                    + "(?:\\s*[/,]\\s*(?:n|v|a|adj|adv|prep|conj|pron|interj))*)\\)\\s*$");
+    private static final int AI_CHUNK_CHARACTERS = 10_000;
+    private static final int MAX_AI_RECOGNITION_CHARACTERS = 500_000;
+    private static final int MAX_GEMINI_ATTEMPTS = 3;
+    private static final Set<String> VIETNAMESE_SYLLABLES = Set.of(
+            "a", "ai", "anh", "ào", "áo", "áp", "âu", "bà", "bác", "bài", "bản", "bạn", "bán", "bão", "bị",
+            "biết", "bỏ", "bởi", "bức", "cả", "các", "cái", "cách", "cần", "cấp", "câu", "chỉ", "chị", "cho",
+            "chúng", "chuyện", "có", "công", "cùng", "của", "cứ", "đã", "đang", "đến", "để", "đi", "đó", "được",
+            "đời", "đồng", "động", "đường", "em", "gặp", "gì", "giữ", "giúp", "gồm", "hay", "họ", "học", "hơn",
+            "kết", "khác", "không", "khi", "khiến", "kho", "khó", "khoảng", "kẹt", "là", "làm", "lại", "lấy",
+            "lên", "liên", "loại", "lớn", "luôn", "mà", "mỗi", "một", "muốn", "này", "nào", "nay", "nên", "nếu",
+            "ngày", "nghĩa", "nghỉ", "ngoài", "người", "nhà", "nhân", "nhận", "những", "nó", "nơi", "nước",
+            "phải", "phần", "phía", "qua", "ra", "rất", "sau", "sẽ", "số", "sự", "ta", "tài", "tại", "thành",
+            "theo", "thể", "thiếu", "thì", "thời", "thông", "thuộc", "thực", "thường", "tìm", "tin", "tính", "tình",
+            "tôi", "trong", "trước", "từ", "từng", "tuyết", "và", "vào", "vẫn", "về", "việc", "với", "xe", "xin",
+            "xế", "ý", "yêu", "ăn", "âm", "ổn", "ứng", "bằng", "bên", "bệnh", "bước", "cảm", "chắc", "chẳng",
+            "chạy", "chọn", "chưa", "cửa", "dành", "dễ", "dịch", "do", "giá", "gần", "hàng", "hiện", "hỏi", "hướng",
+            "kế", "kiểm", "lịch", "mất", "mới", "mưa", "nặng", "nói", "quản", "quyền", "sinh", "sống", "tác", "tâm",
+            "tăng", "tốt", "tới", "tổ", "tự", "vì", "vừa", "xem", "xong", "thoát", "thân", "khả", "năng",
+            "rơi", "ruồng", "đình", "hoãn", "tôn", "trọng", "tuân", "thủ", "pháp", "luật", "vắng", "mặt",
+            "phép", "bãi", "trừ", "hủ", "tục", "tạm", "lực", "chuyên", "môn", "đơn", "lỗi", "tạ",
+            "giấy", "chứng", "bảo", "hiểm", "gửi", "tiền", "hiệu", "trị", "ở", "giữa", "đủ");
 
     private final ObjectMapper objectMapper = new ObjectMapper();
     private final RestClient geminiRestClient;
     private final String geminiApiKey;
     private final String geminiModel;
 
+    @Autowired
     public DocumentContentRecognizer(
             @Value("${gemini.api-key:}") String geminiApiKey,
             @Value("${gemini.model:gemini-2.5-flash}") String geminiModel) {
+        this(geminiApiKey, geminiModel,
+                RestClient.builder().baseUrl("https://generativelanguage.googleapis.com").build());
+    }
+
+    DocumentContentRecognizer(String geminiApiKey, String geminiModel, RestClient geminiRestClient) {
         this.geminiApiKey = geminiApiKey == null ? "" : geminiApiKey.trim();
         this.geminiModel = (geminiModel == null || geminiModel.isBlank()) ? "gemini-2.5-flash" : geminiModel.trim();
-        this.geminiRestClient = RestClient.create("https://generativelanguage.googleapis.com");
+        this.geminiRestClient = geminiRestClient;
     }
 
     public List<Map<String, Object>> recognize(ContentType type, String rawText) {
+        return recognize(type, rawText, null, Map.of());
+    }
+
+    public List<Map<String, Object>> recognize(ContentType type, String rawText,
+            String recognitionInstructions, Map<String, String> vocabularyFieldMapping) {
         if (rawText == null || rawText.isBlank()) {
             return List.of();
+        }
+        Map<String, String> fieldMapping = vocabularyFieldMapping == null ? Map.of()
+                : vocabularyFieldMapping.entrySet().stream()
+                        .filter(entry -> entry.getKey() != null && entry.getValue() != null
+                                && !entry.getValue().isBlank())
+                        .collect(java.util.stream.Collectors.toMap(Map.Entry::getKey,
+                                entry -> entry.getValue().trim()));
+        if (fieldMapping.keySet().stream().anyMatch(key ->
+                !Set.of("word", "meaning", "pos", "ipa", "exampleEn", "exampleVi").contains(key))
+                || fieldMapping.values().stream().anyMatch(value -> value.length() > 100)) {
+            throw new IllegalArgumentException("Ánh xạ trường từ vựng không hợp lệ.");
+        }
+        boolean hasCustomInstructions = recognitionInstructions != null && !recognitionInstructions.isBlank();
+        if (hasCustomInstructions) {
+            if (recognitionInstructions != null && recognitionInstructions.length() > 4_000) {
+                throw new IllegalArgumentException("Hướng dẫn nhận dạng không được vượt quá 4.000 ký tự.");
+            }
+            if (rawText.length() > MAX_AI_RECOGNITION_CHARACTERS) {
+                throw new IllegalArgumentException(
+                        "Văn bản vượt quá giới hạn nhận dạng tùy chỉnh 500.000 ký tự. Hãy chia tài liệu thành các phần nhỏ hơn.");
+            }
+            return fallbackAiRecognize(type, rawText, recognitionInstructions, fieldMapping);
         }
 
         // 1. Try JSON parsing if text looks like JSON
@@ -63,23 +139,61 @@ public class DocumentContentRecognizer {
         }
 
         if (type == ContentType.VOCABULARY) {
-            return recognizeVocabulary(rawText);
+            List<Map<String, Object>> recognized = recognizeVocabulary(rawText);
+            if (!recognized.isEmpty() || fieldMapping.isEmpty()) {
+                return recognized;
+            }
+            if (rawText.length() > MAX_AI_RECOGNITION_CHARACTERS) {
+                throw new IllegalArgumentException(
+                        "Văn bản vượt quá giới hạn nhận dạng tùy chỉnh 500.000 ký tự. Hãy chia tài liệu thành các phần nhỏ hơn.");
+            }
+            return fallbackAiRecognize(type, rawText, null, fieldMapping);
         } else if (type == ContentType.GRAMMAR) {
             return recognizeGrammar(rawText);
         } else if (type == ContentType.READING) {
             return recognizeReading(rawText);
         }
 
-        return fallbackAiRecognize(type, rawText);
+        return fallbackAiRecognize(type, rawText, null, Map.of());
     }
 
     private List<Map<String, Object>> recognizeVocabulary(String rawText) {
+        boolean exampleTable = hasVocabularyExampleTableHeader(rawText);
+        List<Map<String, Object>> numberedBlocks = parseNumberedVocabularyBlocks(rawText);
+        List<Map<String, Object>> tableRows = parseNumberedVocabularyTableRows(rawText);
+        List<Map<String, Object>> numberedResults = parseNumberedVocabularyRows(rawText);
         List<Map<String, Object>> sequentialResults = parseSequentialVocabularyBlocks(rawText);
         List<Map<String, Object>> dictResults = parseDictionaryVocabularyBlocks(rawText);
         List<Map<String, Object>> lineResults = parseSingleLineVocabulary(rawText);
         List<Map<String, Object>> tableResults = parseTabDelimitedVocabulary(rawText);
         List<Map<String, Object>> results = mergeVocabularyCandidates(
-                sequentialResults, dictResults, lineResults, tableResults);
+                numberedBlocks, tableRows, numberedResults, sequentialResults, dictResults, lineResults, tableResults);
+        if (exampleTable && !numberedResults.isEmpty()) {
+            Set<String> numberedWords = new java.util.HashSet<>();
+            numberedResults.stream()
+                    .map(item -> String.valueOf(item.getOrDefault("word", "")).trim())
+                    .filter(DocumentContentRecognizer::isEnglishWord)
+                    .map(this::canonicalizeVocabularyText)
+                    .forEach(numberedWords::add);
+            numberedBlocks.stream()
+                    .map(item -> String.valueOf(item.getOrDefault("word", "")).trim())
+                    .filter(DocumentContentRecognizer::isEnglishWord)
+                    .map(this::canonicalizeVocabularyText)
+                    .forEach(numberedWords::add);
+            tableRows.stream()
+                    .map(item -> String.valueOf(item.getOrDefault("word", "")).trim())
+                    .map(this::canonicalizeVocabularyText)
+                    .forEach(numberedWords::add);
+            results = results.stream()
+                    .filter(item -> {
+                        String word = String.valueOf(item.getOrDefault("word", "")).trim();
+                        return isPlausibleVocabularyHeadword(word)
+                                && numberedWords.contains(canonicalizeVocabularyText(word));
+                    })
+                    .toList();
+            log.info("Recognized {} vocabulary items from numbered example table (structured rows={})",
+                    results.size(), tableRows.size());
+        }
         if (!results.isEmpty()) {
             log.info("Recognized {} vocabulary items (sequential={}, dictionary={}, single-line={}, table={})",
                     results.size(), sequentialResults.size(), dictResults.size(), lineResults.size(),
@@ -87,7 +201,577 @@ public class DocumentContentRecognizer {
             return results;
         }
 
-        return fallbackAiRecognize(ContentType.VOCABULARY, rawText);
+        return fallbackAiRecognize(ContentType.VOCABULARY, rawText, null, Map.of());
+    }
+
+    private boolean hasVocabularyExampleTableHeader(String text) {
+        String normalized = stripAccents(text).toLowerCase(Locale.ROOT);
+        return (normalized.contains("tu vung") || normalized.contains("tuvung"))
+                && normalized.contains("phien am") && normalized.contains("vi du");
+    }
+
+    private record NumberedTableRowStart(int lineIndex, int contentStart, String firstLine) {}
+
+    private List<Map<String, Object>> parseNumberedVocabularyTableRows(String rawText) {
+        String[] lines = rawText.split("\\R");
+        List<Map<String, Object>> items = new ArrayList<>();
+        List<NumberedTableRowStart> rowStarts = new ArrayList<>();
+        int lastRowNumber = -1;
+        for (int index = 0; index < lines.length; index++) {
+            Matcher rowNumber = VOCABULARY_ROW_NUMBER.matcher(lines[index].trim());
+            if (!rowNumber.matches()) continue;
+            int number = Integer.parseInt(rowNumber.group(1));
+            if (number <= lastRowNumber) continue;
+            String remainder = rowNumber.group(2).trim();
+            int contentStart = index + 1;
+            String firstLine;
+            if (remainder.isBlank()) {
+                while (contentStart < lines.length && lines[contentStart].isBlank()) contentStart++;
+                if (contentStart >= lines.length
+                        || VOCABULARY_ROW_NUMBER.matcher(lines[contentStart].trim()).matches()) continue;
+                if (!hasPlausibleNumberedHeadword(lines[contentStart].trim())) continue;
+                firstLine = rowNumber.group(1) + " " + lines[contentStart].trim();
+                contentStart++;
+            } else {
+                if (!NUMBERED_VOCABULARY_TABLE_ROW.matcher(lines[index]).matches()) continue;
+                if (!hasPlausibleNumberedHeadword(remainder)) continue;
+                firstLine = lines[index].trim();
+                contentStart = index + 1;
+            }
+            rowStarts.add(new NumberedTableRowStart(index, contentStart, firstLine));
+            lastRowNumber = number;
+        }
+        for (int rowIndex = 0; rowIndex < rowStarts.size(); rowIndex++) {
+            NumberedTableRowStart start = rowStarts.get(rowIndex);
+            List<String> row = new ArrayList<>();
+            row.add(start.firstLine());
+            int end = rowIndex + 1 < rowStarts.size() ? rowStarts.get(rowIndex + 1).lineIndex() : lines.length;
+            for (int lineIndex = start.contentStart(); lineIndex < end; lineIndex++) {
+                if (!lines[lineIndex].isBlank()) row.add(lines[lineIndex].trim());
+            }
+
+            Map<String, Object> item = parseNumberedVocabularyTableRow(row);
+            if (item == null) {
+                item = new LinkedHashMap<>();
+                item.put("word", guessVocabularyHeadword(row.getFirst()));
+                item.put(RECOGNITION_ISSUE_FIELD,
+                        "Không thể nhận dạng chắc chắn mục này; cần kiểm tra và bổ sung thông tin trước khi nhập.");
+                item.put(RECOGNITION_SOURCE_FIELD, String.join("\n", row));
+            }
+            items.add(item);
+        }
+        return items;
+    }
+
+    private boolean hasPlausibleNumberedHeadword(String entry) {
+        Map<String, Object> parsed = parseNumberedVocabularyEntry(entry);
+        String word = String.valueOf(parsed == null ? "" : parsed.getOrDefault("word", ""));
+        if (isPlausibleVocabularyHeadword(word)) return true;
+        String firstWord = entry.trim().split("\\s+", 2)[0].replaceFirst("[^a-zA-Z'’\\-].*$", "");
+        return isEnglishWord(firstWord)
+                && !Set.of("a", "an", "the", "i", "he", "she", "it", "we", "you", "they")
+                        .contains(firstWord.toLowerCase(Locale.ROOT));
+    }
+
+    private String guessVocabularyHeadword(String numberedLine) {
+        Matcher number = VOCABULARY_ROW_NUMBER.matcher(numberedLine);
+        if (!number.matches()) return "";
+        Matcher headword = Pattern.compile("(?i)^([a-z][a-z'’\\-]{1,39})").matcher(number.group(2).trim());
+        return headword.find() ? headword.group(1) : "";
+    }
+
+    private Map<String, Object> parseNumberedVocabularyTableRow(List<String> row) {
+        if (row.isEmpty()) return null;
+        Matcher number = VOCABULARY_ROW_NUMBER.matcher(row.getFirst());
+        if (!number.matches() || number.group(2).isBlank()) return null;
+
+        StringBuilder head = new StringBuilder(number.group(2).trim());
+        int openingSlash = head.indexOf("/");
+        if (openingSlash < 0) {
+            Map<String, Object> item = parseNumberedVocabularyEntry(head.toString());
+            String word = String.valueOf(item == null ? "" : item.getOrDefault("word", "")).trim();
+            if (item == null || !isPlausibleVocabularyHeadword(word)) return null;
+            item.put("word", word);
+            String inlineMeaning = String.valueOf(item.getOrDefault("meaning", "")).trim();
+            item.remove("meaning");
+
+            StringBuilder meaning = new StringBuilder();
+            StringBuilder exampleEn = new StringBuilder();
+            StringBuilder exampleVi = new StringBuilder();
+            appendNumberedVocabularyTableContent(inlineMeaning, item, meaning, exampleEn, exampleVi);
+            for (int index = 1; index < row.size(); index++) {
+                appendNumberedVocabularyTableContent(row.get(index), item, meaning, exampleEn, exampleVi);
+            }
+            if (meaning.isEmpty()) return null;
+            item.put("meaning", restoreVietnameseWordSpaces(meaning.toString()));
+            if (!exampleEn.isEmpty()) item.put("exampleEn", exampleEn.toString());
+            if (!exampleVi.isEmpty()) item.put("exampleVi", restoreVietnameseWordSpaces(exampleVi.toString()));
+            return item;
+        }
+        int closingSlash = head.indexOf("/", openingSlash + 1);
+        String wordAndPos;
+        String ipa;
+        String initialExample;
+        int rowLine = 0;
+        Matcher brokenIpa = Pattern.compile(
+                "(?i)^(.*?)\\s+\\((n|v|a|adj|adv|prep|conj|pron|interj)\\)\\s+(.+)$")
+                .matcher(head.substring(0, openingSlash).trim());
+        if (closingSlash < 0 && brokenIpa.matches()) {
+            wordAndPos = brokenIpa.group(1) + " (" + brokenIpa.group(2) + ")";
+            ipa = brokenIpa.group(3).trim();
+            initialExample = head.substring(openingSlash + 1).trim();
+        } else {
+            while (closingSlash < 0 && rowLine + 1 < row.size()) {
+                head.append(' ').append(row.get(++rowLine));
+                closingSlash = head.indexOf("/", openingSlash + 1);
+            }
+            if (closingSlash <= openingSlash + 1) return null;
+            wordAndPos = head.substring(0, openingSlash).trim();
+            ipa = head.substring(openingSlash + 1, closingSlash).trim();
+            initialExample = head.substring(closingSlash + 1).trim();
+        }
+
+        Map<String, Object> item = new LinkedHashMap<>();
+        String word = removePartOfSpeech(wordAndPos, item);
+        if (!isEnglishWord(word)) return null;
+
+        item.put("word", word);
+        item.put("ipa", "/" + ipa + "/");
+        StringBuilder exampleEn = new StringBuilder();
+        StringBuilder meaning = new StringBuilder();
+        StringBuilder exampleVi = new StringBuilder();
+        appendNumberedVocabularyTableContent(initialExample, item, meaning, exampleEn, exampleVi);
+
+        for (int index = rowLine + 1; index < row.size(); index++) {
+            appendNumberedVocabularyTableContent(row.get(index).trim(), item, meaning, exampleEn, exampleVi);
+        }
+
+        if (meaning.isEmpty()) return null;
+        item.put("meaning", restoreVietnameseWordSpaces(meaning.toString()));
+        if (!exampleEn.isEmpty()) item.put("exampleEn", exampleEn.toString());
+        if (!exampleVi.isEmpty()) item.put("exampleVi", restoreVietnameseWordSpaces(exampleVi.toString()));
+        return item;
+    }
+
+    private void appendNumberedVocabularyTableContent(String source, Map<String, Object> item,
+            StringBuilder meaning, StringBuilder exampleEn, StringBuilder exampleVi) {
+        String[] sourceColumns = source.trim().split("\\s{2,}", -1);
+        if (sourceColumns.length > 1) {
+            for (int index = 0; index < sourceColumns.length; index++) {
+                String column = removeInlinePartOfSpeechLabels(sourceColumns[index].trim(), item).trim();
+                if (column.isBlank()) continue;
+                if (appendBilingualInlineExample(column, exampleEn, exampleVi)) continue;
+                if (index == 0 && containsVietnameseDiacritics(column)) {
+                    appendText(meaning, restoreVietnameseWordSpaces(column));
+                } else if (containsVietnameseDiacritics(column)) {
+                    appendVocabularyExampleText(exampleVi, restoreVietnameseWordSpaces(column));
+                } else {
+                    appendVocabularyExampleText(exampleEn, column);
+                }
+            }
+            return;
+        }
+
+        String line = removeInlinePartOfSpeechLabels(source.trim(), item).trim().replaceAll("\\s{2,}", " ");
+        if (line.isBlank()) return;
+        if (appendBilingualInlineExample(line, exampleEn, exampleVi)) return;
+        if (isIpa(line) && line.length() <= 100) {
+            item.putIfAbsent("ipa", line);
+            return;
+        }
+        if (!containsVietnameseDiacritics(line)) {
+            appendVocabularyExampleText(exampleEn, line);
+            return;
+        }
+
+        line = restoreVietnameseWordSpaces(line);
+        if (meaning.isEmpty()) {
+            String[] collapsedColumns = splitCollapsedVietnameseColumns(line);
+            if (!exampleEn.isEmpty() && looksLikeVietnameseTranslation(collapsedColumns[0], true)) {
+                appendVocabularyExampleText(exampleVi, line);
+            } else {
+                appendText(meaning, collapsedColumns[0]);
+                if (collapsedColumns.length > 1) appendVocabularyExampleText(exampleVi, collapsedColumns[1]);
+            }
+        } else if (looksLikeVietnameseTranslation(line, !exampleEn.isEmpty()) || !exampleVi.isEmpty()) {
+            appendVocabularyExampleText(exampleVi, line);
+        } else if (exampleVi.isEmpty()) {
+            appendText(meaning, line);
+        }
+    }
+
+    private String removeInlinePartOfSpeechLabels(String line, Map<String, Object> item) {
+        Matcher matcher = Pattern.compile(
+                "(?i)\\(\\s*(n|v|a|adj|adv|prep|conj|pron|interj|phr\\.?\\s*v\\.?|abbr\\.?|modal\\s+v\\.?)\\s*\\)\\s*:?")
+                .matcher(line);
+        List<String> positions = new ArrayList<>();
+        while (matcher.find()) positions.add(matcher.group(1).replaceAll("\\s+", " ").trim());
+        if (positions.isEmpty()) return line;
+
+        List<String> combinedPositions = new ArrayList<>();
+        String current = String.valueOf(item.getOrDefault("pos", "")).trim();
+        if (!current.isBlank()) {
+            for (String position : current.split("\\s*,\\s*")) combinedPositions.add(position);
+        }
+        for (String position : positions) {
+            if (combinedPositions.stream().noneMatch(existing -> existing.equalsIgnoreCase(position))) {
+                combinedPositions.add(position);
+            }
+        }
+        item.put("pos", String.join(", ", combinedPositions));
+        return matcher.replaceAll(" ").trim().replaceFirst("^[:：]\\s*", "");
+    }
+
+    private boolean appendBilingualInlineExample(String line, StringBuilder exampleEn, StringBuilder exampleVi) {
+        int separator = line.indexOf(':');
+        if (separator <= 0 || separator == line.length() - 1) return false;
+        String english = line.substring(0, separator).trim();
+        String vietnamese = line.substring(separator + 1).trim();
+        if (!english.matches("(?i)^[a-z][a-z\\s'’()/-]{1,100}$")
+                || !containsVietnameseDiacritics(vietnamese)) {
+            return false;
+        }
+        appendDelimitedExampleText(exampleEn, english);
+        appendDelimitedExampleText(exampleVi, restoreVietnameseWordSpaces(vietnamese));
+        return true;
+    }
+
+    private void appendDelimitedExampleText(StringBuilder target, String value) {
+        if (value == null || value.isBlank()) return;
+        if (!target.isEmpty()) target.append("; ");
+        target.append(value.trim());
+    }
+
+    private String[] splitCollapsedVietnameseColumns(String line) {
+        Matcher sentenceStart = Pattern.compile(
+                "(?<!^)(?<!\\p{L})(Những|Người|Anh|Chị|Cô|Ông|Bà|Các|Một|Họ|Chúng|Công ty|Tất cả)\\s+",
+                Pattern.UNICODE_CASE).matcher(line);
+        while (sentenceStart.find()) {
+            String possibleMeaning = line.substring(0, sentenceStart.start()).trim();
+            String possibleExample = line.substring(sentenceStart.start()).trim();
+            if (possibleMeaning.length() >= 2 && possibleMeaning.length() <= 70
+                    && possibleMeaning.matches(".*\\s+.*")
+                    && possibleExample.length() >= 12
+                    && containsVietnameseDiacritics(possibleMeaning)
+                    && containsVietnameseDiacritics(possibleExample)) {
+                return new String[] { possibleMeaning, possibleExample };
+            }
+        }
+        return new String[] { line };
+    }
+
+    private boolean looksLikeVietnameseExample(String line) {
+        return line.length() > 45 || line.matches(".*[.!?]\\s*$")
+                || line.matches("^(Những|Người|Anh|Chị|Cô|Ông|Bà|Các|Một|Họ|Chúng|Công ty|Tất cả|"
+                        + "Đi|Là|Đây|Đó|Khi|Nếu|Hãy|Xin|Tôi|Bạn|Ta|Nó)\\s+.*");
+    }
+
+    private void appendText(StringBuilder target, String value) {
+        if (value == null || value.isBlank()) return;
+        if (!target.isEmpty()) target.append(' ');
+        target.append(value.trim());
+    }
+
+    private void appendVocabularyExampleText(StringBuilder target, String value) {
+        if (value == null || value.isBlank()) return;
+        if (!target.isEmpty()) {
+            int firstCharacter = value.trim().codePointAt(0);
+            target.append(Character.isUpperCase(firstCharacter) && value.trim().length() >= 15 ? "; " : " ");
+        }
+        target.append(value.trim());
+    }
+
+    private String restoreVietnameseWordSpaces(String text) {
+        StringBuilder restored = new StringBuilder();
+        for (String token : text.split("\\s+")) {
+            if (!restored.isEmpty()) restored.append(' ');
+            restored.append(splitJoinedVietnameseToken(token));
+        }
+        return restored.toString();
+    }
+
+    private String splitJoinedVietnameseToken(String token) {
+        Matcher word = Pattern.compile("^(\\P{L}*)(\\p{L}+)(\\P{L}*)$").matcher(token);
+        if (!word.matches()) return token;
+        String prefix = word.group(1);
+        String core = word.group(2);
+        String suffix = word.group(3);
+        String normalized = core.toLowerCase(Locale.ROOT);
+        if (normalized.length() < 4 || !containsVietnameseDiacritics(core)
+                || VIETNAMESE_SYLLABLES.contains(normalized)) {
+            return token;
+        }
+
+        int[] bestSplit = new int[normalized.length() + 1];
+        java.util.Arrays.fill(bestSplit, Integer.MAX_VALUE);
+        bestSplit[normalized.length()] = 0;
+        int[] nextBoundary = new int[normalized.length()];
+        for (int start = normalized.length() - 1; start >= 0; start--) {
+            for (int end = start + 1; end <= normalized.length(); end++) {
+                if (bestSplit[end] == Integer.MAX_VALUE
+                        || !VIETNAMESE_SYLLABLES.contains(normalized.substring(start, end))) {
+                    continue;
+                }
+                int candidate = bestSplit[end] + 1;
+                if (candidate < bestSplit[start]) {
+                    bestSplit[start] = candidate;
+                    nextBoundary[start] = end;
+                }
+            }
+        }
+        if (bestSplit[0] < 2 || bestSplit[0] == Integer.MAX_VALUE) return token;
+
+        StringBuilder result = new StringBuilder();
+        result.append(prefix);
+        boolean firstSyllable = true;
+        for (int start = 0; start < normalized.length(); start = nextBoundary[start]) {
+            if (!firstSyllable) result.append(' ');
+            result.append(core, start, nextBoundary[start]);
+            firstSyllable = false;
+        }
+        result.append(suffix);
+        return result.toString();
+    }
+
+    private List<Map<String, Object>> parseNumberedVocabularyBlocks(String rawText) {
+        String[] lines = rawText.split("\\R");
+        List<Map<String, Object>> items = new ArrayList<>();
+        int lastIndex = -1;
+        for (int index = 0; index < lines.length; index++) {
+            if (!isIndexLine(lines[index])) continue;
+            int currentIndex = Integer.parseInt(lines[index].trim().replaceFirst("[.)]$", ""));
+            if (currentIndex <= lastIndex) continue;
+            lastIndex = currentIndex;
+            int end = index + 1;
+            while (end < lines.length && !isIndexLine(lines[end])) end++;
+            List<String> block = new ArrayList<>();
+            for (int lineIndex = index + 1; lineIndex < end; lineIndex++) {
+                String line = lines[lineIndex].trim();
+                if (!line.isEmpty() && !isNoiseLine(line)) block.add(line);
+            }
+            if (block.isEmpty()) continue;
+
+            Map<String, Object> item = parseNumberedVocabularyBlock(block);
+            if (item != null) items.add(item);
+            index = end - 1;
+        }
+        return items;
+    }
+
+    private Map<String, Object> parseNumberedVocabularyBlock(List<String> block) {
+        int headIndex = -1;
+        Map<String, Object> item = null;
+        for (int index = 0; index < Math.min(block.size(), 4); index++) {
+            Map<String, Object> candidate = parseNumberedVocabularyEntry(block.get(index));
+            String word = String.valueOf(candidate == null ? "" : candidate.getOrDefault("word", "")).trim();
+            if (candidate != null && isPlausibleVocabularyHeadword(word)
+                    && word.matches("(?i)^[a-z][a-z\\s'’\\-]{1,59}$")) {
+                headIndex = index;
+                item = candidate;
+                break;
+            }
+        }
+        if (headIndex < 0 || item == null) return null;
+
+        StringBuilder meaning = new StringBuilder();
+        StringBuilder exampleEn = new StringBuilder();
+        StringBuilder exampleVi = new StringBuilder();
+        appendText(meaning, String.valueOf(item.getOrDefault("meaning", "")).trim());
+        item.remove("meaning");
+
+        StringBuilder ipa = new StringBuilder();
+        for (int index = headIndex + 1; index < block.size(); index++) {
+            String line = removeInlinePartOfSpeechLabels(block.get(index).trim(), item).trim();
+            if (line.isBlank() || isPartOfSpeech(line)) continue;
+            if (isIpa(line) && line.length() <= 100) {
+                appendText(ipa, line);
+                continue;
+            }
+            if (!ipa.isEmpty() && !ipa.toString().endsWith("/")
+                    && line.matches("(?i)^[a-z]+/?$")) {
+                appendText(ipa, line);
+                continue;
+            }
+            if (appendBilingualInlineExample(line, exampleEn, exampleVi)) continue;
+            if (containsVietnameseDiacritics(line)) {
+                appendStackedVocabularyVietnameseLine(line, meaning, exampleEn, exampleVi);
+            } else if (!line.matches("(?i)^(?:ex|example|vd|ví dụ)\\s*:?$")) {
+                appendVocabularyExampleText(exampleEn, line);
+            }
+        }
+
+        if (!ipa.isEmpty() && !item.containsKey("ipa")) {
+            String pronunciation = ipa.toString().replaceAll("\\s+", "");
+            item.put("ipa", pronunciation.startsWith("/") && pronunciation.endsWith("/")
+                    ? pronunciation : "/" + pronunciation.replaceAll("^/|/$", "") + "/");
+        }
+        if (!meaning.isEmpty()) item.put("meaning", restoreVietnameseWordSpaces(meaning.toString()));
+        if (!exampleEn.isEmpty()) item.put("exampleEn", exampleEn.toString());
+        if (!exampleVi.isEmpty()) item.put("exampleVi", restoreVietnameseWordSpaces(exampleVi.toString()));
+        return item;
+    }
+
+    private void appendStackedVocabularyVietnameseLine(String source, StringBuilder meaning,
+            StringBuilder exampleEn, StringBuilder exampleVi) {
+        String line = restoreVietnameseWordSpaces(source.trim().replaceFirst("^(?:[-–—]\\s*)+", ""));
+        if (line.isBlank()) return;
+
+        String[] columns = line.split("\\s{2,}", -1);
+        if (columns.length > 1) {
+            appendText(meaning, columns[0]);
+            for (int index = 1; index < columns.length; index++) {
+                appendVocabularyExampleText(exampleVi, columns[index]);
+            }
+            return;
+        }
+
+        String[] collapsedColumns = splitCollapsedVietnameseColumns(line);
+        if (collapsedColumns.length > 1) {
+            appendText(meaning, collapsedColumns[0]);
+            appendVocabularyExampleText(exampleVi, collapsedColumns[1]);
+            return;
+        }
+
+        if (!meaning.isEmpty() && looksLikeVietnameseTranslation(line, !exampleEn.isEmpty())) {
+            appendVocabularyExampleText(exampleVi, line);
+        } else {
+            appendText(meaning, line);
+        }
+    }
+
+    private boolean looksLikeVietnameseTranslation(String line, boolean hasEnglishExample) {
+        return looksLikeVietnameseExample(line)
+                || (line.length() >= 20 && Character.isUpperCase(line.codePointAt(0)))
+                || (hasEnglishExample && line.length() >= 14);
+    }
+
+    private boolean isPlausibleVocabularyHeadword(String word) {
+        return isEnglishWord(word)
+                && !isNoiseLine(word)
+                && word.trim().split("\\s+").length <= 4;
+    }
+
+    private boolean containsVietnameseDiacritics(String value) {
+        return value.matches(".*[àáạảãâầấậẩẫăằắặẳẵèéẹẻẽêềếệểễìíịỉĩòóọỏõôồốộổỗơờớợởỡùúụủũưừứựửữỳýỵỷỹđÀÁẠẢÃÂẦẤẬẨẪĂẰẮẶẲẴÈÉẸẺẼÊỀẾỆỂỄÌÍỊỈĨÒÓỌỎÕÔỒỐỘỔỖƠỜỚỢỞỠÙÚỤỦŨƯỪỨỰỬỮỲÝỴỶỸĐ].*");
+    }
+
+    private List<Map<String, Object>> parseNumberedVocabularyRows(String rawText) {
+        String[] lines = rawText.split("\\R");
+        List<Map<String, Object>> items = new ArrayList<>();
+        int lastIndex = -1;
+        for (int index = 0; index < lines.length; index++) {
+            String line = lines[index].trim();
+            if (line.isEmpty()) continue;
+            Matcher numberedLine = VOCABULARY_ROW_NUMBER.matcher(line);
+            String entry;
+            if (!numberedLine.matches()) continue;
+            int currentIndex = Integer.parseInt(numberedLine.group(1));
+            if (currentIndex <= lastIndex) continue;
+            if (!numberedLine.group(2).isBlank()) {
+                entry = numberedLine.group(2).trim();
+            } else {
+                int next = index + 1;
+                while (next < lines.length && lines[next].isBlank()) next++;
+                if (next >= lines.length || VOCABULARY_ROW_NUMBER.matcher(lines[next].trim()).matches()) continue;
+                entry = lines[next].trim();
+                index = next;
+            }
+            if (isNoiseLine(entry) || entry.equalsIgnoreCase("stt")) continue;
+            Map<String, Object> item = parseNumberedVocabularyEntry(entry);
+            if (item != null) {
+                items.add(item);
+                lastIndex = currentIndex;
+            }
+        }
+        return items;
+    }
+
+    private Map<String, Object> parseNumberedVocabularyEntry(String entry) {
+        String wordAndPos = entry;
+        int ipaStart = entry.indexOf('/');
+        if (ipaStart >= 0) {
+            int ipaEnd = entry.indexOf('/', ipaStart + 1);
+            if (ipaEnd > ipaStart + 1) {
+                wordAndPos = entry.substring(0, ipaStart).trim();
+                String ipa = entry.substring(ipaStart + 1, ipaEnd).trim();
+                if (!ipa.isBlank()) {
+                    Map<String, Object> item = new LinkedHashMap<>();
+                    String word = removePartOfSpeech(wordAndPos, item);
+                    if (word.isBlank()) return null;
+                    item.put("word", word);
+                    item.put("ipa", "/" + ipa + "/");
+                    String meaning = entry.substring(ipaEnd + 1).replaceFirst("^\\s*/[^/]+/\\s*", "").trim();
+                    if (!meaning.isBlank()) item.put("meaning", meaning);
+                    return item;
+                }
+            }
+        }
+
+        Map<String, Object> item = new LinkedHashMap<>();
+        Matcher posMatcher = VOCABULARY_PART_OF_SPEECH.matcher(entry);
+        if (posMatcher.find()) {
+            String word = entry.substring(0, posMatcher.start()).trim();
+            String afterPos = entry.substring(posMatcher.end()).trim();
+            if (word.isBlank()) return null;
+            item.put("word", word);
+            item.put("pos", posMatcher.group(1).trim());
+            if (!afterPos.isBlank()) {
+                String[] parts = splitWordAndVietnameseMeaning(afterPos);
+                item.put("meaning", parts[1].isBlank() ? afterPos : parts[1]);
+            }
+            return item;
+        }
+
+        String normalizedEntry = entry.replaceAll("\\s+", " ").trim();
+        Matcher parentheticalPosMatcher = PARENTHETICAL_PART_OF_SPEECH.matcher(normalizedEntry);
+        if (parentheticalPosMatcher.find()) {
+            item.put("pos", parentheticalPosMatcher.group(1).trim());
+            normalizedEntry = normalizedEntry.substring(0, parentheticalPosMatcher.start()).trim();
+        }
+        String[] parts = splitWordAndVietnameseMeaning(normalizedEntry);
+        if (!parts[1].isBlank()) {
+            String word = parts[0];
+            String meaning = parts[1];
+            Matcher descriptor = Pattern.compile("(?i)^(.+?)\\s+(prefix|combining form)$").matcher(word);
+            if (descriptor.matches()) {
+                word = descriptor.group(1).trim();
+                meaning = descriptor.group(2).toLowerCase(Locale.ROOT) + " " + meaning;
+            }
+            if (!word.isBlank()) {
+                item.put("word", word);
+                item.put("meaning", meaning);
+                return item;
+            }
+        }
+        if (normalizedEntry.matches("^[\\p{L}][\\p{L}\\s'’(),./-]{0,80}$")) {
+            item.put("word", normalizedEntry);
+            return item;
+        }
+        return null;
+    }
+
+    private String[] splitWordAndVietnameseMeaning(String value) {
+        Matcher matcher = Pattern.compile(
+                "(?i)[àáạảãâầấậẩẫăằắặẳẵèéẹẻẽêềếệểễìíịỉĩòóọỏõôồốộổỗơờớợởỡùúụủũưừứựửữỳýỵỷỹđ]")
+                .matcher(value);
+        if (!matcher.find()) return new String[] { value.trim(), "" };
+        int start = matcher.start();
+        while (start > 0 && !Character.isWhitespace(value.charAt(start - 1))) start--;
+        String word = value.substring(0, start).trim();
+        String meaning = value.substring(start).trim();
+        return new String[] { word, meaning };
+    }
+
+    private String removePartOfSpeech(String wordAndPos, Map<String, Object> item) {
+        Matcher parentheticalPosMatcher = PARENTHETICAL_PART_OF_SPEECH.matcher(wordAndPos);
+        if (parentheticalPosMatcher.find()) {
+            item.put("pos", parentheticalPosMatcher.group(1).trim());
+            return wordAndPos.substring(0, parentheticalPosMatcher.start()).trim();
+        }
+        Matcher posMatcher = VOCABULARY_PART_OF_SPEECH.matcher(wordAndPos);
+        if (!posMatcher.find()) return wordAndPos.trim();
+        item.put("pos", posMatcher.group(1).trim());
+        return wordAndPos.substring(0, posMatcher.start()).trim();
     }
 
     @SafeVarargs
@@ -307,7 +991,7 @@ public class DocumentContentRecognizer {
         List<Map<String, Object>> sections = parseGrammarSectionFormat(rawText);
         if (!sections.isEmpty()) return sections;
 
-        return fallbackAiRecognize(ContentType.GRAMMAR, rawText);
+        return fallbackAiRecognize(ContentType.GRAMMAR, rawText, null, Map.of());
     }
 
     private static String stripAccents(String s) {
@@ -1094,56 +1778,161 @@ public class DocumentContentRecognizer {
         return item;
     }
 
-    private List<Map<String, Object>> fallbackAiRecognize(ContentType type, String rawText) {
+    private List<Map<String, Object>> fallbackAiRecognize(ContentType type, String rawText,
+            String recognitionInstructions, Map<String, String> vocabularyFieldMapping) {
+        boolean customRecognition = (recognitionInstructions != null && !recognitionInstructions.isBlank())
+                || !vocabularyFieldMapping.isEmpty();
         if (geminiApiKey.isBlank()) {
             log.warn("Gemini API key is blank, cannot use AI fallback recognition");
+            if (customRecognition) {
+                throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE,
+                        "Cần cấu hình Gemini API key để sử dụng hướng dẫn hoặc ánh xạ nhận dạng tùy chỉnh.");
+            }
             return List.of();
         }
 
-        try {
-            String prompt = switch (type) {
-                case VOCABULARY -> "Phân tích văn bản và trích xuất danh sách từ vựng TOEIC.\n"
-                        + "Trả về DUY NHẤT một mảng JSON, không có văn bản giải thích.\n"
-                        + "Mỗi object phải có ít nhất: \"word\" (từ tiếng Anh), \"meaning\" (nghĩa tiếng Việt).\n"
-                        + "Tùy chọn: \"pos\" (loại từ), \"ipa\" (phiên âm), \"exampleEn\", \"exampleVi\".\n"
-                        + "\nVăn bản:\n" + (rawText.length() > 10000 ? rawText.substring(0, 10000) : rawText);
-                case GRAMMAR -> "Phân tích văn bản và trích xuất danh sách chuyên đề ngữ pháp TOEIC.\n"
-                        + "Trả về DUY NHẤT một mảng JSON, không có văn bản giải thích.\n"
-                        + "Mỗi object phải có: \"title\" (tên chuyên đề tiếng Việt), \"titleEn\" (tiếng Anh nếu có), "
-                        + "\"rule\" (quy tắc ngữ pháp), \"explanation\" (giải thích chi tiết).\n"
-                        + "Tùy chọn: \"coreTheory\" (lý thuyết cốt lõi dạng Markdown), "
-                        + "\"signalClues\" (dấu hiệu nhận biết), \"tipsAndTricks\" (mẹo), "
-                        + "\"commonTraps\" (bẫy thường gặp), \"category\" (phân loại), "
-                        + "\"gradedQuestions\" (mảng câu hỏi trắc nghiệm, mỗi item có: "
-                        + "\"level\", \"question\", \"options\":{\"A\":\"\",\"B\":\"\",\"C\":\"\",\"D\":\"\"}, \"correctAnswer\", "
-                        + "\"translation\":{\"questionVi\":\"\"}, \"signalInQuestion\", \"solutionMethod\", \"trapNote\").\n"
-                        + "\nVăn bản:\n" + (rawText.length() > 12000 ? rawText.substring(0, 12000) : rawText);
-                default -> "Phân tích văn bản và trích xuất danh sách các mục " + type.name() + " TOEIC.\n"
-                        + "Trả về DUY NHẤT một mảng JSON, không có văn bản giải thích.\n"
-                        + "Mỗi object có: \"title\", \"explanation\"...\n"
-                        + "\nVăn bản:\n" + (rawText.length() > 10000 ? rawText.substring(0, 10000) : rawText);
-            };
+        List<Map<String, Object>> results = new ArrayList<>();
+        for (String chunk : splitForAi(rawText)) {
+            try {
+                String prompt = aiPrompt(type, chunk, recognitionInstructions, vocabularyFieldMapping);
+                var request = Map.of(
+                        "contents", List.of(Map.of("parts", List.of(Map.of("text", prompt)))),
+                        "generationConfig", Map.of("temperature", 0.1, "maxOutputTokens", 8192));
 
-            var request = Map.of(
-                    "contents", List.of(Map.of("parts", List.of(Map.of("text", prompt)))),
-                    "generationConfig", Map.of("temperature", 0.1, "maxOutputTokens", 8192));
+                JsonNode response = requestGemini(request);
+                if (response == null) {
+                    if (customRecognition) {
+                        throw new IllegalStateException("Gemini không trả về kết quả nhận dạng.");
+                    }
+                    continue;
+                }
 
-            JsonNode response = geminiRestClient.post()
-                    .uri("/v1beta/models/{model}:generateContent", geminiModel)
-                    .header("x-goog-api-key", geminiApiKey)
-                    .contentType(MediaType.APPLICATION_JSON)
-                    .body(request)
-                    .retrieve()
-                    .body(JsonNode.class);
-
-            if (response != null) {
-                String aiText = response.path("candidates").path(0).path("content").path("parts").path(0).path("text").asText("");
-                return tryParseJson(aiText);
+                String aiText = response.path("candidates").path(0).path("content")
+                        .path("parts").path(0).path("text").asText("");
+                List<Map<String, Object>> chunkResults = tryParseJson(aiText);
+                if (customRecognition && chunkResults.isEmpty()) {
+                    throw new IllegalStateException("AI không trả về danh sách JSON hợp lệ cho một phần tài liệu.");
+                }
+                results.addAll(chunkResults);
+            } catch (Exception exception) {
+                log.warn("Gemini AI recognition failed: {}", exception.getMessage());
+                if (customRecognition) {
+                    if (exception instanceof ResponseStatusException statusException) throw statusException;
+                    if (exception instanceof HttpStatusCodeException httpException) {
+                        String reason = switch (httpException.getStatusCode().value()) {
+                            case 400 -> "Yêu cầu không hợp lệ; kiểm tra tên model và cấu hình Gemini.";
+                            case 401, 403 -> "API key Gemini không hợp lệ hoặc không có quyền truy cập.";
+                            case 404 -> "Không tìm thấy model Gemini đã cấu hình.";
+                            case 429 -> "Gemini đã vượt quota hoặc giới hạn tốc độ; hãy kiểm tra quota rồi thử lại.";
+                            case 502, 503, 504 ->
+                                    "Dịch vụ Gemini đang tạm thời không khả dụng hoặc quá tải; hãy thử lại sau.";
+                            default -> "Gemini trả về HTTP " + httpException.getStatusCode().value() + ".";
+                        };
+                        HttpStatus status = Set.of(502, 503, 504).contains(httpException.getStatusCode().value())
+                                ? HttpStatus.SERVICE_UNAVAILABLE : HttpStatus.BAD_GATEWAY;
+                        throw new ResponseStatusException(status,
+                                "Nhận dạng Gemini thất bại. " + reason, httpException);
+                    }
+                    throw new ResponseStatusException(HttpStatus.BAD_GATEWAY,
+                            "Không thể nhận dạng tài liệu bằng Gemini. Hãy kiểm tra cấu hình và thử lại.", exception);
+                }
             }
-        } catch (Exception exc) {
-            log.warn("Gemini AI recognition failed: {}", exc.getMessage());
         }
-        return List.of();
+        return results;
+    }
+
+    private JsonNode requestGemini(Map<String, Object> request) {
+        for (int attempt = 1; attempt <= MAX_GEMINI_ATTEMPTS; attempt++) {
+            try {
+                String responseBody = geminiRestClient.post()
+                        .uri("/v1beta/models/{model}:generateContent", geminiModel)
+                        .header("x-goog-api-key", geminiApiKey)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .body(request)
+                        .retrieve()
+                        .body(String.class);
+                if (responseBody == null) return null;
+                try {
+                    return objectMapper.readTree(responseBody);
+                } catch (JsonProcessingException exception) {
+                    throw new IllegalStateException("Gemini trả về phản hồi JSON không hợp lệ.", exception);
+                }
+            } catch (HttpStatusCodeException exception) {
+                int status = exception.getStatusCode().value();
+                boolean transientServerError = status == 502 || status == 503 || status == 504;
+                if (!transientServerError || attempt == MAX_GEMINI_ATTEMPTS) throw exception;
+                try {
+                    Thread.sleep(300L * attempt);
+                } catch (InterruptedException interrupted) {
+                    Thread.currentThread().interrupt();
+                    throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE,
+                            "Nhận dạng Gemini bị gián đoạn; hãy thử lại sau.", interrupted);
+                }
+            }
+        }
+        throw new IllegalStateException("Gemini không trả về kết quả nhận dạng.");
+    }
+
+    private String aiPrompt(ContentType type, String text, String instructions,
+            Map<String, String> vocabularyFieldMapping) {
+        StringBuilder prompt = new StringBuilder(switch (type) {
+            case VOCABULARY -> "Phân tích văn bản và trích xuất danh sách từ vựng TOEIC.\n"
+                    + "Trả về DUY NHẤT một mảng JSON, không có văn bản giải thích.\n"
+                    + "Mỗi object phải có ít nhất: \"word\" (từ tiếng Anh), \"meaning\" (nghĩa tiếng Việt).\n"
+                    + "Tùy chọn: \"pos\" (loại từ), \"ipa\" (phiên âm), \"exampleEn\", \"exampleVi\".\n"
+                    + "\"meaning\" chỉ chứa nghĩa ngắn của từ, không chép câu ví dụ vào trường này.\n"
+                    + "\"exampleEn\" là câu ví dụ tiếng Anh; \"exampleVi\" là bản dịch tương ứng của chính câu đó.\n"
+                    + "Tài liệu có thể trình bày từ, ví dụ, nghĩa và bản dịch theo cột trên cùng dòng; hãy tách đúng cột, "
+                    + "không tráo nghĩa với bản dịch ví dụ.\n"
+                    + "Nếu OCR làm dính các từ tiếng Việt, chỉ khôi phục khoảng trắng khi ranh giới từ rõ ràng; "
+                    + "không tự thêm hoặc diễn giải nội dung.\n";
+            case GRAMMAR -> "Phân tích văn bản và trích xuất danh sách chuyên đề ngữ pháp TOEIC.\n"
+                    + "Trả về DUY NHẤT một mảng JSON, không có văn bản giải thích.\n"
+                    + "Mỗi object phải có: \"title\" (tên chuyên đề tiếng Việt), \"titleEn\" (tiếng Anh nếu có), "
+                    + "\"rule\" (quy tắc ngữ pháp), \"explanation\" (giải thích chi tiết).\n"
+                    + "Tùy chọn: \"coreTheory\" (lý thuyết cốt lõi dạng Markdown), "
+                    + "\"signalClues\" (dấu hiệu nhận biết), \"tipsAndTricks\" (mẹo), "
+                    + "\"commonTraps\" (bẫy thường gặp), \"category\" (phân loại), "
+                    + "\"gradedQuestions\" (mảng câu hỏi trắc nghiệm, mỗi item có: "
+                    + "\"level\", \"question\", \"options\":{\"A\":\"\",\"B\":\"\",\"C\":\"\",\"D\":\"\"}, \"correctAnswer\", "
+                    + "\"translation\":{\"questionVi\":\"\"}, \"signalInQuestion\", \"solutionMethod\", \"trapNote\").\n";
+            default -> "Phân tích văn bản và trích xuất danh sách các mục " + type.name() + " TOEIC.\n"
+                    + "Trả về DUY NHẤT một mảng JSON, không có văn bản giải thích.\n"
+                    + "Mỗi object có: \"title\", \"explanation\"...\n";
+        });
+        if (!vocabularyFieldMapping.isEmpty()) {
+            prompt.append("\nÁnh xạ nhãn/trường trong tài liệu sang thuộc tính JSON chuẩn:\n");
+            vocabularyFieldMapping.forEach((field, sourceLabel) ->
+                    prompt.append(field).append(" <- ").append(sourceLabel).append('\n'));
+        }
+        if (instructions != null && !instructions.isBlank()) {
+            prompt.append("\nHướng dẫn nhận dạng riêng của người dùng:\n").append(instructions.trim()).append('\n');
+        }
+        return prompt.append("\nChỉ trích xuất dữ liệu có trong phần văn bản sau, không tự bịa thêm.\n")
+                .append("Văn bản:\n").append(text).toString();
+    }
+
+    private List<String> splitForAi(String text) {
+        List<String> chunks = new ArrayList<>();
+        StringBuilder current = new StringBuilder();
+        for (String line : text.split("\\R", -1)) {
+            String remaining = line;
+            while (remaining.length() > AI_CHUNK_CHARACTERS) {
+                if (current.length() > 0) {
+                    chunks.add(current.toString());
+                    current.setLength(0);
+                }
+                chunks.add(remaining.substring(0, AI_CHUNK_CHARACTERS));
+                remaining = remaining.substring(AI_CHUNK_CHARACTERS);
+            }
+            if (current.length() + remaining.length() + 1 > AI_CHUNK_CHARACTERS && current.length() > 0) {
+                chunks.add(current.toString());
+                current.setLength(0);
+            }
+            current.append(remaining).append('\n');
+        }
+        if (current.length() > 0) chunks.add(current.toString());
+        return chunks;
     }
 
     private List<Map<String, Object>> tryParseJson(String text) {
