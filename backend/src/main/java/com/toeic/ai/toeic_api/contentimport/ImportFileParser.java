@@ -931,18 +931,36 @@ public class ImportFileParser {
 
     private String resolveReadingPart(String rawPart, boolean hasPassage, ArrayNode questions) {
         String lower = rawPart.toLowerCase(Locale.ROOT);
-        if (lower.contains("6")) return "PART_6";
-        if (lower.contains("7")) return "PART_7";
-        if (lower.contains("5")) return "PART_5";
-        if (hasPassage) return "PART_7";
+        if (lower.contains("6") || lower.contains("part 6") || lower.contains("part6")) return "PART_6";
+        if (lower.contains("7") || lower.contains("part 7") || lower.contains("part7")) return "PART_7";
+        if (lower.contains("5") || lower.contains("part 5") || lower.contains("part5")) return "PART_5";
+
         if (!questions.isEmpty()) {
+            for (JsonNode q : questions) {
+                String numStr = q.path("questionNum").asText("");
+                String text = q.path("question").asText("");
+                if (text.matches(".*\\[1[3-4]\\d\\].*") || (text.contains("___") && hasPassage && questions.size() <= 16)) {
+                    return "PART_6";
+                }
+                try {
+                    int n = Integer.parseInt(numStr.replaceAll("\\D+", ""));
+                    if (n >= 147 && n <= 200) return "PART_7";
+                    if (n >= 131 && n <= 146) return "PART_6";
+                    if (n >= 101 && n <= 130) return "PART_5";
+                } catch (NumberFormatException ignored) {
+                }
+            }
             String firstNum = questions.get(0).path("questionNum").asText("101");
             try {
                 int n = Integer.parseInt(firstNum.replaceAll("\\D+", ""));
                 if (n >= 147) return "PART_7";
                 if (n >= 131) return "PART_6";
+                if (n >= 101) return "PART_5";
             } catch (NumberFormatException ignored) {
             }
+        }
+        if (hasPassage) {
+            return questions.size() <= 16 ? "PART_6" : "PART_7";
         }
         return "PART_5";
     }
