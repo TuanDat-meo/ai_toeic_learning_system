@@ -10,6 +10,21 @@ function nonEmpty(value: unknown): value is string {
   return typeof value === "string" && value.trim().length > 0;
 }
 
+function normalizeQuestionContent(value: string | undefined): string {
+  return (value || "").trim().replace(/\s+/g, " ").toLocaleLowerCase();
+}
+
+function questionFingerprint(question: GrammarQuestionItem): string {
+  return JSON.stringify({
+    questionText: normalizeQuestionContent(question.questionText),
+    options: ["A", "B", "C", "D"].map((option) => normalizeQuestionContent(question.options?.[option])),
+    underlinedParts: Object.entries(question.underlinedParts || {})
+      .sort(([left], [right]) => left.localeCompare(right))
+      .map(([option, text]) => [option, normalizeQuestionContent(text)]),
+    correctAnswer: question.correctAnswer.trim().toLocaleUpperCase(),
+  });
+}
+
 function questionProblems(question: GrammarQuestionItem): string[] {
   const problems: string[] = [];
   if (!nonEmpty(question.questionText)) problems.push("thiếu nội dung câu hỏi");
@@ -42,7 +57,7 @@ export function analyzeGrammarTopic(
   const titleEn = topic.titleEn || topic.englishTitle;
   const hasChildren = allTopics.some((item) => item.parentTopicId === topic.id);
 
-  if (!["DRAFT", "PUBLISHED", "ARCHIVED"].includes(topic.status)) {
+  if (!["DRAFT", "IN_REVIEW", "PUBLISHED", "ARCHIVED"].includes(topic.status)) {
     add("status", targetStatus === "PUBLISHED" ? "error" : "warning", "Trạng thái chủ điểm không hợp lệ.");
   }
   if (!["PART_5", "PART_6", "PART_7", "Part 5", "Part 6", "Part 7"].includes(topic.part)) {
@@ -51,7 +66,6 @@ export function analyzeGrammarTopic(
   if (!nonEmpty(titleVi)) add("titleVi", requiredSeverity, "Thiếu tên chủ điểm tiếng Việt.");
   if (!nonEmpty(titleEn)) add("titleEn", requiredSeverity, "Thiếu tên chủ điểm tiếng Anh.");
   if (!nonEmpty(topic.summary)) add("summary", requiredSeverity, "Thiếu tóm tắt nội dung.");
-  if (!nonEmpty(topic.formula)) add("formula", requiredSeverity, "Thiếu công thức hoặc cấu trúc cốt lõi.");
 
   if (allTopics.some((item) => item.id !== topic.id && item.code.trim().toLocaleLowerCase() === topic.code.trim().toLocaleLowerCase())) {
     add("duplicateCode", targetStatus === "PUBLISHED" ? "error" : "warning", "Mã chủ điểm bị trùng.");
@@ -63,7 +77,13 @@ export function analyzeGrammarTopic(
   if (!hasChildren && !topic.questions?.length && !topic.linkedToeicQuestionCount) {
     add("questions", requiredSeverity, "Chủ điểm chưa có câu hỏi; chủ điểm cha có chủ điểm con được miễn yêu cầu này.");
   }
-  if (!topic.examples?.some((example) => nonEmpty(example.sentence) && nonEmpty(example.translation))) {
+  const hasCompleteExample = topic.examples?.some(
+    (example) => nonEmpty(example.sentence) && nonEmpty(example.translation),
+  );
+  const hasAnyExampleContent = topic.examples?.some(
+    (example) => nonEmpty(example.sentence) || nonEmpty(example.translation),
+  );
+  if (!hasCompleteExample && !hasAnyExampleContent) {
     add("examples", "warning", "Chưa có ví dụ đầy đủ cả câu tiếng Anh và bản dịch.");
   }
   const theoryFieldCount = Object.values(topic.theory || {}).filter(nonEmpty).length
@@ -79,11 +99,11 @@ export function analyzeGrammarTopic(
     if (problems.length) {
       add(`question-${index}`, questionSeverity, `Câu hỏi ${index + 1}: ${problems.join(", ")}.`);
     }
-    const normalized = question.questionText.trim().replace(/\s+/g, " ").toLocaleLowerCase();
-    if (normalized && seenQuestions.has(normalized)) {
+    const fingerprint = questionFingerprint(question);
+    if (question.questionText.trim() && seenQuestions.has(fingerprint)) {
       add(`duplicate-question-${index}`, "warning", `Câu hỏi ${index + 1} bị trùng nội dung trong chủ điểm.`);
     }
-    if (normalized) seenQuestions.add(normalized);
+    if (question.questionText.trim()) seenQuestions.add(fingerprint);
   });
 
   const seenExamples = new Set<string>();

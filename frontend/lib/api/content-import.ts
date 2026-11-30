@@ -187,6 +187,13 @@ export function approveAutoFilledVocabularyPreviewItems(batchId: string) {
   );
 }
 
+export function approveUncertainVocabularyPreviewItems(batchId: string) {
+  return writeAuthRequest<ImportBatchDetails>(
+    'PUT',
+    `/api/admin/data/import/batches/${encodeURIComponent(batchId)}/items/approve-uncertain`,
+  );
+}
+
 export function resolveVocabularyPreviewDuplicate(
   batchId: string,
   itemId: string,

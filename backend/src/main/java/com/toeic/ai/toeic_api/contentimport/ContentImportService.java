@@ -758,6 +758,53 @@ public class ContentImportService {
         return getBatch(batchId, 0, PREVIEW_LIMIT);
     }
 
+    @Transactional
+    public BatchDetails approveUncertainVocabularyItems(UUID batchId) {
+        requireEditableVocabularyBatch(batchId);
+        String uncertainCondition = """
+                status = 'INVALID'
+                AND NOT EXISTS (
+                    SELECT 1
+                    FROM jsonb_array_elements_text(
+                        CASE WHEN jsonb_typeof(validation_errors) = 'array'
+                            THEN validation_errors ELSE '[]'::jsonb END
+                    ) AS error(value)
+                    WHERE error.value ~* '(thiếu trường|thiếu dữ liệu|cần có|bắt buộc|required|missing required)'
+                )
+                """;
+        List<JsonNode> normalizedItems = jdbcTemplate.query(
+                "SELECT normalized_data FROM import_items WHERE import_batch_id = ? AND "
+                        + uncertainCondition,
+                (rs, rowNum) -> readJson(rs.getString(1)), batchId);
+        if (normalizedItems.isEmpty()) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT,
+                    "Không còn mục không chắc chắn cần rà soát để duyệt.");
+        }
+        normalizedItems.forEach(this::requireVocabularyPersistable);
+        int approvedCount = jdbcTemplate.update("""
+                UPDATE import_items
+                SET raw_data = jsonb_set(raw_data, '{_manualApproved}', 'true'::jsonb, true),
+                    validation_errors = '[]'::jsonb,
+                    status = 'VALID'
+                WHERE import_batch_id = ?
+                  AND status = 'INVALID'
+                  AND NOT EXISTS (
+                      SELECT 1
+                      FROM jsonb_array_elements_text(
+                          CASE WHEN jsonb_typeof(validation_errors) = 'array'
+                              THEN validation_errors ELSE '[]'::jsonb END
+                      ) AS error(value)
+                      WHERE error.value ~* '(thiếu trường|thiếu dữ liệu|cần có|bắt buộc|required|missing required)'
+                  )
+                """, batchId);
+        if (approvedCount == 0) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT,
+                    "Không còn mục không chắc chắn cần rà soát để duyệt.");
+        }
+        refreshVocabularyPreview(batchId);
+        return getBatch(batchId, 0, PREVIEW_LIMIT);
+    }
+
     private void requireVocabularyPersistable(JsonNode normalizedData) {
         List<String> storageErrors = validator.vocabularyPersistenceErrors(normalizedData);
         if (!storageErrors.isEmpty()) {

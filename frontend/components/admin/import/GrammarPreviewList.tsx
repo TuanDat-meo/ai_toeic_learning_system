@@ -45,6 +45,19 @@ interface GrammarPreviewListProps {
   onBatchUpdated?: (batch: ImportBatchDetails) => void;
 }
 
+function UnderlinedOptionText({ text, underlinedPart }: { text: string; underlinedPart?: string }) {
+  const start = underlinedPart ? text.toLocaleLowerCase().indexOf(underlinedPart.toLocaleLowerCase()) : -1;
+  if (start < 0 || !underlinedPart) return <>{text}</>;
+  const end = start + underlinedPart.length;
+  return (
+    <>
+      {text.slice(0, start)}
+      <u className="decoration-2 underline-offset-2 decoration-blue-700">{text.slice(start, end)}</u>
+      {text.slice(end)}
+    </>
+  );
+}
+
 export function GrammarPreviewList({
   items,
   fileName,
@@ -332,6 +345,12 @@ export function GrammarPreviewList({
   const handleSaveQuestion = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!editingQuestion || !currentItem) return;
+    for (const [key, markedPart] of Object.entries(editingQuestion.data.underlinedParts ?? {})) {
+      if (!editingQuestion.data.options?.[key]?.toLocaleLowerCase().includes(markedPart.toLocaleLowerCase())) {
+        setErrorMsg(`Phần gạch chân của đáp án ${key} phải xuất hiện trong chính phương án đó.`);
+        return;
+      }
+    }
     setSaving(true);
     setErrorMsg('');
 
@@ -770,6 +789,15 @@ export function GrammarPreviewList({
                       <span className="rounded-md bg-emerald-100 px-2 py-0.5 text-xs font-bold text-emerald-800">
                         Đáp án đúng: {q.correctAnswer}
                       </span>
+                      {q.underliningSource === 'INFERRED' ? (
+                        <span className="rounded-md border border-amber-200 bg-amber-50 px-2.5 py-0.5 text-[11px] font-semibold text-amber-800">
+                          Tự nhận diện · cần rà soát
+                        </span>
+                      ) : q.underliningSource === 'NEEDS_REVIEW' ? (
+                        <span className="rounded-md border border-amber-200 bg-amber-50 px-2.5 py-0.5 text-[11px] font-semibold text-amber-800">
+                          Chưa xác định phần gạch chân
+                        </span>
+                      ) : null}
                     </div>
 
                     <div className="flex items-center gap-1.5">
@@ -884,7 +912,9 @@ export function GrammarPreviewList({
                             {key}
                           </span>
                           <div className="min-w-0 flex-1">
-                            <span>{optText || '—'}</span>
+                            <span>
+                              <UnderlinedOptionText text={optText || '—'} underlinedPart={q.underlinedParts?.[key]} />
+                            </span>
                             {optVi ? (
                               <p className="mt-0.5 text-[11px] font-normal text-slate-500">{optVi}</p>
                             ) : null}
@@ -1157,7 +1187,9 @@ export function GrammarPreviewList({
                             <span className="text-[11px] font-bold text-emerald-700">Đáp án chính xác</span>
                           ) : null}
                         </div>
-                        <p className="mt-2 text-sm font-bold">{optText || '—'}</p>
+                        <p className="mt-2 text-sm font-bold">
+                          <UnderlinedOptionText text={optText || '—'} underlinedPart={viewingQuestion.underlinedParts?.[key]} />
+                        </p>
                         {optVi ? <p className="mt-1 text-xs text-slate-500 font-normal">{optVi}</p> : null}
                       </div>
                     );
@@ -1330,6 +1362,39 @@ export function GrammarPreviewList({
                         className="h-7 w-full rounded-md border border-slate-200 bg-white px-2 text-[11px] text-slate-600 outline-none focus:border-blue-500"
                       />
                     </div>
+                  ))}
+                </div>
+              </div>
+
+              <div className="space-y-2 rounded-xl border border-blue-100 bg-blue-50/60 p-3">
+                <p className="text-xs font-bold text-slate-800">Phần cần gạch chân trong từng đáp án</p>
+                <p className="text-[11px] leading-relaxed text-slate-600">
+                  Kiểm tra phần hệ thống tự nhận diện hoặc nhập đoạn cần gạch chân. Để trống nếu không áp dụng.
+                </p>
+                <div className="grid gap-2 sm:grid-cols-2">
+                  {['A', 'B', 'C', 'D'].map((key) => (
+                    <label key={key} className="block">
+                      <span className="text-[11px] font-semibold text-slate-700">Đáp án {key}</span>
+                      <input
+                        value={editingQuestion.data.underlinedParts?.[key] ?? ''}
+                        maxLength={50}
+                        onChange={(e) => {
+                          const nextParts = { ...(editingQuestion.data.underlinedParts ?? {}) };
+                          if (e.target.value.trim()) nextParts[key] = e.target.value;
+                          else delete nextParts[key];
+                          setEditingQuestion({
+                            ...editingQuestion,
+                            data: {
+                              ...editingQuestion.data,
+                              underlinedParts: nextParts,
+                              underliningSource: Object.keys(nextParts).length ? 'MANUAL' : 'NEEDS_REVIEW',
+                            },
+                          });
+                        }}
+                        placeholder="Ví dụ: ed"
+                        className="mt-1 h-8 w-full rounded-lg border border-slate-200 bg-white px-2.5 outline-none focus:border-blue-500"
+                      />
+                    </label>
                   ))}
                 </div>
               </div>

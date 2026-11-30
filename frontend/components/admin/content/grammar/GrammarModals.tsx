@@ -69,6 +69,30 @@ function countTheoryFields(topic: GrammarTopicItem): number {
   return theoryFields.length + groupFields.length;
 }
 
+function getReviewFindingDestination(findingId?: string): {
+  tab: "info" | "theory" | "formula" | "examples" | "questions";
+  label: string;
+  fieldName?: string;
+  reviewTarget?: string;
+} {
+  if (!findingId) return { tab: "info", label: "Thông tin chung" };
+  if (findingId === "titleVi") return { tab: "info", label: "Tên chủ điểm tiếng Việt", fieldName: "title" };
+  if (findingId === "titleEn") return { tab: "info", label: "Tên chủ điểm tiếng Anh", fieldName: "englishTitle" };
+  if (findingId === "summary") return { tab: "info", label: "Tóm tắt", fieldName: "summary" };
+  if (findingId === "part") return { tab: "info", label: "Part TOEIC", reviewTarget: "part" };
+  if (findingId === "missingParent") return { tab: "info", label: "Chủ điểm cha", fieldName: "parentTopicId" };
+  if (findingId === "theory") return { tab: "theory", label: "Lý thuyết chi tiết", reviewTarget: "theory" };
+  if (findingId === "formula") return { tab: "formula", label: "Công thức", fieldName: "formula" };
+  if (findingId === "signalWords") return { tab: "formula", label: "Dấu hiệu nhận biết", fieldName: "signalWords" };
+  if (findingId === "traps") return { tab: "formula", label: "Bẫy đề", fieldName: "traps" };
+  if (findingId === "examples" || findingId.startsWith("example-") || findingId.startsWith("duplicate-example-")) {
+    return { tab: "examples", label: "Ví dụ minh họa", reviewTarget: "examples" };
+  }
+  if (findingId === "questions") return { tab: "questions", label: "Câu hỏi" };
+  if (findingId === "duplicateCode") return { tab: "info", label: "Mã chủ điểm (mã được tạo tự động)" };
+  return { tab: "info", label: "Thông tin chung" };
+}
+
 // ==========================================
 // 1. MODAL XEM CHI TIẾT CHỦ ĐIỂM NGỮ PHÁP
 // ==========================================
@@ -145,12 +169,25 @@ export const GrammarTopicDetailModal: React.FC<GrammarTopicDetailModalProps> = (
   const trapMetadata = Object.values(topic.metadata?.traps || {}).flatMap((values) => values || []);
   const displayTraps = [...(topic.traps || []), ...trapMetadata];
   const grammarDetailsExist = theoryEntries.length > 0 || groupEntries.length > 0 || (topic.wordFamilyWords?.length || 0) > 0;
+  const detailReviewFindings = (isParentTopic ? childTopics : [topic]).flatMap((reviewTopic) =>
+    analyzeGrammarTopic(reviewTopic, topics, "PUBLISHED").map((finding) => ({
+      ...finding,
+      id: `${reviewTopic.id}:${finding.id}`,
+      fieldId: finding.id,
+      topicTitle: isParentTopic ? reviewTopic.titleVi || reviewTopic.title : undefined,
+    })),
+  );
+  const detailReviewErrors = detailReviewFindings.filter((finding) => finding.severity === "error");
+  const detailReviewWarnings = detailReviewFindings.filter((finding) => finding.severity === "warning");
+  const exampleFindings = detailReviewFindings.filter(
+    (finding) => finding.fieldId === "examples" || finding.fieldId.startsWith("example-"),
+  );
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 backdrop-blur-xs p-4 animate-in fade-in duration-150 font-sans">
-      <div className="bg-white rounded-3xl max-w-4xl w-full p-6 sm:p-7 shadow-2xl border border-slate-100 relative space-y-5 max-h-[90vh] overflow-y-auto custom-scrollbar animate-in zoom-in-95 duration-150">
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-2 font-sans backdrop-blur-xs animate-in fade-in duration-150 sm:p-4">
+      <div className="relative max-h-[calc(100dvh-1rem)] w-full max-w-4xl space-y-4 overflow-y-auto rounded-2xl border border-slate-100 bg-white p-4 shadow-2xl custom-scrollbar animate-in zoom-in-95 duration-150 sm:max-h-[90vh] sm:space-y-5 sm:rounded-3xl sm:p-7">
         <div className="flex items-start justify-between pb-4 border-b border-slate-100">
-          <div className="space-y-1">
+          <div className="min-w-0 space-y-1 pr-3">
             <div className="flex items-center gap-2">
               <span className="font-mono text-xs font-bold text-slate-900 bg-slate-100 px-2.5 py-1 rounded-xl border border-slate-200">
                 {topic.code}
@@ -159,7 +196,7 @@ export const GrammarTopicDetailModal: React.FC<GrammarTopicDetailModalProps> = (
                 {topic.part}
               </span>
             </div>
-            <h2 className="text-xl font-black text-slate-900">{topic.titleVi || topic.title}</h2>
+            <h2 className="break-words text-lg font-black text-slate-900 sm:text-xl">{topic.titleVi || topic.title}</h2>
             <p className="text-xs text-slate-500 font-medium italic">{topic.titleEn || topic.englishTitle}</p>
           </div>
 
@@ -172,7 +209,42 @@ export const GrammarTopicDetailModal: React.FC<GrammarTopicDetailModalProps> = (
           </button>
         </div>
 
-        <div role="tablist" aria-label="Nội dung chủ điểm ngữ pháp" className="flex flex-wrap items-center gap-2 border-b border-slate-100 pb-2">
+        {audience === "admin" ? (
+          <details className={`rounded-xl border ${
+            detailReviewFindings.length ? "border-rose-200 bg-rose-50/70" : "border-emerald-200 bg-emerald-50/70"
+          }`}>
+            <summary className={`flex cursor-pointer list-none flex-wrap items-center justify-between gap-2 rounded-xl px-3 py-2.5 text-xs font-bold ${
+              detailReviewFindings.length ? "text-rose-800" : "text-emerald-800"
+            }`}>
+              <span className="flex items-center gap-2">
+                {detailReviewFindings.length ? <AlertTriangle className="h-4 w-4 shrink-0" /> : <CheckCircle2 className="h-4 w-4 shrink-0" />}
+                <span>Kiểm tra nội dung</span>
+              </span>
+              <span className="flex flex-wrap items-center gap-2">
+                <span>{detailReviewErrors.length} lỗi</span>
+                <span aria-hidden="true">·</span>
+                <span>{detailReviewWarnings.length} mục cần bổ sung</span>
+                <span aria-hidden="true" className="ml-1 text-[10px]">Xem chi tiết⌄</span>
+              </span>
+            </summary>
+            <ul className="space-y-1.5 border-t border-rose-200/80 px-3 py-3 text-[11px]">
+              {detailReviewFindings.length ? detailReviewFindings.map((finding) => (
+                <li
+                  key={finding.id}
+                  className={finding.severity === "error" ? "text-rose-800" : "text-amber-800"}
+                >
+                  <span className="mr-1 font-bold">{finding.severity === "error" ? "•" : "–"}</span>
+                  {finding.topicTitle ? <strong>{finding.topicTitle}: </strong> : null}
+                  {finding.message}
+                </li>
+              )) : (
+                <li className="text-emerald-800">Không phát hiện mục cần kiểm tra.</li>
+              )}
+            </ul>
+          </details>
+        ) : null}
+
+        <div role="tablist" aria-label="Nội dung chủ điểm ngữ pháp" className="grid grid-cols-2 gap-1.5 border-b border-slate-100 pb-2 sm:flex sm:flex-wrap sm:items-center sm:gap-2">
           {([
             ["info", GRAMMAR_TAB_LABELS.info, FileText],
             ["theory", GRAMMAR_TAB_LABELS.theory, BookOpen],
@@ -188,13 +260,24 @@ export const GrammarTopicDetailModal: React.FC<GrammarTopicDetailModalProps> = (
               aria-selected={activeTab === id}
               aria-controls={`grammar-detail-panel-${id}`}
               onClick={() => setActiveTab(id)}
-              className={`flex items-center gap-1.5 rounded-xl px-3 py-2 text-xs font-bold transition ${
+              className={`flex min-h-10 items-center justify-center gap-1.5 rounded-xl px-2 py-2 text-[11px] font-bold transition sm:px-3 sm:text-xs ${
                 activeTab === id ? "bg-blue-600 text-white shadow-xs" : "text-slate-600 hover:bg-slate-100"
               }`}
             >
               <Icon className="h-3.5 w-3.5" />
               <span>{label}</span>
-              {id === "examples" ? <span>({examplesCount})</span> : null}
+              {id === "examples" ? (
+                <>
+                  <span className={audience === "admin" && exampleFindings.length ? "text-rose-200" : ""}>({examplesCount})</span>
+                  {audience === "admin" && exampleFindings.length ? (
+                    <span className={`rounded-full px-1.5 py-0.5 text-[9px] font-extrabold ${
+                      activeTab === "examples" ? "bg-white text-rose-700" : "bg-rose-100 text-rose-700"
+                    }`}>
+                      Thiếu
+                    </span>
+                  ) : null}
+                </>
+              ) : null}
               {id === "questions" ? <span>({questionsCount})</span> : null}
             </button>
           ))}
@@ -344,6 +427,23 @@ export const GrammarTopicDetailModal: React.FC<GrammarTopicDetailModalProps> = (
 
         {activeTab === "examples" ? (
           <div id="grammar-detail-panel-examples" role="tabpanel" aria-labelledby="grammar-detail-tab-examples">
+            {audience === "admin" && exampleFindings.length ? (
+              <div role="alert" className="mb-3 rounded-xl border border-rose-200 bg-rose-50 px-3 py-2.5 text-xs text-rose-800">
+                <p className="font-bold">
+                  {exampleFindings.length === 1
+                    ? "Thiếu ví dụ minh họa hoàn chỉnh."
+                    : `Có ${exampleFindings.length} mục ví dụ cần bổ sung hoặc kiểm tra.`}
+                </p>
+                <ul className="mt-1 list-inside list-disc space-y-0.5">
+                  {exampleFindings.map((finding) => (
+                    <li key={finding.id}>
+                      {finding.topicTitle ? <strong>{finding.topicTitle}: </strong> : null}
+                      {finding.message}
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            ) : null}
             {isParentTopic ? (
               <div className="space-y-4">
                 {childTopics.map((child) => (
@@ -442,9 +542,11 @@ interface GrammarTopicEditModalProps {
   isOpen: boolean;
   editTopic?: GrammarTopicItem | null;
   topic?: GrammarTopicItem | null;
+  reviewFindingId?: string | null;
   initialParentTopicId?: string;
   availableTopics?: GrammarTopicItem[];
   onClose: () => void;
+  onEditQuestion?: (topic: GrammarTopicItem, question: GrammarQuestionItem) => void;
   onSave: (
     topicData: Partial<GrammarTopicItem>,
     newParent?: { titleVi: string; titleEn: string },
@@ -456,12 +558,23 @@ export const GrammarTopicEditModal: React.FC<GrammarTopicEditModalProps> = ({
   isOpen,
   editTopic,
   topic: topicProp,
+  reviewFindingId,
   initialParentTopicId,
   availableTopics = [],
   onClose,
+  onEditQuestion,
   onSave,
 }) => {
   const currentTopic = editTopic || topicProp || null;
+  const reviewDestination = getReviewFindingDestination(reviewFindingId || undefined);
+  const activeReviewFinding = currentTopic && reviewFindingId
+    ? analyzeGrammarTopic(currentTopic, availableTopics).find((finding) => finding.id === reviewFindingId)
+    : undefined;
+  const editReviewFindings = currentTopic
+    ? analyzeGrammarTopic(currentTopic, availableTopics, "PUBLISHED")
+    : [];
+  const editReviewErrorCount = editReviewFindings.filter((finding) => finding.severity === "error").length;
+  const editReviewWarningCount = editReviewFindings.filter((finding) => finding.severity === "warning").length;
   const descendantTopicIds = new Set<string>();
   if (currentTopic) {
     const pendingIds = [currentTopic.id];
@@ -521,7 +634,9 @@ export const GrammarTopicEditModal: React.FC<GrammarTopicEditModalProps> = ({
   const [categoryFieldsText, setCategoryFieldsText] = useState("");
   const [categoryFieldErrors, setCategoryFieldErrors] = useState<{ code?: string; name?: string; fields?: string }>({});
   const [formDirty, setFormDirty] = useState(false);
-  const [activeFormTab, setActiveFormTab] = useState<"info" | "theory" | "formula" | "examples" | "questions">("info");
+  const [activeFormTab, setActiveFormTab] = useState<"info" | "theory" | "formula" | "examples" | "questions">(
+    reviewDestination.tab,
+  );
   const [titleViLength, setTitleViLength] = useState((currentTopic?.titleVi || currentTopic?.title || "").length);
   const [titleEnLength, setTitleEnLength] = useState((currentTopic?.titleEn || currentTopic?.englishTitle || "").length);
   const [summaryLength, setSummaryLength] = useState((currentTopic?.summary || "").length);
@@ -537,6 +652,37 @@ export const GrammarTopicEditModal: React.FC<GrammarTopicEditModalProps> = ({
   const [translationStatus, setTranslationStatus] = useState({ topic: "", parent: "" });
   const formulaRef = useRef<HTMLTextAreaElement>(null);
   const formRef = useRef<HTMLFormElement>(null);
+  const navigateToReviewFinding = (findingId: string) => {
+    const destination = getReviewFindingDestination(findingId);
+    setActiveFormTab(destination.tab);
+    window.requestAnimationFrame(() => {
+      window.requestAnimationFrame(() => {
+        const target = destination.fieldName
+          ? formRef.current?.querySelector<HTMLElement>(`[name="${destination.fieldName}"]`)
+          : destination.reviewTarget
+            ? formRef.current?.querySelector<HTMLElement>(`[data-review-target="${destination.reviewTarget}"]`)
+            : null;
+        target?.scrollIntoView({ behavior: "smooth", block: "center" });
+        if (target && destination.fieldName && "focus" in target) target.focus({ preventScroll: true });
+      });
+    });
+  };
+
+  useEffect(() => {
+    if (!isOpen || !reviewFindingId) return;
+    const frame = window.requestAnimationFrame(() => {
+      const field = reviewDestination.fieldName
+        ? formRef.current?.querySelector<HTMLElement>(`[name="${reviewDestination.fieldName}"]`)
+        : null;
+      const target = field || (reviewDestination.reviewTarget
+        ? formRef.current?.querySelector<HTMLElement>(`[data-review-target="${reviewDestination.reviewTarget}"]`)
+        : null);
+      target?.scrollIntoView({ behavior: "smooth", block: "center" });
+      if (field && "focus" in field) field.focus({ preventScroll: true });
+    });
+    return () => window.cancelAnimationFrame(frame);
+  }, [isOpen, reviewFindingId, reviewDestination.fieldName, reviewDestination.reviewTarget]);
+
   const formTabs = [
     { id: "info" as const, label: GRAMMAR_TAB_LABELS.info, icon: FileText, description: "Thông tin và nhóm ngữ pháp" },
     { id: "theory" as const, label: GRAMMAR_TAB_LABELS.theory, icon: BookOpen, description: "Giải thích và cách sử dụng" },
@@ -988,8 +1134,7 @@ export const GrammarTopicEditModal: React.FC<GrammarTopicEditModalProps> = ({
             if (String(formData.get("sourceNotes") || "").length > 3000) {
               setError("sourceNotes", "Ghi chú nguồn không được vượt quá 3.000 ký tự.");
             }
-            if (!formulaVal) setError("formula", "Vui lòng nhập công thức hoặc cấu trúc cốt lõi.");
-            else if (formulaVal.length > 5000) setError("formula", "Công thức không được vượt quá 5.000 ký tự.");
+            if (formulaVal.length > 5000) setError("formula", "Công thức không được vượt quá 5.000 ký tự.");
             if (!summaryVal) setError("summary", "Vui lòng nhập tóm tắt ngắn gọn.");
             else if (summaryVal.length > 1000) setError("summary", "Tóm tắt không được vượt quá 1.000 ký tự.");
             if (!validParts.includes(partVal)) setError("toeicParts", "Part TOEIC chính không hợp lệ.");
@@ -1268,6 +1413,53 @@ export const GrammarTopicEditModal: React.FC<GrammarTopicEditModalProps> = ({
             })}
           </div>
           <div className="min-h-0 flex-1 space-y-4 overflow-y-auto px-0.5 pb-4 custom-scrollbar">
+          {reviewFindingId ? (
+            <div role="status" className="rounded-xl border border-blue-200 bg-blue-50 px-3 py-2.5 text-xs text-blue-900">
+              <p className="font-bold">Đang xử lý mục rà soát: {reviewDestination.label}</p>
+              <p className="mt-1 leading-relaxed">
+                Tab phù hợp đã được mở. Hãy cập nhật trường được nêu trong cảnh báo rồi chọn “Lưu thay đổi”.
+                {reviewFindingId === "duplicateCode" ? " Mã chủ điểm được tạo tự động; hãy kiểm tra lại mã/tên và báo quản trị nếu mã vẫn bị trùng." : ""}
+              </p>
+              {activeReviewFinding ? (
+                <p className="mt-1 font-semibold">Nội dung rà soát: {activeReviewFinding.message}</p>
+              ) : null}
+            </div>
+          ) : null}
+          {currentTopic ? (
+            <details open className={`rounded-xl border ${
+              editReviewFindings.length ? "border-amber-200 bg-amber-50/70" : "border-emerald-200 bg-emerald-50/70"
+            }`}>
+              <summary className={`flex cursor-pointer list-none flex-wrap items-center justify-between gap-2 rounded-xl px-3 py-2.5 text-xs font-bold ${
+                editReviewFindings.length ? "text-amber-950" : "text-emerald-900"
+              }`}>
+                <span>Rà soát phát hành · {editReviewErrorCount} lỗi · {editReviewWarningCount} cảnh báo</span>
+                <span className="text-[10px]">Xem danh sách⌄</span>
+              </summary>
+              <div className="space-y-1.5 border-t border-slate-200/80 px-3 py-3">
+                {editReviewFindings.length ? editReviewFindings.map((finding) => {
+                  const destination = getReviewFindingDestination(finding.id);
+                  return (
+                    <div key={finding.id} className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 text-[11px]">
+                      <p className={finding.severity === "error" ? "text-rose-800" : "text-amber-900"}>
+                        <span className="mr-1 font-bold">{finding.severity === "error" ? "•" : "–"}</span>
+                        {finding.message}
+                        <span className="ml-1 font-semibold text-slate-500">({destination.label})</span>
+                      </p>
+                      <button
+                        type="button"
+                        onClick={() => navigateToReviewFinding(finding.id)}
+                        className="shrink-0 font-semibold text-blue-700 underline underline-offset-2 hover:text-blue-900"
+                      >
+                        Mở vị trí
+                      </button>
+                    </div>
+                  );
+                }) : (
+                  <p className="text-[11px] text-emerald-900">Không có lỗi hoặc cảnh báo rà soát cho nội dung hiện tại.</p>
+                )}
+              </div>
+            </details>
+          ) : null}
           {saveError || Object.keys(fieldErrors).length ? (
             <div role="alert" className="rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-rose-800">
               <p>{Object.keys(fieldErrors).length
@@ -1443,7 +1635,7 @@ export const GrammarTopicEditModal: React.FC<GrammarTopicEditModalProps> = ({
                 </div>
               </div>
               <input type="hidden" name="part" value={toeicParts[0] || "Part 5"} />
-              <fieldset>
+              <fieldset data-review-target="part" tabIndex={-1}>
                 <legend className="mb-2 font-bold text-slate-700">Part TOEIC áp dụng <span className="text-rose-600">*</span></legend>
                 <div className="flex flex-wrap gap-4">
                   {["Part 5", "Part 6", "Part 7"].map((part) => (
@@ -1705,7 +1897,7 @@ export const GrammarTopicEditModal: React.FC<GrammarTopicEditModalProps> = ({
           </details>
           </div>
 
-          <details open hidden={activeFormTab !== "theory"} id="grammar-topic-panel-theory" role="tabpanel" aria-labelledby="grammar-topic-tab-theory" className="rounded-2xl border border-slate-200 p-4">
+          <details open hidden={activeFormTab !== "theory"} data-review-target="theory" id="grammar-topic-panel-theory" role="tabpanel" aria-labelledby="grammar-topic-tab-theory" className="rounded-2xl border border-slate-200 p-4">
             <summary className="cursor-pointer font-bold text-slate-900">3. Lý thuyết và ghi chú chung</summary>
             <div className="mt-4 grid gap-3 sm:grid-cols-2">
               <p className="text-[11px] leading-relaxed text-slate-500 sm:col-span-2">
@@ -1763,14 +1955,13 @@ export const GrammarTopicEditModal: React.FC<GrammarTopicEditModalProps> = ({
               name="formula"
               rows={6}
               defaultValue={currentTopic?.formula || ""}
-              required
               maxLength={5000}
               placeholder={"### Cấu trúc\n- **Công thức:** [mẫu cấu trúc]\n\n### Cách dùng\n- [Khi nào sử dụng]\n\n### Ví dụ\n- [Câu ví dụ]"}
               aria-invalid={Boolean(fieldErrors.formula)} aria-describedby={fieldErrors.formula ? "formula-error" : undefined}
               className={`w-full rounded-xl border p-3 font-mono text-xs font-semibold leading-relaxed text-slate-800 focus:outline-hidden focus:border-blue-500 ${inputErrorClass("formula")}`}
             />
             {fieldError("formula")}
-            <p className="mt-1 text-[11px] text-slate-500">Bắt buộc · Tối đa 5.000 ký tự.</p>
+            <p className="mt-1 text-[11px] text-slate-500">Không bắt buộc · Tối đa 5.000 ký tự. Có thể để trống nếu chủ điểm không có cấu trúc riêng.</p>
           </div>
 
           <div>
@@ -1841,7 +2032,12 @@ export const GrammarTopicEditModal: React.FC<GrammarTopicEditModalProps> = ({
               </button>
             </div>
             {examples.map((example, index) => (
-              <div key={index} className="space-y-2 rounded-2xl border border-slate-200 bg-slate-50/70 p-3">
+              <div
+                key={index}
+                data-review-target={index === 0 ? "examples" : undefined}
+                tabIndex={index === 0 ? -1 : undefined}
+                className="space-y-2 rounded-2xl border border-slate-200 bg-slate-50/70 p-3"
+              >
                 <div className="flex items-center justify-between">
                   <span className="text-xs font-bold text-slate-700">Ví dụ {index + 1}</span>
                   {examples.length > 1 ? (
@@ -1940,9 +2136,12 @@ export const GrammarTopicEditModal: React.FC<GrammarTopicEditModalProps> = ({
             {currentTopic ? (
               <>
                 <div className="rounded-xl border border-blue-100 bg-blue-50/70 p-3 text-xs leading-relaxed text-blue-900">
-                  Câu hỏi được quản lý riêng với ví dụ minh họa. Bạn có thể xem các câu hỏi hiện có tại đây; để thêm hoặc chỉnh sửa, hãy lưu chủ điểm rồi dùng thao tác quản lý câu hỏi trong danh sách chủ điểm.
+                  Chọn “Sửa câu hỏi” để cập nhật Part, đáp án hoặc nội dung câu hỏi. Các thay đổi câu hỏi được lưu riêng, không cần lưu lại chủ điểm.
                 </div>
-                <GrammarQuestionsViewer questions={currentTopic.questions || []} />
+                <GrammarQuestionsViewer
+                  questions={currentTopic.questions || []}
+                  onEditQuestion={(question) => onEditQuestion?.(currentTopic, question)}
+                />
               </>
             ) : (
               <div className="rounded-2xl border border-dashed border-slate-300 bg-slate-50 p-8 text-center text-xs text-slate-600">
@@ -2541,6 +2740,11 @@ export const GrammarAddQuestionModal: React.FC<GrammarAddQuestionModalProps> = (
             const optB = (formData.get("optB") as string || "").trim();
             const optC = (formData.get("optC") as string || "").trim();
             const optD = (formData.get("optD") as string || "").trim();
+            const underlinedParts = Object.fromEntries(
+              ["A", "B", "C", "D"]
+                .map((key) => [key, String(formData.get(`underlinedPart${key}`) || "").trim()])
+                .filter(([, value]) => value),
+            ) as Record<string, string>;
             const expl = (formData.get("explanation") as string || "").trim();
             const selectedTopicId = topic?.id || String(formData.get("topicId") || "");
             const selectedTopic = topics.find((item) => item.id === selectedTopicId);
@@ -2553,6 +2757,12 @@ export const GrammarAddQuestionModal: React.FC<GrammarAddQuestionModalProps> = (
             for (const [field, value] of [["optA", optA], ["optB", optB], ["optC", optC], ["optD", optD]]) {
               if (!value) nextFieldErrors[field] = "Phương án này là bắt buộc.";
               else if (value.length > 250) nextFieldErrors[field] = "Mỗi phương án tối đa 250 ký tự.";
+            }
+            for (const [key, value] of Object.entries(underlinedParts)) {
+              const optionText = ({ A: optA, B: optB, C: optC, D: optD })[key as "A" | "B" | "C" | "D"];
+              if (!optionText.toLocaleLowerCase().includes(value.toLocaleLowerCase())) {
+                nextFieldErrors[`underlinedPart${key}`] = "Phần gạch chân phải xuất hiện trong phương án.";
+              }
             }
             if (!expl) nextFieldErrors.explanation = "Nhập phần giải thích.";
             else if (expl.length > 2000) nextFieldErrors.explanation = "Giải thích tối đa 2.000 ký tự.";
@@ -2572,6 +2782,8 @@ export const GrammarAddQuestionModal: React.FC<GrammarAddQuestionModalProps> = (
               part: String(formData.get("part") || "PART_5"),
               questionText: qText,
               options: { A: optA, B: optB, C: optC, D: optD },
+              underlinedParts,
+              underliningSource: Object.keys(underlinedParts).length ? "MANUAL" : question?.underliningSource,
               correctAnswer: String(formData.get("correctAnswer") || "A") as "A" | "B" | "C" | "D",
               explanation: expl,
               translation,
@@ -2582,13 +2794,27 @@ export const GrammarAddQuestionModal: React.FC<GrammarAddQuestionModalProps> = (
             setFieldErrors({});
             setIsSaving(true);
             try {
-              const englishErrors = await validateEnglishFields({
+              const englishFields = {
                 questionText: qText,
                 optA,
                 optB,
                 optC,
                 optD,
-              });
+              };
+              const originalEnglishFields = question
+                ? {
+                    questionText: question.questionText,
+                    optA: question.options.A || "",
+                    optB: question.options.B || "",
+                    optC: question.options.C || "",
+                    optD: question.options.D || "",
+                  }
+                : {};
+              const fieldsToValidate = Object.fromEntries(
+                Object.entries(englishFields).filter(([field, value]) =>
+                  !question || value !== originalEnglishFields[field as keyof typeof originalEnglishFields]),
+              );
+              const englishErrors = await validateEnglishFields(fieldsToValidate);
               if (Object.keys(englishErrors).length) {
                 setFieldErrors(englishErrors);
                 setSaveError("Một số từ chưa được xác nhận trong từ điển tiếng Anh. Hãy kiểm tra các ô được đánh dấu.");
@@ -2726,6 +2952,33 @@ export const GrammarAddQuestionModal: React.FC<GrammarAddQuestionModalProps> = (
                 className={`w-full p-2 rounded-xl border ${questionInputErrorClass("optD")}`}
               />
               {questionFieldError("optD")}
+            </div>
+          </div>
+
+          <div className="space-y-2 rounded-xl border border-blue-100 bg-blue-50/60 p-3">
+            <p className="text-xs font-bold text-slate-800">Phần cần gạch chân trong từng đáp án</p>
+            <p className="text-[11px] leading-relaxed text-slate-600">
+              Kiểm tra phần hệ thống tự nhận diện hoặc nhập đoạn cần gạch chân. Để trống nếu không áp dụng.
+            </p>
+            <div className="grid grid-cols-2 gap-2">
+              {(["A", "B", "C", "D"] as const).map((key) => (
+                <div key={key}>
+                  <label htmlFor={`underlinedPart${key}`} className="mb-1 block text-[11px] font-semibold text-slate-700">
+                    Đáp án {key}
+                  </label>
+                  <input
+                    id={`underlinedPart${key}`}
+                    name={`underlinedPart${key}`}
+                    type="text"
+                    maxLength={50}
+                    defaultValue={question?.underlinedParts?.[key] || ""}
+                    placeholder="Ví dụ: ed"
+                    aria-invalid={Boolean(fieldErrors[`underlinedPart${key}`])}
+                    className={`w-full rounded-lg border p-2 text-sm ${questionInputErrorClass(`underlinedPart${key}`)}`}
+                  />
+                  {questionFieldError(`underlinedPart${key}`)}
+                </div>
+              ))}
             </div>
           </div>
 

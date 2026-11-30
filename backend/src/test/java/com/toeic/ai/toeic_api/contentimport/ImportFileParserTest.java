@@ -159,6 +159,7 @@ class ImportFileParserTest {
         assertThat(rows).hasSize(1);
         assertThat(rows.getFirst().data().path("title").asText()).isEqualTo("Thì hiện tại đơn");
         assertThat(rows.getFirst().data().path("rule").asText()).isEqualTo("S + V(s/es)");
+        assertThat(rows.getFirst().data().path("coreTheory").asText()).isEqualTo("S + V(s/es)");
         assertThat(rows.getFirst().data().path("explanation").asText()).isEqualTo("Dùng cho thói quen và sự thật.");
         assertThat(rows.getFirst().data().path("code").asText()).isEqualTo("CD_01");
         assertThat(rows.getFirst().data().path("codeName").asText()).isEqualTo("Phat_Am");
@@ -171,6 +172,78 @@ class ImportFileParserTest {
                 .isEqualTo("goes");
         assertThat(rows.getFirst().data().path("summaryTable").asText()).isEqualTo("| Subject | Verb |");
         assertThat(rows.getFirst().data().path("reference").asText()).isEqualTo("Grammar reference");
+    }
+
+    @Test
+    void mapsGrammarTopicsFromNestedAndAliasedJsonLayouts() {
+        var file = new MockMultipartFile("file", "grammar-topics.json", "application/json",
+                """
+                {
+                  "data": {
+                    "chapters": [
+                      {
+                        "topicName": "Thì hiện tại đơn",
+                        "structure": "S + V(s/es)",
+                        "content": {
+                          "usage": "Diễn tả thói quen và sự thật.",
+                          "example": "She works every day."
+                        },
+                        "signals": ["usually", "every day"]
+                      },
+                      {
+                        "heading": "Câu bị động",
+                        "ruleText": "S + be + V3",
+                        "body": "Dùng khi nhấn mạnh đối tượng chịu tác động."
+                      },
+                      {
+                        "tên chuyên đề": "Mệnh đề quan hệ",
+                        "cấu trúc": "N + who/which/that",
+                        "nội dung": "Bổ nghĩa cho danh từ."
+                      }
+                    ]
+                  }
+                }
+                """.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+
+        var rows = parser.parse(file, ContentType.GRAMMAR);
+        var validator = new ContentPayloadValidator();
+
+        assertThat(rows).hasSize(3);
+        assertThat(rows.get(0).data().path("title").asText()).isEqualTo("Thì hiện tại đơn");
+        assertThat(rows.get(0).data().path("rule").asText()).isEqualTo("S + V(s/es)");
+        assertThat(rows.get(0).data().path("explanation").asText())
+                .contains("usage: Diễn tả thói quen và sự thật.")
+                .contains("example: She works every day.");
+        assertThat(rows.get(0).data().path("signalClues").asText()).contains("usually");
+        assertThat(rows.get(1).data().path("title").asText()).isEqualTo("Câu bị động");
+        assertThat(rows.get(1).data().path("rule").asText()).isEqualTo("S + be + V3");
+        assertThat(rows.get(2).data().path("title").asText()).isEqualTo("Mệnh đề quan hệ");
+        assertThat(rows.get(2).data().path("rule").asText()).isEqualTo("N + who/which/that");
+        assertThat(rows.get(2).data().path("explanation").asText()).isEqualTo("Bổ nghĩa cho danh từ.");
+        assertThat(validator.validate(ContentType.GRAMMAR, rows.get(0).data()).valid()).isTrue();
+        assertThat(validator.validate(ContentType.GRAMMAR, rows.get(1).data()).valid()).isTrue();
+        assertThat(validator.validate(ContentType.GRAMMAR, rows.get(2).data()).valid()).isTrue();
+    }
+
+    @Test
+    void mapsGrammarTopicsFromRootArrayJson() {
+        var file = new MockMultipartFile("file", "grammar-array.json", "application/json",
+                """
+                [
+                  {"name":"Mệnh đề quan hệ","formula":"N + who/which/that","summary":"Bổ nghĩa cho danh từ."},
+                  {"title":"So sánh hơn","theory":{"form":"adj-er + than","usage":"So sánh hai đối tượng."}}
+                ]
+                """.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+
+        var rows = parser.parse(file, ContentType.GRAMMAR);
+
+        assertThat(rows).hasSize(2);
+        assertThat(rows.get(0).data().path("title").asText()).isEqualTo("Mệnh đề quan hệ");
+        assertThat(rows.get(0).data().path("rule").asText()).isEqualTo("N + who/which/that");
+        assertThat(rows.get(0).data().path("explanation").asText()).isEqualTo("Bổ nghĩa cho danh từ.");
+        assertThat(rows.get(1).data().path("explanation").asText())
+                .contains("form: adj-er + than")
+                .contains("usage: So sánh hai đối tượng.");
     }
 
     @Test

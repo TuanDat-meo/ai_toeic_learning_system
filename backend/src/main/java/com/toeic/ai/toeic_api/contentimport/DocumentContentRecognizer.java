@@ -1480,35 +1480,71 @@ public class DocumentContentRecognizer {
         String currentTitle = null;
 
         for (String line : lines) {
-            String trimmed = line.trim();
+            String trimmed = line.trim().replaceAll("\\s+", " ");
             if (trimmed.isEmpty()) continue;
-            boolean isSectionHeader =
-                    trimmed.matches("(?i)^(?:Bài|Chương|Unit|Lesson|Part|Topic)\\s*\\d+[:\\.].*")
-                    || trimmed.matches("^[IVX]+\\..*")
-                    || (trimmed.length() < 60 && trimmed.matches("^[A-Z0-9\\s\\-\\(\\)]+$"));
-            if (isSectionHeader) {
+            if (isGrammarSectionHeader(trimmed)) {
+                String sectionTitle = trimmed.replaceFirst("^#{1,6}\\s*", "").trim();
                 if (currentTitle != null && currentExplanation.length() > 0) {
-                    Map<String, Object> map = new LinkedHashMap<>();
-                    map.put("title", currentTitle);
-                    map.put("rule", currentTitle);
-                    map.put("explanation", currentExplanation.toString().trim());
-                    items.add(map);
+                    items.add(buildGrammarSection(currentTitle, currentExplanation));
                     currentExplanation.setLength(0);
+                    currentTitle = sectionTitle;
+                } else if (currentTitle == null) {
+                    currentTitle = sectionTitle;
+                } else {
+                    currentTitle += " - " + sectionTitle;
                 }
-                currentTitle = trimmed;
             } else if (currentTitle != null) {
                 if (currentExplanation.length() > 0) currentExplanation.append("\n");
                 currentExplanation.append(trimmed);
             }
         }
         if (currentTitle != null && currentExplanation.length() > 0) {
-            Map<String, Object> map = new LinkedHashMap<>();
-            map.put("title", currentTitle);
-            map.put("rule", currentTitle);
-            map.put("explanation", currentExplanation.toString().trim());
-            items.add(map);
+            items.add(buildGrammarSection(currentTitle, currentExplanation));
         }
         return items;
+    }
+
+    private boolean isGrammarSectionHeader(String line) {
+        boolean markdownHeading = line.matches("^#{1,6}\\s*.+");
+        String heading = line.replaceFirst("^#{1,6}\\s*", "").trim();
+        if (heading.isEmpty() || heading.length() > 120 || isTableOfContentsLine(heading)) {
+            return false;
+        }
+        String normalized = stripAccents(heading).toLowerCase(Locale.ROOT);
+        if (normalized.matches("^(?:exercise|bai tap|question|cau hoi)\\s*\\d+.*")
+                || heading.matches("^\\d{1,4}$")
+                || heading.matches(".*[?!]\\s*$")) {
+            return false;
+        }
+        if (normalized.matches("^(?:chuyen\\s*de|chu\\s*de|bai|phan|muc|chuong|chapter|unit|lesson|part|topic|section)"
+                + "(?:\\s+(?:so\\s*)?[0-9ivxlcdm]+)?(?:\\s*[:.)\\-–—].*)?$")
+                || normalized.matches("^grammar\\s+review$")) {
+            return true;
+        }
+        if (markdownHeading) {
+            return true;
+        }
+        if (heading.matches("^\\d+(?:\\.\\d+){0,3}[.)]?\\s+\\S.*")
+                || normalized.matches("^[ivxlcdm]{1,6}[.)]\\s+\\S.*")
+                || heading.matches("(?U)^[\\p{Lu}][.)]\\s+\\S.*")
+                || heading.matches("(?U)^[\\p{Ll}][.)]\\s+\\S.*")) {
+            return true;
+        }
+        return heading.length() <= 80
+                && heading.matches("(?U)[\\p{Lu}\\p{N}\\s\\-–—():'’,./]+")
+                && heading.matches("(?U).*\\p{L}.*");
+    }
+
+    private boolean isTableOfContentsLine(String line) {
+        return line.matches(".*(?:\\.{2,}|_{2,}|…{1,}|·{3,})\\s*\\d+\\s*$");
+    }
+
+    private Map<String, Object> buildGrammarSection(String title, StringBuilder explanation) {
+        Map<String, Object> item = new LinkedHashMap<>();
+        item.put("title", title);
+        item.put("rule", title);
+        item.put("explanation", explanation.toString().trim());
+        return item;
     }
 
     private List<Map<String, Object>> recognizeReading(String rawText) {

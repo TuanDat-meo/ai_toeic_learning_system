@@ -28,6 +28,8 @@ export interface GradedQuestionItem {
   levelShort?: string;
   question?: string;
   options?: GradedQuestionOption;
+  underlinedParts?: Record<string, string>;
+  underliningSource?: 'SOURCE' | 'INFERRED' | 'MANUAL' | 'NEEDS_REVIEW' | string;
   correctAnswer?: string;
   translation?: GradedQuestionTranslation;
   signalInQuestion?: string;

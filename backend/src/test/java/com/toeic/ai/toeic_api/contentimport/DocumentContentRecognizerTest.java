@@ -568,6 +568,39 @@ class DocumentContentRecognizerTest {
     }
 
     @Test
+    void recognizesNumberedRomanAndVietnameseGrammarTheorySections() {
+        String text = """
+                # Ngữ pháp tiếng Anh
+                CHUYÊN ĐỀ 3
+                THÌ ĐỘNG TỪ
+                Tổng quan: Các thì diễn tả thời điểm và tính chất của hành động.
+                1. Thì hiện tại đơn (Present Simple)
+                Cấu trúc: S + V(s/es).
+                Dấu hiệu: usually, every day.
+                2. Thì quá khứ đơn (Past Simple)
+                Cấu trúc: S + V2/ed.
+                I. Câu điều kiện
+                Loại 1: If + hiện tại đơn, S + will + V.
+                1. Cấu trúc câu điều kiện loại 1 ........ 12
+                """;
+
+        var recognized = recognizer.recognize(ContentType.GRAMMAR, text);
+
+        assertThat(recognized).hasSize(4);
+        assertThat(recognized.get(0).get("title").toString())
+                .contains("Ngữ pháp tiếng Anh")
+                .contains("CHUYÊN ĐỀ 3")
+                .contains("THÌ ĐỘNG TỪ");
+        assertThat(recognized.get(1).get("title")).isEqualTo("1. Thì hiện tại đơn (Present Simple)");
+        assertThat(recognized.get(1).get("explanation").toString())
+                .contains("S + V(s/es)")
+                .contains("usually, every day");
+        assertThat(recognized.get(2).get("title")).isEqualTo("2. Thì quá khứ đơn (Past Simple)");
+        assertThat(recognized.get(3).get("title")).isEqualTo("I. Câu điều kiện");
+        assertThat(recognized).noneMatch(item -> item.get("title").toString().contains("........ 12"));
+    }
+
+    @Test
     void recognizesStructuredReadingPassageQuestionsAndVocabulary() {
         String text = """
                 [Tiêu đề] Building Maintenance Notice

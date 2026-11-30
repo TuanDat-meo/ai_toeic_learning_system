@@ -141,69 +141,64 @@ export default function StudentGrammarPage() {
   ];
 
   return (
-    <div className="space-y-6 pb-12 animate-in fade-in duration-150">
-      {/* Header chuẩn tối giản, thanh lịch như Admin */}
-      <header className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between border-b border-slate-200/80 dark:border-slate-800 pb-5">
-        <div>
-          <p className="text-xs font-medium text-slate-400 dark:text-slate-400">
-            Trang chủ <span className="px-1.5">/</span> Lộ trình TOEIC <span className="px-1.5">/</span>{" "}
-            <span className="font-semibold text-blue-700 dark:text-blue-400">Ngữ pháp trọng tâm</span>
-          </p>
-          <h1 className="mt-2 text-2xl font-bold tracking-tight text-slate-950 dark:text-white md:text-[28px]">
-            Chuyên Đề Ngữ Pháp TOEIC Trọng Tâm
-          </h1>
-          <p className="mt-1.5 text-xs text-slate-500 dark:text-slate-400 md:text-sm">
-            Các chủ điểm ngữ pháp TOEIC đã được phát hành.
-          </p>
-          </div>
-        </header>
+    <div className="mx-auto w-full max-w-[1440px] space-y-4 pb-10 animate-in fade-in duration-150 sm:space-y-5 lg:space-y-6">
+      {/* Breadcrumb */}
+      <nav aria-label="Breadcrumb" className="flex flex-wrap items-center gap-1.5 text-xs text-slate-500 dark:text-slate-400">
+        <Link href="/dashboard" className="transition-colors hover:text-blue-600 dark:hover:text-blue-400">
+          Trang chủ
+        </Link>
+        <span className="text-slate-300 dark:text-slate-600">/</span>
+        <span>Lộ trình TOEIC</span>
+        <span className="text-slate-300 dark:text-slate-600">/</span>
+        <span className="font-semibold text-blue-700 dark:text-blue-400">Ngữ pháp trọng tâm</span>
+      </nav>
 
       {/* Hero Header Banner */}
-      <div className="relative overflow-hidden rounded-3xl border border-slate-200/90 bg-linear-to-r from-white via-blue-50/30 to-indigo-50/40 p-6 md:p-8 shadow-xs">
+      <header className="relative overflow-hidden rounded-2xl border border-blue-100/90 bg-linear-to-br from-white via-blue-50/50 to-indigo-50/60 p-4 shadow-xs sm:rounded-3xl sm:p-6 lg:p-7">
         <div className="flex flex-col gap-5 lg:flex-row lg:items-center lg:justify-between">
-          <div className="space-y-2 max-w-2xl">
-            <div className="inline-flex items-center gap-1.5 rounded-full bg-blue-100/80 px-3 py-1 text-xs font-bold text-blue-800">
-              <Sparkles className="h-3.5 w-3.5 text-blue-600" />
-              Ngữ pháp TOEIC Part 5 & Part 6
+          <div className="min-w-0 space-y-2.5 lg:max-w-3xl">
+            <div className="inline-flex max-w-full items-center gap-1.5 rounded-full bg-blue-100/80 px-3 py-1 text-xs font-bold text-blue-800">
+              <Sparkles className="h-3.5 w-3.5 shrink-0 text-blue-600" />
+              <span>Ngữ pháp TOEIC Part 5 &amp; Part 6</span>
             </div>
-            <h1 className="text-2xl font-black tracking-tight text-slate-900 md:text-3xl lg:text-4xl">
+            <h1 className="text-xl font-black tracking-tight text-slate-900 sm:text-2xl lg:text-3xl">
               Chuyên Đề Ngữ Pháp TOEIC Trọng Tâm
             </h1>
-            <p className="text-xs md:text-sm text-slate-600 leading-relaxed">
-              Học lý thuyết và luyện tập theo các chủ điểm ngữ pháp TOEIC đang được xuất bản.
+            <p className="max-w-2xl text-sm leading-relaxed text-slate-600">
+              Ôn lý thuyết, nhận diện bẫy thường gặp và luyện tập theo lộ trình phù hợp với mục tiêu của bạn.
             </p>
 
             {/* Quick Metrics Pills */}
             {!loading && !loadError && (
-            <div className="flex flex-wrap items-center gap-2 pt-2 text-xs text-slate-600">
-              <span className="inline-flex items-center gap-1.5 rounded-xl bg-white px-3 py-1.5 font-bold shadow-2xs border border-slate-200">
-                <Brain className="h-4 w-4 text-blue-600" />
-                {topics.length} chuyên đề
-              </span>
-              <span className="inline-flex items-center gap-1.5 rounded-xl bg-white px-3 py-1.5 font-bold shadow-2xs border border-slate-200">
-                <HelpCircle className="h-4 w-4 text-indigo-600" />
-                {systemMetrics.totalQuestions} câu trắc nghiệm
-              </span>
-              <span className="inline-flex items-center gap-1.5 rounded-xl bg-white px-3 py-1.5 font-bold shadow-2xs border border-slate-200">
-                <AlertTriangle className="h-4 w-4 text-amber-500" />
-                {systemMetrics.totalTraps} bẫy đề thi
-              </span>
-            </div>
+              <div className="flex flex-wrap items-center gap-2 pt-1 text-xs text-slate-700">
+                <span className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200/90 bg-white px-3 py-1.5 font-bold shadow-2xs">
+                  <Brain className="h-3.5 w-3.5 shrink-0 text-blue-600" />
+                  {topics.length} chuyên đề
+                </span>
+                <span className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200/90 bg-white px-3 py-1.5 font-bold shadow-2xs">
+                  <HelpCircle className="h-3.5 w-3.5 shrink-0 text-indigo-600" />
+                  {systemMetrics.totalQuestions} câu trắc nghiệm
+                </span>
+                <span className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200/90 bg-white px-3 py-1.5 font-bold shadow-2xs">
+                  <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-amber-500" />
+                  {systemMetrics.totalTraps} bẫy đề thi
+                </span>
+              </div>
             )}
           </div>
 
-          <div className="flex flex-col sm:flex-row lg:flex-col items-start lg:items-end gap-3 shrink-0">
+          <div className="flex w-full shrink-0 flex-col gap-2.5 sm:flex-row sm:items-center sm:justify-between lg:w-auto lg:flex-col lg:items-end">
             <LearningQuotaBadge featureKey="GRAMMAR" />
             <Link
               href="/grammar/path"
-              className="inline-flex items-center gap-1.5 rounded-xl bg-blue-600 px-4 py-2 text-xs font-bold text-white shadow-xs hover:bg-blue-700 transition"
+              className="inline-flex min-h-11 w-full items-center justify-center gap-2 rounded-xl bg-blue-600 px-4 py-2.5 text-sm font-bold text-white shadow-xs transition hover:bg-blue-700 sm:w-auto lg:w-full"
             >
-              <Milestone className="h-4 w-4" />
-              Xem bản đồ lộ trình
+              <Milestone className="h-4 w-4 shrink-0" />
+              <span>Xem bản đồ lộ trình</span>
             </Link>
           </div>
         </div>
-      </div>
+      </header>
 
       {/* Daily Study Widget (Today Strip) */}
       <GrammarTodayStrip />
@@ -211,7 +206,7 @@ export default function StudentGrammarPage() {
       {/* Subpage Shortcut Tab Bar */}
       <nav
         aria-label="Lối tắt phân hệ ngữ pháp"
-        className="flex items-center gap-1.5 overflow-x-auto rounded-2xl border border-slate-200/90 bg-white p-1.5 shadow-xs scrollbar-none"
+        className="flex items-center gap-1.5 overflow-x-auto rounded-2xl border border-slate-200/90 bg-white p-1.5 shadow-xs scrollbar-none sm:grid sm:grid-cols-3 sm:gap-2 sm:p-2 xl:grid-cols-6"
       >
         {subpageShortcuts.map((item) => {
           const IconComp = item.icon;
@@ -219,18 +214,18 @@ export default function StudentGrammarPage() {
             <Link
               key={item.href}
               href={item.href}
-              className={`flex shrink-0 items-center gap-2 rounded-xl px-3.5 py-2 text-xs font-bold transition-all ${
+              className={`flex min-h-10 shrink-0 items-center justify-center gap-1.5 rounded-xl px-3 py-2 text-center text-xs font-bold transition-all sm:min-w-0 ${
                 item.active
                   ? "bg-blue-600 text-white shadow-xs"
                   : "text-slate-600 hover:bg-slate-100 hover:text-slate-900"
               }`}
             >
-              <IconComp className={`h-4 w-4 ${item.active ? "text-white" : "text-slate-400"}`} />
-              <span>{item.label}</span>
+              <IconComp className={`h-4 w-4 shrink-0 ${item.active ? "text-white" : "text-slate-400"}`} />
+              <span className="whitespace-nowrap">{item.label}</span>
               {item.badge && (
                 <span
-                  className={`rounded-full px-1.5 py-0.2 text-[10px] font-extrabold ${
-                    item.badgeColor || "bg-blue-100 text-blue-700"
+                  className={`shrink-0 rounded-full px-1.5 py-0.5 text-[10px] font-extrabold ${
+                    item.active ? "bg-white/20 text-white" : item.badgeColor || "bg-blue-100 text-blue-700"
                   }`}
                 >
                   {item.badge}
@@ -259,7 +254,7 @@ export default function StudentGrammarPage() {
       )}
 
       {loading && (
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5 animate-pulse">
+        <div className="grid grid-cols-1 gap-4 animate-pulse md:grid-cols-2 xl:grid-cols-3 lg:gap-5">
           {[1, 2, 3, 4, 5, 6].map((i) => (
             <div key={i} className="h-64 rounded-2xl border border-slate-200/80 bg-slate-50/60 p-5" />
           ))}

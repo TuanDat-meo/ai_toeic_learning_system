@@ -18,6 +18,7 @@ import {
 import {
   type ImportReviewCategory,
   approveAutoFilledVocabularyPreviewItems,
+  approveUncertainVocabularyPreviewItems,
   approveVocabularyPreviewItem,
   addVocabularyPreviewItem,
   deleteVocabularyPreviewItem,
@@ -105,6 +106,7 @@ export function VocabularyPreviewList({
   const [applyingBatchSuggestions, setApplyingBatchSuggestions] = useState(false);
   const [approvingItemId, setApprovingItemId] = useState<string | null>(null);
   const [approvingAllAutoFilled, setApprovingAllAutoFilled] = useState(false);
+  const [approvingAllUncertain, setApprovingAllUncertain] = useState(false);
   const [pendingDuplicate, setPendingDuplicate] = useState<ImportBatchDetails['items'][number] | null>(null);
   const [pendingDelete, setPendingDelete] = useState<ImportBatchDetails['items'][number] | null>(null);
 
@@ -548,6 +550,27 @@ export function VocabularyPreviewList({
     }
   }
 
+  async function approveAllUncertain() {
+    if (!window.confirm(
+      `Duyệt tất cả ${filterCounts.uncertain.toLocaleString('vi-VN')} mục không chắc chắn / cần rà soát thành hợp lệ?\n\nThao tác này sẽ xóa lỗi validation hiện tại của các mục này. Các mục còn thiếu trường bắt buộc sẽ không bị duyệt. Chỉ tiếp tục nếu bạn đã rà soát toàn bộ.`,
+    )) return;
+    setApprovingAllUncertain(true);
+    setEditError('');
+    try {
+      const updated = await approveUncertainVocabularyPreviewItems(batchId);
+      onBatchUpdated(updated);
+      setBatchSuggestionNotice(
+        `Đã duyệt thủ công ${filterCounts.uncertain.toLocaleString('vi-VN')} mục không chắc chắn và xóa lỗi validation hiện tại.`,
+      );
+    } catch (requestError) {
+      setEditError(requestError instanceof Error
+        ? requestError.message
+        : 'Không thể duyệt các mục không chắc chắn.');
+    } finally {
+      setApprovingAllUncertain(false);
+    }
+  }
+
   async function handleAudioUpload(file: File) {
     setUploadingAudio(true);
     setEditError('');
@@ -684,7 +707,7 @@ export function VocabularyPreviewList({
           </p>
           <button
             type="button"
-            disabled={approvingAllAutoFilled || Boolean(approvingItemId)}
+            disabled={approvingAllAutoFilled || approvingAllUncertain || Boolean(approvingItemId)}
             onClick={() => void approveAllAutoFilledInvalid()}
             className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-amber-700 px-3 text-xs font-semibold text-white hover:bg-amber-800 disabled:opacity-50"
           >
@@ -694,6 +717,27 @@ export function VocabularyPreviewList({
               <CheckCheck size={14} aria-hidden="true" />
             )}
             Duyệt tất cả {filterCounts.autoFilledInvalid.toLocaleString('vi-VN')} mục auto điền còn lỗi
+          </button>
+        </div>
+      ) : null}
+      {editable && activeFilter === 'UNCERTAIN' && filterCounts.uncertain > 0 ? (
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2">
+          <p className="text-xs text-amber-900">
+            Duyệt sẽ xóa lỗi validation và cho phép publish. Các mục thiếu trường bắt buộc không nằm trong nhóm này.
+            Chỉ duyệt sau khi đã rà soát dữ liệu.
+          </p>
+          <button
+            type="button"
+            disabled={approvingAllUncertain || approvingAllAutoFilled || Boolean(approvingItemId)}
+            onClick={() => void approveAllUncertain()}
+            className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-amber-700 px-3 text-xs font-semibold text-white hover:bg-amber-800 disabled:opacity-50"
+          >
+            {approvingAllUncertain ? (
+              <LoaderCircle size={14} className="animate-spin" aria-hidden="true" />
+            ) : (
+              <CheckCheck size={14} aria-hidden="true" />
+            )}
+            Duyệt tất cả {filterCounts.uncertain.toLocaleString('vi-VN')} mục cần rà soát
           </button>
         </div>
       ) : null}
@@ -951,7 +995,7 @@ export function VocabularyPreviewList({
                     {item.status === 'INVALID' ? (
                       <button
                         type="button"
-                        disabled={approvingAllAutoFilled || approvingItemId === item.id}
+                        disabled={approvingAllAutoFilled || approvingAllUncertain || approvingItemId === item.id}
                         onClick={() => void approveInvalidItem(item)}
                         className="inline-flex items-center gap-1 rounded-lg border border-amber-300 bg-amber-50 px-2.5 py-1 text-xs font-semibold text-amber-800 hover:bg-amber-100 disabled:opacity-50"
                         title="Duyệt thủ công, xóa lỗi validation và cho phép publish"

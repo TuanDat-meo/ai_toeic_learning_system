@@ -15,6 +15,7 @@ import {
   updateGrammarQuestion,
   deleteGrammarQuestion,
   bulkUpdateGrammarStatus,
+  returnGrammarTopicToDraft,
   bulkDeleteGrammarTopics,
   getGrammarTopicLifecycleImpact,
   type DeleteGrammarTopicRequest,
@@ -30,7 +31,6 @@ import {
   GrammarCurriculumConfigView,
 } from "@/components/admin/content/grammar/GrammarViews";
 import { GrammarContentReviewView } from "@/components/admin/content/grammar/GrammarContentReviewView";
-import { GrammarOperationsView } from "@/components/admin/content/grammar/GrammarOperationsView";
 import {
   GrammarTopicDetailModal,
   GrammarTopicEditModal,
@@ -122,6 +122,7 @@ export default function AdminGrammarPage() {
 
   const [showCreateModal, setShowCreateModal] = useState<boolean>(false);
   const [editTopicItem, setEditTopicItem] = useState<GrammarTopicItem | null>(null);
+  const [editTopicFindingId, setEditTopicFindingId] = useState<string | null>(null);
   const [createParentTopicId, setCreateParentTopicId] = useState<string | undefined>();
   const [questionModal, setQuestionModal] = useState<{
     topic: GrammarTopicItem | null;
@@ -136,7 +137,6 @@ export default function AdminGrammarPage() {
       setLoading(true);
       const data = await getAdminGrammarTopics();
       setTopics(data);
-      notifyGrammarTopicsUpdated(data);
     } catch (err) {
       setTopics([]);
       setDataLoadError(err instanceof Error ? err.message : "Không thể tải dữ liệu ngữ pháp từ máy chủ.");
@@ -146,10 +146,11 @@ export default function AdminGrammarPage() {
   }, []);
 
   useEffect(() => {
-    loadTopics();
+    void Promise.resolve().then(loadTopics);
 
     // Lắng nghe sự kiện khi có dữ liệu mới được publish từ Content Import
-    const handleTopicsUpdated = () => {
+    const handleTopicsUpdated = (event: Event) => {
+      if ((event as CustomEvent<unknown>).detail !== undefined) return;
       loadTopics();
     };
     window.addEventListener("toeic-grammar-topics-updated", handleTopicsUpdated);
@@ -269,6 +270,7 @@ export default function AdminGrammarPage() {
       updateTopicsState((prev) =>
         prev.map((t) => (t.id === topicId ? updated : t))
       );
+      setEditTopicItem((previous) => previous?.id === topicId ? updated : previous);
       if (!originalQuestionId) {
         const addedQuestion = updated.questions.find(
           (item) => item.id === question.id || item.questionText === question.questionText,
@@ -316,11 +318,18 @@ export default function AdminGrammarPage() {
       }
     }
     try {
-      const updated = await updateGrammarTopic(topic.id, { ...topic, status });
-      updateTopicsState((prev) => prev.map((item) => (item.id === topic.id ? updated : item)));
+      if (status === "DRAFT") {
+        await returnGrammarTopicToDraft(topic.id);
+      } else {
+        await bulkUpdateGrammarStatus([topic.id], status);
+      }
+      updateTopicsState((prev) => prev.map((item) => (item.id === topic.id ? { ...item, status } : item)));
     } catch (err) {
       console.error("Lỗi khi đổi trạng thái chuyên đề từ rà soát:", err);
-      setActionError(err instanceof Error ? `Không thể đổi trạng thái chuyên đề: ${err.message}` : "Không thể đổi trạng thái chuyên đề.");
+      const action = status === "DRAFT" ? "chuyển về bản nháp" : "phát hành";
+      setActionError(err instanceof Error
+        ? `Không thể ${action} “${topic.titleVi || topic.title}”: ${err.message}`
+        : `Không thể ${action} “${topic.titleVi || topic.title}”.`);
     }
   };
 
@@ -646,10 +655,11 @@ export default function AdminGrammarPage() {
       {activeMainTab === "review" && (
         <GrammarContentReviewView
           topics={topics}
-          onEditTopic={(topic) => {
-            setActiveMainTab("topics");
+          onEditTopic={(topic, findingId) => {
             setEditTopicItem(topic);
+            setEditTopicFindingId(findingId || null);
           }}
+          onEditQuestion={(topic, question) => setQuestionModal({ topic, question })}
           onChangeStatus={handleReviewStatusChange}
         />
       )}
@@ -662,10 +672,6 @@ export default function AdminGrammarPage() {
         <GrammarCurriculumConfigView topicsCount={totalTopicsCount} topics={topics} />
       )}
 
-      {activeMainTab === "operations" && (
-        <GrammarOperationsView topics={topics} />
-      )}
-
       {/* Modals */}
       <GrammarTopicDetailModal
         topic={theoryTopic}
@@ -675,16 +681,19 @@ export default function AdminGrammarPage() {
       />
 
       <GrammarTopicEditModal
-        key={editTopicItem?.id ?? (showCreateModal ? `create-topic-${createParentTopicId || "root"}` : "closed")}
+        key={editTopicItem ? `${editTopicItem.id}-${editTopicFindingId || "edit"}` : (showCreateModal ? `create-topic-${createParentTopicId || "root"}` : "closed")}
         isOpen={showCreateModal || !!editTopicItem}
         editTopic={editTopicItem}
         initialParentTopicId={createParentTopicId}
         availableTopics={topics}
+        reviewFindingId={editTopicFindingId}
         onClose={() => {
           setShowCreateModal(false);
           setEditTopicItem(null);
+          setEditTopicFindingId(null);
           setCreateParentTopicId(undefined);
         }}
+        onEditQuestion={(topic, question) => setQuestionModal({ topic, question })}
         onSave={handleSaveTopic}
       />
 

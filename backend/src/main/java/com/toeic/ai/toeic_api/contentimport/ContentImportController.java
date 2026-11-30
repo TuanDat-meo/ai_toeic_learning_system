@@ -222,6 +222,18 @@ public class ContentImportController {
         return result;
     }
 
+    @PutMapping("/batches/{batchId}/items/approve-uncertain")
+    ContentImportService.BatchDetails approveUncertainVocabularyItems(@PathVariable UUID batchId,
+            Authentication authentication, HttpServletRequest servletRequest) {
+        ManagedUser actor = userAccountService.findManagedUser(authentication.getName());
+        ContentImportService.BatchDetails result = importService.approveUncertainVocabularyItems(batchId);
+        auditLogService.record(actor.id(), "BULK_APPROVE_UNCERTAIN_IMPORT_ITEMS", "IMPORT_BATCH", batchId,
+                "Duyệt thủ công toàn bộ mục từ vựng không chắc chắn sau rà soát trong lô import "
+                        + result.batch().fileName() + ".",
+                servletRequest.getRemoteAddr());
+        return result;
+    }
+
     @PostMapping("/batches/{batchId}/revalidate")
     ContentImportService.BatchDetails revalidateBatch(@PathVariable UUID batchId, Authentication authentication,
             HttpServletRequest servletRequest) {

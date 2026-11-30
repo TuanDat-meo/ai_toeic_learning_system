@@ -78,10 +78,10 @@ export function GrammarSubpageShell({
   ];
 
   return (
-    <div className="space-y-6 pb-12 animate-in fade-in duration-150">
+    <div className="mx-auto w-full max-w-[1440px] space-y-5 pb-12 animate-in fade-in duration-150 sm:space-y-6">
       {/* Breadcrumb & Navigation */}
-      <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
-        <nav aria-label="Breadcrumb" className="flex items-center gap-1.5 text-xs text-slate-500">
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+        <nav aria-label="Breadcrumb" className="flex flex-wrap items-center gap-1.5 text-xs text-slate-500">
           <Link href="/dashboard" className="hover:text-blue-600 transition-colors">
             Trang chủ
           </Link>
@@ -103,20 +103,20 @@ export function GrammarSubpageShell({
       </div>
 
       {/* Header Banner */}
-      <div className="relative overflow-hidden rounded-3xl border border-slate-200/90 bg-linear-to-r from-white via-slate-50/50 to-blue-50/30 p-6 shadow-xs">
+      <div className="relative overflow-hidden rounded-2xl border border-slate-200/90 bg-linear-to-r from-white via-slate-50/50 to-blue-50/30 p-4 shadow-xs sm:rounded-3xl sm:p-6">
         <div className="flex flex-col gap-4 md:flex-row md:items-center md:justify-between">
-          <div className="flex items-start gap-4">
-            <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl bg-blue-600 text-white shadow-md shadow-blue-500/20">
-              {icon || <Brain className="h-6 w-6" />}
+          <div className="flex items-start gap-3.5 sm:gap-4">
+            <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-blue-600 text-white shadow-md shadow-blue-500/20 sm:h-12 sm:w-12">
+              {icon || <Brain className="h-5 w-5 sm:h-6 sm:w-6" />}
             </div>
-            <div>
+            <div className="min-w-0">
               <div className="flex flex-wrap items-center gap-2">
-                <h1 className="text-2xl font-black tracking-tight text-slate-900 md:text-3xl">
+                <h1 className="text-xl font-black tracking-tight text-slate-900 sm:text-2xl md:text-3xl">
                   {title}
                 </h1>
                 {badge}
               </div>
-              <p className="mt-1.5 max-w-2xl text-xs sm:text-sm text-slate-600 leading-relaxed">
+              <p className="mt-1.5 max-w-2xl text-xs leading-relaxed text-slate-600 sm:text-sm">
                 {description}
               </p>
             </div>

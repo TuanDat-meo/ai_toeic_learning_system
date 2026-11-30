@@ -72,6 +72,78 @@ class ContentImportServiceIntegrationTest {
     }
 
     @Test
+    void publishesGrammarTheoryFieldsForTheGrammarTopicPage() {
+        String suffix = java.util.UUID.randomUUID().toString().replace("-", "");
+        String code = "IT" + suffix.substring(0, 20).toUpperCase(java.util.Locale.ROOT);
+        String title = "Grammar import display test " + suffix;
+        var file = new MockMultipartFile("file", "grammar.json", "application/json",
+                """
+                [{
+                  "code":"%s",
+                  "title":"%s",
+                  "titleEn":"Grammar import display test",
+                  "coreTheory":"### Lý thuyết cốt lõi\\nGiải thích chi tiết quy tắc và ví dụ.",
+                  "explanation":"Diễn tả thói quen và sự thật.",
+                  "signalClues":"always, usually\\n- every day",
+                  "tipsAndTricks":"Kiểm tra chủ ngữ trước khi chia động từ.",
+                  "commonTraps":"- Quên thêm s/es.\\n- Nhầm chủ ngữ số ít.",
+                  "summaryTable":"| Chủ ngữ | Động từ |",
+                  "reference":"Tài liệu tham khảo",
+                  "gradedQuestions":[{
+                    "id":1,
+                    "question":"She usually _____ to work.",
+                    "options":{"A":"go","B":"goes","C":"going","D":"gone"},
+                    "correctAnswer":"B",
+                    "signalInQuestion":"Kiểm tra quy tắc chia động từ.",
+                    "formulaApplied":"S + V(s/es)",
+                    "solutionMethod":"Chủ ngữ ngôi thứ ba số ít."
+                  }]
+                }]
+                """.formatted(code, title).getBytes(java.nio.charset.StandardCharsets.UTF_8));
+
+        var preview = previewGrammar(file);
+        assertThat(preview.batch().validCount()).isEqualTo(1);
+        assertThat(preview.items().getFirst().normalizedData())
+                .containsEntry("tipsAndTricks", "Kiểm tra chủ ngữ trước khi chia động từ.")
+                .containsEntry("coreTheory", "### Lý thuyết cốt lõi\nGiải thích chi tiết quy tắc và ví dụ.");
+
+        var published = importService.publish(preview.batch().id(), null);
+        assertThat(published.publishedCount()).isEqualTo(1);
+
+        var topic = grammarService.listTopics(null).stream()
+                .filter(item -> item.code().equals(code))
+                .findFirst().orElseThrow();
+        assertThat(topic.status()).isEqualTo("PUBLISHED");
+        assertThat(topic.summary()).isEqualTo("Diễn tả thói quen và sự thật.");
+        assertThat(topic.formula()).isEmpty();
+        assertThat(topic.theory())
+                .containsEntry("coreTheory", "### Lý thuyết cốt lõi\nGiải thích chi tiết quy tắc và ví dụ.")
+                .containsEntry("tipsAndTricks", "Kiểm tra chủ ngữ trước khi chia động từ.")
+                .containsEntry("summaryTable", "| Chủ ngữ | Động từ |")
+                .containsEntry("reference", "Tài liệu tham khảo");
+        assertThat(topic.signalWords()).containsExactly("always, usually", "every day");
+        assertThat(topic.traps()).containsExactly("Quên thêm s/es.", "Nhầm chủ ngữ số ít.");
+        assertThat(topic.questions()).hasSize(1);
+        assertThat(topic.questions().getFirst()).containsEntry("part", "PART_5");
+
+        Map<String, Object> questionEdit = Map.of(
+                "id", topic.questions().getFirst().get("id"),
+                "part", "PART_5",
+                "questionText", topic.questions().getFirst().get("question"),
+                "options", topic.questions().getFirst().get("options"),
+                "correctAnswer", topic.questions().getFirst().get("correctAnswer"),
+                "explanation", topic.questions().getFirst().get("solutionMethod"),
+                "translation", "Bản dịch đã chỉnh sửa",
+                "difficulty", "MEDIUM");
+        var updatedTopic = grammarService.updateQuestion(
+                topic.id(), String.valueOf(topic.questions().getFirst().get("id")), questionEdit);
+        assertThat(updatedTopic.questions().getFirst())
+                .containsEntry("signalInQuestion", "Kiểm tra quy tắc chia động từ.")
+                .containsEntry("formulaApplied", "S + V(s/es)")
+                .containsEntry("part", "PART_5");
+    }
+
+    @Test
     void doesNotTreatAnUnpublishedVocabularyPreviewAsPublishedDuplicate() {
         String word = "draft-word-" + java.util.UUID.randomUUID();
         var firstFile = new MockMultipartFile("file", "first.json", "application/json",
@@ -326,6 +398,46 @@ class ContentImportServiceIntegrationTest {
                     assertThat(item.status()).isEqualTo("VALID");
                     assertThat(item.errors()).isEmpty();
                 });
+    }
+
+    @Test
+    void bulkApprovesUncertainVocabularyItemsButLeavesMissingRequiredFieldsForReview() {
+        var file = new MockMultipartFile("file", "uncertain-approval.json", "application/json",
+                """
+                [
+                  {"word":"uncertain-word-one", "meaning":"nghĩa một", "setName":"Uncertain Approval Test"},
+                  {"word":"uncertain-word-two", "setName":"Uncertain Approval Test"}
+                ]
+                """.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        var preview = previewVocabulary(file);
+        var uncertainItem = preview.items().get(0);
+        var missingFieldItem = preview.items().get(1);
+        jdbcTemplate.update("""
+                UPDATE import_items
+                SET status = 'INVALID', validation_errors = '["Cần rà soát nội dung từ vựng."]'::jsonb
+                WHERE id = ?
+                """, uncertainItem.id());
+
+        var beforeApproval = importService.getBatch(
+                preview.batch().id(), 0, 20, "ALL", null, "UNCERTAIN");
+        assertThat(beforeApproval.filterCounts().uncertain()).isEqualTo(1);
+        assertThat(beforeApproval.totalMatchingRecords()).isEqualTo(1);
+
+        var approved = importService.approveUncertainVocabularyItems(preview.batch().id());
+
+        assertThat(approved.items()).filteredOn(item -> item.id().equals(uncertainItem.id())).singleElement()
+                .satisfies(item -> {
+                    assertThat(item.status()).isEqualTo("VALID");
+                    assertThat(item.errors()).isEmpty();
+                    assertThat(item.rawData()).containsEntry("_manualApproved", true);
+                });
+        assertThat(approved.items()).filteredOn(item -> item.id().equals(missingFieldItem.id())).singleElement()
+                .satisfies(item -> {
+                    assertThat(item.status()).isEqualTo("INVALID");
+                    assertThat(item.errors()).isNotEmpty();
+                });
+        assertThat(approved.filterCounts().uncertain()).isZero();
+        assertThat(approved.filterCounts().missingFields()).isEqualTo(1);
     }
 
     @Test

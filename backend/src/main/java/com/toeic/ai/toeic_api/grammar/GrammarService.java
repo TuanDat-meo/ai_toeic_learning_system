@@ -633,7 +633,8 @@ public class GrammarService {
             throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Không tìm thấy câu hỏi: " + questionId);
         }
 
-        Map<String, Object> updatedQuestion = new java.util.LinkedHashMap<>(question);
+        Map<String, Object> updatedQuestion = new java.util.LinkedHashMap<>(currentQuestions.get(questionIndex));
+        updatedQuestion.putAll(question);
         updatedQuestion.put("id", questionId);
         currentQuestions.set(questionIndex, updatedQuestion);
         jdbc.update("UPDATE grammar_topics SET questions = ?::jsonb, updated_at = now() WHERE id = ?",
@@ -665,7 +666,13 @@ public class GrammarService {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Dữ liệu câu hỏi không hợp lệ.");
         }
         Object questionText = question.get("questionText");
-        Object explanation = question.get("explanation");
+        if (questionText == null || questionText.toString().isBlank()) {
+            questionText = question.get("question");
+        }
+        if (questionText == null || questionText.toString().isBlank()) {
+            questionText = question.get("stem");
+        }
+        String explanation = questionExplanation(question);
         Object correctAnswer = question.get("correctAnswer");
         Object options = question.get("options");
         if (questionText == null || questionText.toString().isBlank()) {
@@ -680,7 +687,7 @@ public class GrammarService {
                 || !List.of("A", "B", "C", "D").contains(correctAnswer.toString().toUpperCase(Locale.ROOT))) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Đáp án đúng phải là A, B, C hoặc D.");
         }
-        if (explanation == null || explanation.toString().isBlank()) {
+        if (explanation.isBlank()) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Giải thích câu hỏi là bắt buộc.");
         }
         Object part = question.get("part");
@@ -688,6 +695,12 @@ public class GrammarService {
                 .contains(part.toString())) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Phần thi phải là Part 5, Part 6 hoặc Part 7.");
         }
+    }
+
+    private String questionExplanation(Map<String, Object> question) {
+        return firstNonBlank(
+                stringValue(question.get("explanation")),
+                stringValue(question.get("solutionMethod")));
     }
 
     private String normalizeBritishCouncilUrl(String sourceUrl) {
@@ -729,6 +742,16 @@ public class GrammarService {
         }
     }
 
+    @Transactional
+    public void returnTopicToDraft(String id) {
+        String currentStatus = findTopicStatusForUpdate(id);
+        if ("ARCHIVED".equals(currentStatus)) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT,
+                    "Không thể chuyển chủ điểm đã lưu trữ về bản nháp. Hãy khôi phục trước.");
+        }
+        jdbc.update("UPDATE grammar_topics SET status = 'DRAFT', updated_at = now() WHERE id = ?", id);
+    }
+
     private void validatePublishableTopic(String status, List<Map<String, Object>> questions, String topicId) {
         if (!"PUBLISHED".equals(status)) return;
         if ((questions == null || questions.isEmpty())
@@ -750,8 +773,7 @@ public class GrammarService {
         if (questions != null) {
             for (Map<String, Object> question : questions) {
                 validateQuestion(question);
-                String explanation = String.valueOf(question.getOrDefault("explanation",
-                        question.getOrDefault("solutionMethod", ""))).trim();
+                String explanation = questionExplanation(question);
                 if (explanation.length() < 20) {
                     throw badRequest("Câu hỏi cần giải thích ít nhất 20 ký tự trước khi phát hành.");
                 }
@@ -766,9 +788,6 @@ public class GrammarService {
                     throw badRequest("Câu có nguồn LICENSED phải khai báo license_note.");
                 }
             }
-        }
-        if (!hasChildTopics(topicId) && !hasRule(topicId)) {
-            throw badRequest("Chủ điểm lá phải có ít nhất một quy tắc ngữ pháp trước khi phát hành.");
         }
         if (topicId != null) {
             List<String> parts = jdbc.queryForList(
@@ -789,13 +808,6 @@ public class GrammarService {
                 }
             }
         }
-    }
-
-    private boolean hasRule(String topicId) {
-        Boolean exists = jdbc.queryForObject(
-                "SELECT EXISTS(SELECT 1 FROM grammar_rule WHERE topic_id = ?)",
-                Boolean.class, topicId);
-        return Boolean.TRUE.equals(exists);
     }
 
     private boolean hasChildTopics(String topicId) {
@@ -1150,17 +1162,17 @@ public class GrammarService {
                 : data.path("explanation").asText("").trim();
         String formula = data.has("formula") && !data.path("formula").asText("").isBlank()
                 ? data.path("formula").asText().trim()
-                : data.path("rule").asText("").trim();
+                : data.path("rule").asText("").trim().equals(data.path("coreTheory").asText("").trim())
+                        ? ""
+                        : data.path("rule").asText("").trim();
 
         String code = data.has("code") && !data.path("code").asText("").isBlank()
                 ? data.path("code").asText("").trim()
                 : generateTopicCode(title);
-        String signalWords = serializeJsonArray(data.get("signalWords"));
-        String traps = serializeJsonArray(data.get("traps"));
+        String signalWords = serializeImportedTextArray(data.get("signalWords"), data.get("signalClues"));
+        String traps = serializeImportedTextArray(data.get("traps"), data.get("commonTraps"));
         String examples = formatExamples(data.get("examples"));
-        String questions = data.has("questions") && data.get("questions").isArray()
-                ? data.get("questions").toString()
-                : "[]";
+        String questions = serializeImportedQuestions(data.get("questions"), part);
         String grammarGroup = data.path("grammarGroup").asText("other").trim();
         String difficulty = data.path("difficulty").asText("MEDIUM").trim().toUpperCase(Locale.ROOT);
         String sourceNotes = data.path("sourceNotes").asText("");
@@ -1171,8 +1183,7 @@ public class GrammarService {
         String toeicParts = toeicPartsNode != null && toeicPartsNode.isArray()
                 ? toeicPartsNode.toString()
                 : objectMapper.createArrayNode().add(part).toString();
-        String theory = data.has("theory") && data.path("theory").isObject()
-                ? data.path("theory").toString() : "{}";
+        String theory = serializeImportedTheory(data);
         String metadata = data.has("metadata") && data.path("metadata").isObject()
                 ? data.path("metadata").toString() : "{}";
         String parentTopicId = resolveImportParent(data);
@@ -1245,7 +1256,7 @@ public class GrammarService {
                     data.has("parentTitleVi") || data.has("parentTopicId"), parentTopicId,
                     data.has("toeicParts"), toeicParts,
                     data.has("difficulty"), difficulty,
-                    data.has("theory"), theory,
+                    data.has("theory") || hasImportedTheoryFields(data), theory,
                     data.has("metadata"), metadata,
                     data.has("sourceNotes"), sourceNotes, topicId);
             if (wordFamilyWordsJson != null) {
@@ -1598,8 +1609,8 @@ public class GrammarService {
         if (summary == null || summary.isBlank() || summary.length() > 1000) {
             throw badRequest("Tóm tắt là bắt buộc và tối đa 1.000 ký tự.");
         }
-        if (formula == null || formula.isBlank() || formula.length() > 5000) {
-            throw badRequest("Công thức / cấu trúc là bắt buộc và tối đa 5.000 ký tự.");
+        if (formula != null && formula.length() > 5000) {
+            throw badRequest("Công thức / cấu trúc tối đa 5.000 ký tự.");
         }
         if (!TARGET_SCORES.contains(targetScore)) {
             throw badRequest("Mục tiêu điểm TOEIC không hợp lệ.");
@@ -1856,6 +1867,81 @@ public class GrammarService {
     private String serializeJsonArray(JsonNode node) {
         if (node == null || node.isNull() || node.isEmpty()) return "[]";
         return node.toString();
+    }
+
+    private String serializeImportedTextArray(JsonNode array, JsonNode textFallback) {
+        if (array != null && array.isArray() && !array.isEmpty()) {
+            return array.toString();
+        }
+        String text = textFallback == null || textFallback.isNull() ? "" : textFallback.asText("").trim();
+        ArrayNode values = objectMapper.createArrayNode();
+        if (!text.isBlank()) {
+            for (String line : text.split("\\R|\\|")) {
+                String value = line.replaceFirst("^[\\s>*•\\-]+", "").trim();
+                if (!value.isBlank()) values.add(value);
+            }
+        }
+        return values.toString();
+    }
+
+    private String serializeImportedTheory(JsonNode data) {
+        ObjectNode theory = data.path("theory").isObject()
+                ? ((ObjectNode) data.path("theory")).deepCopy()
+                : objectMapper.createObjectNode();
+        copyImportedTheoryField(data, theory, "signalClues");
+        copyImportedTheoryField(data, theory, "tipsAndTricks");
+        copyImportedTheoryField(data, theory, "commonTraps");
+        copyImportedTheoryField(data, theory, "coreTheory");
+        copyImportedTheoryField(data, theory, "summaryTable");
+        copyImportedTheoryField(data, theory, "reference");
+        return theory.toString();
+    }
+
+    private String serializeImportedQuestions(JsonNode questions, String topicPart) {
+        if (questions == null || !questions.isArray()) {
+            return "[]";
+        }
+        ArrayNode normalized = objectMapper.createArrayNode();
+        String fallbackPart = normalizeImportedQuestionPart(topicPart);
+        for (JsonNode question : questions) {
+            if (!question.isObject()) {
+                normalized.add(question.deepCopy());
+                continue;
+            }
+            ObjectNode questionCopy = ((ObjectNode) question).deepCopy();
+            JsonNode partNode = questionCopy.get("part");
+            String questionPart = partNode == null || partNode.isNull() ? "" : partNode.asText("").trim();
+            if (questionPart.isBlank()) {
+                questionCopy.put("part", fallbackPart);
+            } else {
+                String normalizedPart = normalizeImportedQuestionPart(questionPart);
+                if (!normalizedPart.equals(questionPart)) {
+                    questionCopy.put("part", normalizedPart);
+                }
+            }
+            normalized.add(questionCopy);
+        }
+        return normalized.toString();
+    }
+
+    private String normalizeImportedQuestionPart(String value) {
+        String normalized = value == null ? "" : value.trim().toUpperCase(Locale.ROOT);
+        java.util.regex.Matcher matcher = java.util.regex.Pattern
+                .compile("^(?:PART[\\s_-]*)?([5-7])$")
+                .matcher(normalized);
+        return matcher.matches() ? "PART_" + matcher.group(1) : value;
+    }
+
+    private void copyImportedTheoryField(JsonNode data, ObjectNode theory, String field) {
+        String value = data.path(field).asText("").trim();
+        if (!value.isBlank()) {
+            theory.put(field, value);
+        }
+    }
+
+    private boolean hasImportedTheoryFields(JsonNode data) {
+        return List.of("signalClues", "tipsAndTricks", "commonTraps", "coreTheory", "summaryTable", "reference")
+                .stream().anyMatch(field -> !data.path(field).asText("").isBlank());
     }
 
     private String formatExamples(JsonNode examplesNode) {
