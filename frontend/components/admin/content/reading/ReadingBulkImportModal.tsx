@@ -43,6 +43,11 @@ import {
   RotateCcw,
   FileEdit,
   CheckSquare,
+  Clock,
+  Target,
+  Layers,
+  Info,
+  ArrowRight,
 } from "lucide-react";
 
 function normalizeCsvHeader(raw: string): string {
@@ -138,6 +143,173 @@ function parseBulkVocabList(raw: string): VocabItem[] {
     .filter((item): item is VocabItem => item !== null);
 }
 
+export interface PartSpec {
+  name: string;
+  englishName: string;
+  standardQuestions: number;
+  range: string;
+  passageType: string;
+  focus: string;
+  recommendedTime: string;
+  pointsPerQuestion: string;
+  description: string;
+  badgeBg: string;
+}
+
+export const PART_SPECIFICATIONS: Record<"part5" | "part6" | "part7" | "grammar", PartSpec> = {
+  part5: {
+    name: "Part 5 - Điền câu đơn",
+    englishName: "Incomplete Sentences",
+    standardQuestions: 30,
+    range: "Câu 101 – 130",
+    passageType: "Không có đoạn văn (30 câu đơn độc lập)",
+    focus: "Ngữ pháp (thì, từ loại, liên từ) & Từ vựng ngữ cảnh",
+    recommendedTime: "10 – 12 phút (tối đa 20 - 30 giây / câu)",
+    pointsPerQuestion: "5 điểm / câu",
+    description: "Gồm 30 câu hỏi trắc nghiệm 4 đáp án (A, B, C, D) hoàn thành câu đơn, kiểm tra ngữ pháp và từ vựng cơ bản đến nâng cao.",
+    badgeBg: "bg-emerald-50 text-emerald-800 border-emerald-300",
+  },
+  part6: {
+    name: "Part 6 - Điền đoạn văn",
+    englishName: "Text Completion",
+    standardQuestions: 16,
+    range: "Câu 131 – 146",
+    passageType: "4 bài đọc ngắn (mỗi bài có 4 chỗ trống [131]..[146])",
+    focus: "Từ vựng, ngữ pháp theo ngữ cảnh & Điền câu văn hoàn chỉnh",
+    recommendedTime: "8 – 10 phút (~2 phút / bài đọc)",
+    pointsPerQuestion: "5 điểm / câu",
+    description: "Gồm 4 bài đọc ngắn (email, thông báo, thư từ), mỗi bài chứa 4 chỗ trống điền từ/cụm từ hoặc điền câu hoàn chỉnh vào ngữ cảnh.",
+    badgeBg: "bg-purple-50 text-purple-800 border-purple-300",
+  },
+  part7: {
+    name: "Part 7 - Đọc hiểu văn bản",
+    englishName: "Reading Comprehension",
+    standardQuestions: 54,
+    range: "Câu 147 – 200",
+    passageType: "Đoạn đơn (29 câu) & Đoạn kép/ba (25 câu: email, bài báo, lịch trình...)",
+    focus: "Kỹ năng Skimming, Scanning, tìm ý chính, suy luận ngữ cảnh & đối chiếu bảng biểu",
+    recommendedTime: "50 – 55 phút (~1 phút / câu)",
+    pointsPerQuestion: "5 điểm / câu",
+    description: "Gồm 54 câu hỏi đọc hiểu chia làm 2 phần: đoạn văn đơn (Single Passages: câu 147 - 175) và đoạn văn phức hợp kép/ba (Multiple Passages: câu 176 - 200).",
+    badgeBg: "bg-blue-50 text-blue-800 border-blue-300",
+  },
+  grammar: {
+    name: "Chuyên đề Ngữ pháp",
+    englishName: "Grammar & Vocabulary Focus",
+    standardQuestions: 30,
+    range: "Tự do theo chuyên đề",
+    passageType: "Luyện tập theo chuyên đề từ vựng/ngữ pháp chuyên sâu",
+    focus: "Tổng hợp ngữ pháp trọng điểm, thì động từ, mệnh đề quan hệ & cụm từ collocations",
+    recommendedTime: "15 – 20 phút",
+    pointsPerQuestion: "5 điểm / câu",
+    description: "Tập hợp các câu hỏi luyện tập chuyên sâu theo từng chủ điểm ngữ pháp hoặc từ loại trong cấu trúc bài thi TOEIC.",
+    badgeBg: "bg-amber-50 text-amber-800 border-amber-300",
+  },
+};
+
+/**
+ * Tự động nhận diện chính xác Part của đề thi dựa vào số câu, dải câu hỏi và dấu hiệu đặc trưng
+ */
+export function detectReadingCategory(
+  questions: Array<{ questionNum?: string; question?: string; [key: string]: any }>,
+  passageText?: string,
+  title?: string,
+  fileName?: string
+): "part5" | "part6" | "part7" {
+  const combined = `${title || ""} ${fileName || ""}`.toLowerCase();
+  if (combined.includes("part 6") || combined.includes("part6") || combined.includes("text completion")) return "part6";
+  if (combined.includes("part 7") || combined.includes("part7") || combined.includes("reading comp") || combined.includes("passage")) return "part7";
+  if (combined.includes("part 5") || combined.includes("part5") || combined.includes("incomplete")) return "part5";
+
+  if (questions.length > 0) {
+    let p5Count = 0;
+    let p6Count = 0;
+    let p7Count = 0;
+    let hasPart6Tokens = false;
+
+    for (const q of questions) {
+      const qText = String(q.question || "");
+      if (qText.match(/\[1[3-4]\d\]/) || qText.includes("___")) {
+        hasPart6Tokens = true;
+      }
+      const num = parseInt(String(q.questionNum || "").replace(/\D+/g, ""), 10);
+      if (!isNaN(num)) {
+        if (num >= 101 && num <= 130) p5Count++;
+        else if (num >= 131 && num <= 146) p6Count++;
+        else if (num >= 147 && num <= 200) p7Count++;
+      }
+    }
+
+    if (p6Count > 0 && p6Count >= p5Count && p6Count >= p7Count) return "part6";
+    if (p7Count > 0 && p7Count >= p5Count && p7Count >= p6Count) return "part7";
+    if (p5Count > 0 && p5Count >= p6Count && p5Count >= p7Count) return "part5";
+
+    if (hasPart6Tokens && questions.length <= 16) return "part6";
+  }
+
+  const hasPassage = !!(passageText && passageText.trim().length > 20);
+  if (hasPassage) {
+    return questions.length <= 16 ? "part6" : "part7";
+  }
+  return "part5";
+}
+
+/**
+ * Trích xuất câu hỏi chuẩn theo từng part, không lấy nhầm sang part khác
+ */
+export function extractQuestionsForPart(
+  source: SampleQuestion[],
+  part: "part5" | "part6" | "part7"
+): SampleQuestion[] {
+  if (part === "part5") {
+    const p5Nums = source.filter((q) => {
+      const n = parseInt(q.questionNum || "0", 10);
+      return !isNaN(n) && n >= 101 && n <= 130;
+    });
+    if (p5Nums.length > 0) return p5Nums;
+    return source.filter((q) => !q.passageText?.trim()).slice(0, 30);
+  }
+
+  if (part === "part6") {
+    const p6Nums = source.filter((q) => {
+      const n = parseInt(q.questionNum || "0", 10);
+      return !isNaN(n) && n >= 131 && n <= 146;
+    });
+    if (p6Nums.length > 0) return p6Nums;
+    const p6Tokens = source.filter((q) => {
+      const text = q.question || "";
+      return text.match(/\[1[3-4]\d\]/) || (text.includes("___") && !!q.passageText?.trim());
+    });
+    if (p6Tokens.length > 0) return p6Tokens.slice(0, 16);
+    return [];
+  }
+
+  if (part === "part7") {
+    const p7Nums = source.filter((q) => {
+      const n = parseInt(q.questionNum || "0", 10);
+      return !isNaN(n) && n >= 147 && n <= 200;
+    });
+    if (p7Nums.length > 0) return p7Nums;
+    return [];
+  }
+
+  return [];
+}
+
+/**
+ * Lấy danh sách các Part thực sự hiện diện trong tập dữ liệu
+ */
+export function getAvailablePartsInSource(source: SampleQuestion[]) {
+  const p5 = extractQuestionsForPart(source, "part5");
+  const p6 = extractQuestionsForPart(source, "part6");
+  const p7 = extractQuestionsForPart(source, "part7");
+  const list: { key: "part5" | "part6" | "part7"; label: string; count: number; qs: SampleQuestion[] }[] = [];
+  if (p5.length > 0) list.push({ key: "part5", label: "Part 5 - Câu đơn (101 - 130)", count: p5.length, qs: p5 });
+  if (p6.length > 0) list.push({ key: "part6", label: "Part 6 - Điền đoạn văn (131 - 146)", count: p6.length, qs: p6 });
+  if (p7.length > 0) list.push({ key: "part7", label: "Part 7 - Đọc hiểu văn bản (147 - 200)", count: p7.length, qs: p7 });
+  return list;
+}
+
 export interface ReadingBulkImportModalProps {
   isOpen: boolean;
   onClose: () => void;
@@ -185,6 +357,19 @@ export const ReadingBulkImportModal: React.FC<ReadingBulkImportModalProps> = ({
   const [isUploadingFile, setIsUploadingFile] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
+
+  // Modal xác nhận chuyển đổi Part
+  const [pendingCategoryChange, setPendingCategoryChange] = useState<{
+    target: "part5" | "part6" | "part7" | "grammar";
+    matchingCount: number;
+  } | null>(null);
+
+  // Modal cảnh báo khi bấm tách cả 3 part nhưng tập dữ liệu chỉ có 1 part duy nhất
+  const [splitWarningModal, setSplitWarningModal] = useState<{
+    isOpen: boolean;
+    partName: string;
+    questionCount: number;
+  } | null>(null);
 
   // Question editing / adding states
   const [editingQuestionIndex, setEditingQuestionIndex] = useState<number | null>(null);
@@ -331,57 +516,13 @@ export const ReadingBulkImportModal: React.FC<ReadingBulkImportModalProps> = ({
     modalBodyRef.current?.scrollTo({ top: 0, behavior: "smooth" });
   };
 
-  // Helper trích xuất questions theo part chuẩn xác từ pool
-  const extractQuestionsForPart = (
-    source: SampleQuestion[],
-    p: "part5" | "part6" | "part7"
-  ): SampleQuestion[] => {
-    let range: [number, number] = [101, 130];
-    let relRange: [number, number] = [1, 30];
-    let sliceRange: [number, number] = [0, 30];
-    let startNum = 101;
-
-    if (p === "part6") {
-      range = [131, 146];
-      relRange = [31, 46];
-      sliceRange = [30, 46];
-      startNum = 131;
-    } else if (p === "part7") {
-      range = [147, 200];
-      relRange = [47, 100];
-      sliceRange = [46, 100];
-      startNum = 147;
-    }
-
-    // 1. Tìm theo số câu chuẩn ETS (101-130, 131-146, 147-200)
-    let qs = source.filter((q) => {
-      const n = parseInt(q.questionNum || "0", 10);
-      return !isNaN(n) && n >= range[0] && n <= range[1];
-    });
-
-    // 2. Nếu không tìm thấy, thử tìm theo số câu tương ứng 1..30, 31..46, 47..100
-    if (qs.length === 0) {
-      qs = source.filter((q) => {
-        const n = parseInt(q.questionNum || "0", 10);
-        return !isNaN(n) && n >= relRange[0] && n <= relRange[1];
-      });
-    }
-
-    // 3. Fallback vị trí (slice)
-    if (qs.length === 0) {
-      if (source.length >= 200) {
-        const offset = 100;
-        qs = source.slice(offset + sliceRange[0], offset + sliceRange[1]);
-      } else {
-        qs = source.slice(sliceRange[0], Math.min(sliceRange[1], source.length));
-      }
-    }
-
-    return qs.map((q, idx) => ({
-      ...q,
-      questionNum: String(startNum + idx),
-    }));
-  };
+  // Kiểm tra xem dữ liệu có phải là bộ đề đa Part (chứa từ 2 Part trở lên) có thể tách được không
+  const isMultiPartDataset = useMemo(() => {
+    const source = allLoadedQuestions.length > 0 ? allLoadedQuestions : parsedQuestions;
+    if (source.length === 0) return false;
+    const parts = getAvailablePartsInSource(source);
+    return parts.length >= 2;
+  }, [allLoadedQuestions, parsedQuestions, passageText]);
 
   // Helper trích xuất hoặc tự động sinh bộ từ vựng cho một nhóm câu hỏi
   const extractVocabsForQuestionSet = (
@@ -443,9 +584,26 @@ export const ReadingBulkImportModal: React.FC<ReadingBulkImportModalProps> = ({
       return;
     }
 
-    const p5Qs = extractQuestionsForPart(source, "part5");
-    const p6Qs = extractQuestionsForPart(source, "part6");
-    const p7Qs = extractQuestionsForPart(source, "part7");
+    const availableParts = getAvailablePartsInSource(source);
+
+    // YÊU CẦU 1: Nếu chỉ có duy nhất 1 part trong dữ liệu -> KHÔNG tách, hiện thông báo rõ ràng!
+    if (availableParts.length <= 1) {
+      const single = availableParts[0] || {
+        key: category as "part5" | "part6" | "part7",
+        label: category === "part6" ? "Part 6 - Điền đoạn văn (131 - 146)" : category === "part7" ? "Part 7 - Đọc hiểu văn bản (147 - 200)" : "Part 5 - Câu đơn (101 - 130)",
+        count: source.length,
+      };
+      setSplitWarningModal({
+        isOpen: true,
+        partName: single.label,
+        questionCount: single.count,
+      });
+      return;
+    }
+
+    const p5Qs = availableParts.find((p) => p.key === "part5")?.qs || [];
+    const p6Qs = availableParts.find((p) => p.key === "part6")?.qs || [];
+    const p7Qs = availableParts.find((p) => p.key === "part7")?.qs || [];
 
     if (p5Qs.length === 0 && p6Qs.length === 0 && p7Qs.length === 0) {
       triggerError("Không thể phân tách câu hỏi theo 3 Part!");
@@ -582,7 +740,7 @@ export const ReadingBulkImportModal: React.FC<ReadingBulkImportModalProps> = ({
   };
 
 
-  // Xử lý khi người dùng đổi dropdown Phần thi (Part) để đảm bảo đồng bộ với câu hỏi
+  // Xử lý khi người dùng đổi dropdown Phần thi (Part) trực tiếp
   const handleCategoryChange = (newCategory: "part5" | "part6" | "part7" | "grammar") => {
     if (newCategory === "grammar") {
       setCategory("grammar");
@@ -601,19 +759,111 @@ export const ReadingBulkImportModal: React.FC<ReadingBulkImportModalProps> = ({
       setParsedQuestions(matchingQs);
       setCategory(newCategory);
 
-      const partVocabs = extractVocabsForQuestionSet(matchingQs, passageText);
+      const partVocabs = extractVocabsForQuestionSet(matchingQs, newCategory === "part5" ? undefined : passageText);
       setCardVocabList(partVocabs);
+
+      if (newCategory === "part5") {
+        setPassageText("");
+        setPassageTextVi("");
+      }
+
+      const updatedTitle = normalizeReadingCardTitle(title, newCategory, matchingQs.length);
+      setTitle(updatedTitle);
 
       const startNum = newCategory === "part5" ? 101 : newCategory === "part6" ? 131 : 147;
       setSuccessMsg(
-        `Đã tự động chuyển và hiển thị ${matchingQs.length} câu hỏi chuẩn của ${newCategory.toUpperCase()} (Câu #${startNum} - #${startNum + matchingQs.length - 1})! ✨`
+        `Đã tự động chuyển và hiển thị ${matchingQs.length} câu hỏi chuẩn của ${PART_SPECIFICATIONS[newCategory]?.name || newCategory.toUpperCase()} (Câu #${startNum} - #${startNum + matchingQs.length - 1})! ✨`
       );
       setErrorMsg(null);
     } else {
-      triggerError(
-        `❌ Dữ liệu bài đọc hiện tại không có câu hỏi phù hợp cho ${newCategory.toUpperCase()}. Vui lòng chọn lại đúng phần thi!`
+      setParsedQuestions([]);
+      setRawText("");
+      setPassageText("");
+      setPassageTextVi("");
+      setCardVocabList([]);
+      setCategory(newCategory);
+
+      const cleanBase = title.replace(/\s*-\s*Part\s*[567].*$/i, "").trim() || "ETS TOEIC Reading";
+      const newTitle = normalizeReadingCardTitle(cleanBase, newCategory);
+      setTitle(newTitle);
+
+      setSuccessMsg(
+        `Đã chuyển sang ${PART_SPECIFICATIONS[newCategory]?.name || newCategory.toUpperCase()}. Toàn bộ nội dung của phần thi trước đã được hủy bỏ và làm mới sạch sẽ để bạn sẵn sàng nạp câu hỏi mới! ✨`
       );
+      setErrorMsg(null);
     }
+  };
+
+  // YÊU CẦU 3: Khi người dùng bấm qua part khác thì hiển thị popup xác nhận
+  const handleCategoryDropdownSelect = (
+    newCategory: "part5" | "part6" | "part7" | "grammar"
+  ) => {
+    if (newCategory === category) return;
+
+    const source = allLoadedQuestions.length > 0 ? allLoadedQuestions : parsedQuestions;
+    if (source.length === 0 && !rawText.trim() && !passageText.trim()) {
+      handleCategoryChange(newCategory);
+      return;
+    }
+
+    const matching = newCategory === "grammar" ? source : extractQuestionsForPart(source, newCategory);
+    setPendingCategoryChange({
+      target: newCategory,
+      matchingCount: matching.length,
+    });
+  };
+
+  const handleConfirmCategoryChange = () => {
+    if (!pendingCategoryChange) return;
+    const target = pendingCategoryChange.target;
+    setCategory(target);
+
+    const source = allLoadedQuestions.length > 0 ? allLoadedQuestions : parsedQuestions;
+    if (target === "grammar") {
+      setSuccessMsg("Đã chuyển sang Chuyên đề Ngữ pháp & Từ vựng!");
+      setPendingCategoryChange(null);
+      return;
+    }
+
+    const matching = extractQuestionsForPart(source, target);
+
+    if (matching.length > 0) {
+      setParsedQuestions(matching);
+      const startNum = target === "part5" ? 101 : target === "part6" ? 131 : 147;
+      const partVocabs = extractVocabsForQuestionSet(matching, target === "part5" ? undefined : passageText);
+      setCardVocabList(partVocabs);
+
+      if (target === "part5") {
+        setPassageText("");
+        setPassageTextVi("");
+      }
+
+      const updatedTitle = normalizeReadingCardTitle(title, target, matching.length);
+      setTitle(updatedTitle);
+
+      setSuccessMsg(
+        `Đã chuyển sang ${PART_SPECIFICATIONS[target]?.name || target.toUpperCase()}! Đã nạp ${matching.length} câu hỏi chuẩn (Câu #${startNum} - #${startNum + matching.length - 1}) cùng ${partVocabs.length} từ vựng trọng tâm. ✨`
+      );
+      setErrorMsg(null);
+    } else {
+      // YÊU CẦU 3: Khi qua part khác thì part hiện tại bị hủy bỏ và thay thế bằng bộ part mới
+      setParsedQuestions([]);
+      setRawText("");
+      setPassageText("");
+      setPassageTextVi("");
+      setCardVocabList([]);
+
+      const cleanBase = title.replace(/\s*-\s*Part\s*[567].*$/i, "").trim() || "ETS TOEIC Reading";
+      const newTitle = normalizeReadingCardTitle(cleanBase, target);
+      setTitle(newTitle);
+
+      setSuccessMsg(
+        `Đã chuyển sang ${PART_SPECIFICATIONS[target]?.name || target.toUpperCase()}. Toàn bộ nội dung của phần thi trước đã được hủy bỏ và làm mới sạch sẽ để bạn sẵn sàng nạp câu hỏi mới! ✨`
+      );
+      setErrorMsg(null);
+    }
+
+    setPendingCategoryChange(null);
   };
 
   // Xóa toàn bộ câu hỏi Listening (1 - 100)
@@ -1119,15 +1369,22 @@ Từ vựng: consecutive (adj): liên tiếp, infrastructure (n): cơ sở hạ 
 
     commitCurrentQ();
 
-    if (extTitle) setTitle(extTitle);
-    if (extTag) setTag(extTag);
-    if (extPassage) setPassageText(extPassage.trim());
-    if (extPassageVi) setPassageTextVi(extPassageVi.trim());
-
     if (questions.length === 0) {
       setErrorMsg("Không tìm thấy câu hỏi hợp lệ trong văn bản. Vui lòng kiểm tra định dạng câu hỏi (Ví dụ: 101. ... (A) ... (B) ...)");
       return;
     }
+
+    // Tự động nhận diện Part chính xác từ dữ liệu dán vào
+    const detectedPart = detectReadingCategory(questions, extPassage, extTitle, "");
+    setCategory(detectedPart);
+
+    const baseTitle = extTitle || title || "ETS TOEIC Reading";
+    const finalTitle = normalizeReadingCardTitle(baseTitle, detectedPart, questions.length);
+    setTitle(finalTitle);
+
+    if (extTag) setTag(extTag);
+    if (extPassage) setPassageText(extPassage.trim());
+    if (extPassageVi) setPassageTextVi(extPassageVi.trim());
 
     let initialVocabs = globalVocabs;
     if (initialVocabs.length === 0) {
@@ -1176,16 +1433,24 @@ Từ vựng: consecutive (adj): liên tiếp, infrastructure (n): cơ sở hạ 
     try {
       if (lowerName.endsWith(".xlsx") || lowerName.endsWith(".xls")) {
         const parsedCard = await parseAdminReadingFile(file);
-        setTitle(parsedCard.title);
-        setCategory(parsedCard.category);
+        const loadedQs = parsedCard.sampleQuestions || [];
+        const detected = detectReadingCategory(
+          loadedQs,
+          parsedCard.passageText || "",
+          parsedCard.title,
+          file.name
+        );
+        const finalCat = parsedCard.category && parsedCard.category !== "part5" ? parsedCard.category : detected;
+        setCategory(finalCat);
+        const cleanTitle = normalizeReadingCardTitle(parsedCard.title, finalCat, loadedQs.length);
+        setTitle(cleanTitle);
         if (parsedCard.tag) setTag(parsedCard.tag);
         setPassageText(parsedCard.passageText || "");
         setPassageTextVi(parsedCard.passageTextVi || "");
         setCardVocabList(parsedCard.vocabList || []);
-        const loadedQs = parsedCard.sampleQuestions || [];
         setAllLoadedQuestions(loadedQs);
         setParsedQuestions(loadedQs);
-        setSuccessMsg(`Đã nạp file Excel "${file.name}" gồm ${loadedQs.length} câu hỏi! ✨`);
+        setSuccessMsg(`Đã nạp file Excel "${file.name}" gồm ${loadedQs.length} câu hỏi thuộc ${PART_SPECIFICATIONS[finalCat]?.name || finalCat.toUpperCase()}! ✨`);
         return;
       }
 
@@ -1258,15 +1523,20 @@ Từ vựng: consecutive (adj): liên tiếp, infrastructure (n): cơ sở hạ 
             }
           }
 
-          const cleanInitialTitle = normalizeReadingCardTitle(cardTitle, cardCategory, rawQs.length);
-          if (cleanInitialTitle) setTitle(cleanInitialTitle);
-          if (cardCategory) setCategory(cardCategory);
-          if (cardTag) setTag(cardTag);
-          if (cardPassage) setPassageText(cardPassage);
-          if (cardPassageVi) setPassageTextVi(cardPassageVi);
           const mappedQs: SampleQuestion[] = rawQs.map((q, idx) =>
             normalizeSampleQuestion(q, idx, cardPassage, cardPassageVi)
           );
+
+          // Tự động nhận diện Part chính xác cho file JSON
+          const detected = detectReadingCategory(mappedQs, cardPassage, cardTitle, file.name);
+          const finalCat = cardCategory && cardCategory !== "part5" ? cardCategory : detected;
+          setCategory(finalCat);
+
+          const cleanInitialTitle = normalizeReadingCardTitle(cardTitle, finalCat, mappedQs.length);
+          if (cleanInitialTitle) setTitle(cleanInitialTitle);
+          if (cardTag) setTag(cardTag);
+          if (cardPassage) setPassageText(cardPassage);
+          if (cardPassageVi) setPassageTextVi(cardPassageVi);
 
           // Xử lý từ vựng cấp bài đọc:
           // 1. Dùng cardVocabs nếu file có sẵn
@@ -1301,7 +1571,7 @@ Từ vựng: consecutive (adj): liên tiếp, infrastructure (n): cơ sở hạ 
           setCardVocabList(finalCardVocabs);
           setAllLoadedQuestions(mappedQs);
           setParsedQuestions(mappedQs);
-          setSuccessMsg(`Đã nạp chuyên đề "${cardTitle || file.name}" với ${mappedQs.length} câu hỏi và ${finalCardVocabs.length} từ vựng trọng tâm! 🎉`);
+          setSuccessMsg(`Đã nạp chuyên đề "${cardTitle || file.name}" (${PART_SPECIFICATIONS[finalCat]?.name || finalCat.toUpperCase()}) với ${mappedQs.length} câu hỏi và ${finalCardVocabs.length} từ vựng trọng tâm! 🎉`);
         } catch {
           setErrorMsg("File JSON không hợp lệ hoặc sai cấu trúc!");
         }
@@ -1358,12 +1628,16 @@ Từ vựng: consecutive (adj): liên tiếp, infrastructure (n): cơ sở hạ 
             });
 
             if (csvQuestions.length > 0) {
+              const detected = detectReadingCategory(csvQuestions, csvPassage, file.name, file.name);
+              setCategory(detected);
+              const cleanTitle = normalizeReadingCardTitle(file.name.replace(/\.csv$/i, ""), detected, csvQuestions.length);
+              setTitle(cleanTitle);
               if (csvPassage) setPassageText(csvPassage);
               if (csvPassageVi) setPassageTextVi(csvPassageVi);
               setCardVocabList([]);
               setAllLoadedQuestions(csvQuestions);
               setParsedQuestions(csvQuestions);
-              setSuccessMsg(`Đã nạp ${csvQuestions.length} câu hỏi từ file CSV "${file.name}"! 🎉`);
+              setSuccessMsg(`Đã nạp ${csvQuestions.length} câu hỏi thuộc ${PART_SPECIFICATIONS[detected]?.name || detected.toUpperCase()} từ file CSV "${file.name}"! 🎉`);
               return;
             }
           }
@@ -1413,17 +1687,8 @@ Từ vựng: consecutive (adj): liên tiếp, infrastructure (n): cơ sở hạ 
       return;
     }
 
-    // Nếu bộ câu hỏi gồm nhiều part (hoặc > 54 câu): Tự động tách và lưu cả 3 Part riêng biệt!
-    const hasPart5 = parsedQuestions.some((q) => {
-      const n = parseInt(q.questionNum || "0", 10);
-      return !isNaN(n) && n >= 101 && n <= 130;
-    });
-    const hasPart6Or7 = parsedQuestions.some((q) => {
-      const n = parseInt(q.questionNum || "0", 10);
-      return !isNaN(n) && n >= 131;
-    });
-
-    if (parsedQuestions.length > 54 || (hasPart5 && hasPart6Or7)) {
+    // Nếu bộ câu hỏi gồm nhiều part (từ 2 Part trở lên): Tự động tách và lưu cả 3 Part riêng biệt!
+    if (isMultiPartDataset) {
       handleSaveAllThreeParts();
       return;
     }
@@ -1619,8 +1884,8 @@ Từ vựng: consecutive (adj): liên tiếp, infrastructure (n): cơ sở hạ 
               <label className="block text-xs font-bold text-slate-700 mb-1">Phần thi (Part)</label>
               <select
                 value={category}
-                onChange={(e) => handleCategoryChange(e.target.value as "part5" | "part6" | "part7" | "grammar")}
-                className="w-full h-10 px-3 rounded-xl border border-slate-200 bg-white text-sm font-semibold text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600"
+                onChange={(e) => handleCategoryDropdownSelect(e.target.value as "part5" | "part6" | "part7" | "grammar")}
+                className="w-full h-10 px-3 rounded-xl border border-slate-200 bg-white text-sm font-semibold text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600 cursor-pointer"
               >
                 <option value="part5">Part 5 - Câu đơn (Incomplete Sentences)</option>
                 <option value="part6">Part 6 - Điền đoạn văn (Text Completion)</option>
@@ -1674,6 +1939,93 @@ Từ vựng: consecutive (adj): liên tiếp, infrastructure (n): cơ sở hạ 
               </div>
             </div>
           </div>
+
+          {/* BẢNG THÔNG SỐ CHUẨN ETS CỦA PART ĐANG CHỌN */}
+          {PART_SPECIFICATIONS[category] && (() => {
+            const spec = PART_SPECIFICATIONS[category];
+            const isMatch = parsedQuestions.length === spec.standardQuestions;
+            const hasData = parsedQuestions.length > 0;
+            return (
+              <div className="p-4 sm:p-4.5 rounded-2xl bg-white border border-slate-200 shadow-xs space-y-3 transition-all animate-in fade-in">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-slate-100 pb-2.5">
+                  <div className="flex items-center gap-2.5">
+                    <span className="w-2.5 h-2.5 rounded-full bg-blue-600 animate-pulse" />
+                    <div>
+                      <span className="text-[10px] font-bold text-slate-500 uppercase tracking-wider">Thông số chuẩn ETS TOEIC</span>
+                      <h4 className="text-sm font-extrabold text-slate-900 flex items-center gap-2">
+                        <span>{spec.name}</span>
+                        <span className="text-xs font-semibold text-slate-500">({spec.englishName})</span>
+                      </h4>
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-2 flex-wrap">
+                    {hasData ? (
+                      isMatch ? (
+                        <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold bg-emerald-50 text-emerald-700 border border-emerald-200 shadow-2xs">
+                          <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" />
+                          Khớp 100% chuẩn ETS ({parsedQuestions.length}/{spec.standardQuestions} câu)
+                        </span>
+                      ) : (
+                        <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold bg-amber-50 text-amber-800 border border-amber-200 shadow-2xs">
+                          <AlertTriangle className="w-3.5 h-3.5 text-amber-600" />
+                          Đang nạp {parsedQuestions.length} câu (Chuẩn: {spec.standardQuestions} câu)
+                        </span>
+                      )
+                    ) : (
+                      <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium bg-slate-100 text-slate-600 border border-slate-200">
+                        <Info className="w-3.5 h-3.5 text-slate-400" />
+                        Chưa nạp câu hỏi
+                      </span>
+                    )}
+                    <span className={`px-2.5 py-1 rounded-full text-xs font-bold border ${spec.badgeBg}`}>
+                      {spec.range}
+                    </span>
+                  </div>
+                </div>
+
+                {/* Grid 4 chỉ số chi tiết */}
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5 sm:gap-3 text-xs">
+                  <div className="p-3 rounded-xl bg-slate-50 border border-slate-100 flex flex-col justify-between">
+                    <span className="text-[11px] font-semibold text-slate-500 flex items-center gap-1.5">
+                      <Target className="w-3.5 h-3.5 text-blue-600" /> Số lượng câu hỏi
+                    </span>
+                    <span className="font-bold text-slate-900 mt-1 text-sm">
+                      {spec.standardQuestions} câu <span className="text-xs font-normal text-slate-500">({spec.range})</span>
+                    </span>
+                  </div>
+                  <div className="p-3 rounded-xl bg-slate-50 border border-slate-100 flex flex-col justify-between">
+                    <span className="text-[11px] font-semibold text-slate-500 flex items-center gap-1.5">
+                      <Clock className="w-3.5 h-3.5 text-amber-600" /> Thời gian &amp; Điểm số
+                    </span>
+                    <span className="font-bold text-slate-900 mt-1">
+                      {spec.recommendedTime}
+                    </span>
+                    <span className="text-[10.5px] text-slate-500 font-medium">Thang điểm: {spec.pointsPerQuestion}</span>
+                  </div>
+                  <div className="p-3 rounded-xl bg-slate-50 border border-slate-100 flex flex-col justify-between">
+                    <span className="text-[11px] font-semibold text-slate-500 flex items-center gap-1.5">
+                      <Layers className="w-3.5 h-3.5 text-purple-600" /> Cấu trúc bài đọc
+                    </span>
+                    <span className="font-semibold text-slate-800 mt-1 leading-snug line-clamp-2" title={spec.passageType}>
+                      {spec.passageType}
+                    </span>
+                  </div>
+                  <div className="p-3 rounded-xl bg-slate-50 border border-slate-100 flex flex-col justify-between">
+                    <span className="text-[11px] font-semibold text-slate-500 flex items-center gap-1.5">
+                      <BookOpen className="w-3.5 h-3.5 text-emerald-600" /> Trọng tâm kiến thức
+                    </span>
+                    <span className="font-semibold text-slate-800 mt-1 leading-snug line-clamp-2" title={spec.focus}>
+                      {spec.focus}
+                    </span>
+                  </div>
+                </div>
+
+                <p className="text-[11.5px] text-slate-500 leading-relaxed bg-slate-50/60 p-2.5 rounded-xl border border-slate-100">
+                  <strong className="text-slate-700">Mô tả cấu trúc:</strong> {spec.description}
+                </p>
+              </div>
+            );
+          })()}
 
           {/* Cảnh báo đề thi trùng lặp & tùy chọn thay thế nội dung */}
           {existingDuplicate && (
@@ -2562,12 +2914,14 @@ Từ vựng: consecutive (adj): liên tiếp, infrastructure (n): cơ sở hạ 
             </button>
             <button
               type="button"
-              onClick={handleSaveToBank}
+              onClick={isMultiPartDataset ? handleSaveAllThreeParts : handleSaveToBank}
               disabled={parsedQuestions.length === 0 || (!!existingDuplicate && !overwriteExisting)}
               className={`flex-1 sm:flex-initial inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-xl text-xs font-bold text-white transition cursor-pointer shadow-md whitespace-nowrap ${
                 parsedQuestions.length === 0 || (!!existingDuplicate && !overwriteExisting)
                   ? "bg-slate-300 cursor-not-allowed opacity-75"
-                  : "bg-emerald-600 hover:bg-emerald-700 shadow-emerald-600/20"
+                  : isMultiPartDataset
+                    ? "bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-700 hover:to-teal-700 shadow-emerald-600/20"
+                    : "bg-emerald-600 hover:bg-emerald-700 shadow-emerald-600/20"
               }`}
               title={
                 !!existingDuplicate && !overwriteExisting
@@ -2579,14 +2933,123 @@ Từ vựng: consecutive (adj): liên tiếp, infrastructure (n): cơ sở hạ 
               <span>
                 {!!existingDuplicate && !overwriteExisting
                   ? "Đang khóa tải lên (Cần chấp nhận thay thế)"
-                  : parsedQuestions.length > 54
+                  : isMultiPartDataset
                     ? `⚡ Tách & Lưu cả 3 Part (${parsedQuestions.length} câu)`
-                    : `Lưu ${parsedQuestions.length} câu vào Kho (${importStatus === "draft" ? "Bản nháp" : "Phát hành"})`}
+                    : `Lưu ${parsedQuestions.length} câu ${PART_SPECIFICATIONS[category]?.name.split(" - ")[0] || category.toUpperCase()} vào Kho (${importStatus === "draft" ? "Bản nháp" : "Phát hành"})`}
               </span>
             </button>
           </div>
         </div>
       </div>
+
+      {/* MODAL CẢNH BÁO: DỮ LIỆU CHỈ CÓ 1 PART - KHÔNG THỂ PHÂN TÁCH CẢ 3 PART */}
+      {splitWarningModal?.isOpen && (
+        <div className="fixed inset-0 z-60 flex items-center justify-center p-4 bg-slate-900/70 backdrop-blur-sm animate-fade-in">
+          <div className="w-full max-w-md bg-white rounded-3xl shadow-2xl border border-slate-200 overflow-hidden transform transition-all animate-scale-up">
+            <div className="p-6 text-center">
+              <div className="w-14 h-14 mx-auto rounded-2xl bg-amber-100 text-amber-600 flex items-center justify-center mb-4 ring-8 ring-amber-50 shadow-sm">
+                <AlertTriangle className="w-7 h-7" />
+              </div>
+              <h3 className="text-base font-extrabold text-slate-900 mb-2">
+                Dữ liệu chỉ có 1 phần thi duy nhất
+              </h3>
+              <div className="text-xs text-slate-600 space-y-2 leading-relaxed text-left bg-amber-50/70 p-3.5 rounded-2xl border border-amber-200/80 mb-5">
+                <p>
+                  Dữ liệu bài đọc bạn vừa nạp chỉ bao gồm câu hỏi của:
+                </p>
+                <div className="p-2 rounded-xl bg-white border border-amber-300 font-bold text-amber-950 flex items-center justify-between text-xs">
+                  <span>📌 {splitWarningModal.partName}</span>
+                  <span className="px-2 py-0.5 rounded-md bg-amber-100 text-amber-800 text-[11px]">
+                    {splitWarningModal.questionCount} câu hỏi
+                  </span>
+                </div>
+                <p>
+                  Do <strong>không có câu hỏi của các Part khác</strong>, hệ thống <strong>không thể phân tách</strong> thành 3 chuyên đề độc lập (Part 5, 6, 7).
+                </p>
+                <p className="text-slate-700 font-semibold pt-1 border-t border-amber-200/60">
+                  👉 Bạn chỉ cần bấm nút <strong>&quot;Lưu vào Kho&quot;</strong> bên dưới để lưu trực tiếp chuyên đề này!
+                </p>
+              </div>
+
+              <div className="flex items-center gap-2.5">
+                <button
+                  type="button"
+                  onClick={() => setSplitWarningModal(null)}
+                  className="flex-1 py-2.5 px-4 rounded-xl border border-slate-200 text-xs font-bold text-slate-700 hover:bg-slate-100 transition cursor-pointer"
+                >
+                  Đã hiểu (Đóng)
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSplitWarningModal(null);
+                    handleSaveToBank();
+                  }}
+                  className="flex-1 py-2.5 px-4 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold shadow-md shadow-emerald-600/20 transition cursor-pointer flex items-center justify-center gap-1.5"
+                >
+                  <Check className="w-4 h-4" />
+                  <span>Lưu Part này ngay</span>
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* MODAL XÁC NHẬN CHUYỂN ĐỔI PART: HỦY BỎ NỘI DUNG CŨ VÀ THAY THẾ BẰNG PART MỚI */}
+      {pendingCategoryChange && (
+        <div className="fixed inset-0 z-60 flex items-center justify-center p-4 bg-slate-900/70 backdrop-blur-sm animate-fade-in">
+          <div className="w-full max-w-md bg-white rounded-3xl shadow-2xl border border-slate-200 overflow-hidden transform transition-all animate-scale-up">
+            <div className="p-6">
+              <div className="w-12 h-12 rounded-2xl bg-blue-100 text-blue-600 flex items-center justify-center mb-4 ring-8 ring-blue-50">
+                <RotateCcw className="w-6 h-6" />
+              </div>
+              <h3 className="text-base font-extrabold text-slate-900 mb-1.5">
+                Xác nhận chuyển sang {PART_SPECIFICATIONS[pendingCategoryChange.target]?.name || pendingCategoryChange.target.toUpperCase()}
+              </h3>
+              <p className="text-xs text-slate-500 mb-4">
+                Bạn đang chuẩn bị chuyển đổi từ <strong>{PART_SPECIFICATIONS[category]?.name || category.toUpperCase()}</strong> sang <strong>{PART_SPECIFICATIONS[pendingCategoryChange.target]?.name || pendingCategoryChange.target.toUpperCase()}</strong>.
+              </p>
+
+              <div className="p-3.5 rounded-2xl bg-amber-50 border border-amber-200 text-xs text-amber-950 space-y-2 mb-5">
+                <div className="flex items-start gap-2">
+                  <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
+                  <p className="font-bold">
+                    Toàn bộ nội dung của phần thi hiện tại sẽ bị hủy bỏ và thay thế!
+                  </p>
+                </div>
+                {pendingCategoryChange.matchingCount > 0 ? (
+                  <p className="text-slate-600 text-[11.5px] leading-relaxed">
+                    ✅ Hệ thống phát hiện có sẵn <strong>{pendingCategoryChange.matchingCount} câu hỏi</strong> chuẩn cho <strong>{PART_SPECIFICATIONS[pendingCategoryChange.target]?.name}</strong> trong dữ liệu gốc và sẽ tự động nạp vào cho bạn.
+                  </p>
+                ) : (
+                  <p className="text-slate-600 text-[11.5px] leading-relaxed">
+                    ℹ️ Dữ liệu hiện tại không chứa câu hỏi của phần thi này. Hệ thống sẽ <strong>làm sạch toàn bộ</strong> câu hỏi và đoạn văn cũ để bạn sẵn sàng nạp hoặc dán câu hỏi mới cho {PART_SPECIFICATIONS[pendingCategoryChange.target]?.name}.
+                  </p>
+                )}
+              </div>
+
+              <div className="flex items-center gap-2.5">
+                <button
+                  type="button"
+                  onClick={() => setPendingCategoryChange(null)}
+                  className="flex-1 py-2.5 px-4 rounded-xl border border-slate-200 text-xs font-bold text-slate-700 hover:bg-slate-100 transition cursor-pointer"
+                >
+                  Hủy bỏ (Giữ nguyên)
+                </button>
+                <button
+                  type="button"
+                  onClick={handleConfirmCategoryChange}
+                  className="flex-1 py-2.5 px-4 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold shadow-md shadow-blue-600/20 transition cursor-pointer flex items-center justify-center gap-1.5"
+                >
+                  <ArrowRight className="w-4 h-4" />
+                  <span>Đồng ý chuyển &amp; Thay thế</span>
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 };
