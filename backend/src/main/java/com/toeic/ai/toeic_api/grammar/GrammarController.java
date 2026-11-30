@@ -220,6 +220,12 @@ public class GrammarController {
         }
     }
 
+    @PostMapping("/api/admin/grammar/topics/{id}/return-to-draft")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    public void returnTopicToDraft(@PathVariable String id) {
+        grammarService.returnTopicToDraft(id);
+    }
+
     @PostMapping("/api/admin/grammar/topics/bulk-delete")
     @ResponseStatus(HttpStatus.OK)
     public void bulkDelete(@RequestBody GrammarService.BulkDeleteRequest request) {

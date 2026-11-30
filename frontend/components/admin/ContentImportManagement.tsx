@@ -27,14 +27,17 @@ import {
   publishContentImport,
   deleteContentImportBatch,
   revalidateContentImportBatch,
+  downloadContentImportReviewReport,
   extractContentImportDocument,
   parseTextToContentImportPreview,
   uploadContentImportAsset,
   type ImportBatchDetails,
+  type ImportReviewCategory,
   type ImportBatchSummary,
   type ImportedContentType,
   type ContentImportDocumentExtraction,
   type ContentImportMediaAsset,
+  type VocabularyRecognitionFieldMapping,
 } from '@/lib/api/content-import';
 import { getVocabularySets } from '@/lib/api/vocabulary';
 import type { VocabularyTestSet } from '@/app/admin/content/vocabulary/types';
@@ -47,7 +50,6 @@ import {
   type PreviewStatusFilter,
 } from './import/types';
 import {
-  acceptedExtensions,
   cleanErrorMessage,
   extensionOf,
   formatGuidance,
@@ -101,6 +103,77 @@ function formatDate(value: string) {
     : new Intl.DateTimeFormat('vi-VN', { dateStyle: 'medium', timeStyle: 'short' }).format(date);
 }
 
+function isMissingVocabularyTargetError(error: unknown) {
+  return error instanceof Error && error.message.includes('chưa có setId/topic');
+}
+
+function VocabularyTargetRecovery({
+  sets,
+  target,
+  setTarget,
+  newSetName,
+  setNewSetName,
+  processing,
+  onRetry,
+}: {
+  sets: VocabularyTestSet[];
+  target: string;
+  setTarget: (target: string) => void;
+  newSetName: string;
+  setNewSetName: (name: string) => void;
+  processing: boolean;
+  onRetry: () => void;
+}) {
+  return (
+    <div className="mt-3 rounded-xl border border-amber-200 bg-amber-50 p-4">
+      <p className="text-sm font-semibold text-amber-950">Bổ sung bộ từ vựng còn thiếu</p>
+      <p className="mt-1 text-xs leading-5 text-amber-900">
+        Chọn bộ có sẵn hoặc nhập tên bộ mới. Hệ thống sẽ giữ nguyên dữ liệu hiện tại và thử tạo bản xem trước lại.
+      </p>
+      <label className="mt-3 block text-xs font-semibold text-slate-700" htmlFor="vocabulary-target-recovery">
+        Bộ từ vựng
+        <select
+          id="vocabulary-target-recovery"
+          value={target}
+          onChange={(event) => setTarget(event.target.value)}
+          disabled={processing}
+          className="mt-1.5 h-10 w-full rounded-lg border border-slate-200 bg-white px-3 text-sm font-normal text-slate-800 outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-100 disabled:bg-slate-50"
+        >
+          {sets.map((set) => (
+            <option key={set.id} value={set.id}>
+              {set.title || set.name || set.id} ({set.id})
+            </option>
+          ))}
+          <option value="__new__">Tạo bộ từ vựng mới</option>
+        </select>
+      </label>
+      {target === '__new__' ? (
+        <label className="mt-3 block text-xs font-semibold text-slate-700" htmlFor="vocabulary-target-recovery-name">
+          Tên bộ từ vựng mới
+          <input
+            id="vocabulary-target-recovery-name"
+            value={newSetName}
+            onChange={(event) => setNewSetName(event.target.value)}
+            maxLength={255}
+            disabled={processing}
+            placeholder="Ví dụ: TOEIC chủ đề văn phòng"
+            className="mt-1.5 h-10 w-full rounded-lg border border-slate-200 bg-white px-3 text-sm font-normal text-slate-800 outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-100 disabled:bg-slate-50"
+          />
+        </label>
+      ) : null}
+      <button
+        type="button"
+        disabled={processing || (target === '__new__' && !newSetName.trim())}
+        onClick={onRetry}
+        className="mt-3 inline-flex h-9 items-center gap-2 rounded-lg bg-blue-600 px-3 text-xs font-semibold text-white transition hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-50"
+      >
+        {processing ? <LoaderCircle size={14} className="animate-spin" aria-hidden="true" /> : <RefreshCw size={14} aria-hidden="true" />}
+        Thử lại tạo bản xem trước
+      </button>
+    </div>
+  );
+}
+
 export function ContentImportManagement() {
   const [type, setType] = useState<ImportedContentType>('VOCABULARY');
   const [showImportDialog, setShowImportDialog] = useState(false);
@@ -110,11 +183,22 @@ export function ContentImportManagement() {
   const [vocabularyTarget, setVocabularyTarget] = useState('__file__');
   const [newVocabularySetName, setNewVocabularySetName] = useState('');
   const [vocabularyReleaseAt, setVocabularyReleaseAt] = useState('');
+  const [vocabularyTargetRequired, setVocabularyTargetRequired] = useState(false);
   const [batches, setBatches] = useState<ImportBatchSummary[]>([]);
   const [details, setDetails] = useState<ImportBatchDetails | null>(null);
   const [previewSearch, setPreviewSearch] = useState('');
+  const [filterSearch, setFilterSearch] = useState('');
   const [previewStatus, setPreviewStatus] = useState<PreviewStatusFilter>('ALL');
+  const [vocabularyReviewCategory, setVocabularyReviewCategory] = useState<ImportReviewCategory | null>(null);
+  const [appliedFilters, setAppliedFilters] = useState<{
+    batchId: string;
+    status: PreviewStatusFilter;
+    search: string;
+    category: ImportReviewCategory | null;
+  } | null>(null);
   const [extraction, setExtraction] = useState<ContentImportDocumentExtraction | null>(null);
+  const [recognitionInstructions, setRecognitionInstructions] = useState('');
+  const [vocabularyFieldMapping, setVocabularyFieldMapping] = useState<VocabularyRecognitionFieldMapping>({});
   const [mediaAsset, setMediaAsset] = useState<ContentImportMediaAsset | null>(null);
   const [batchToDelete, setBatchToDelete] = useState<ImportBatchSummary | null>(null);
   const [deletingBatch, setDeletingBatch] = useState(false);
@@ -126,29 +210,21 @@ export function ContentImportManagement() {
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const previewListRef = useRef<HTMLDivElement>(null);
+  const filterRequestId = useRef(0);
 
   const selectedType = useMemo(
     () => CONTENT_TYPES.find((contentType) => contentType.id === type)!,
     [type],
   );
 
-  const filteredPreviewItems = useMemo(() => {
-    if (!details) return [];
-    const query = previewSearch.trim().toLocaleLowerCase('vi');
-    return details.items.filter((item) => {
-      if (previewStatus !== 'ALL' && item.status !== previewStatus) return false;
-      if (!query) return true;
-      const content = [
-        item.normalizedData,
-        item.rawData,
-        item.errors,
-        item.rowNumber,
-      ].map((value) => typeof value === 'string' ? value : JSON.stringify(value))
-        .join(' ')
-        .toLocaleLowerCase('vi');
-      return content.includes(query);
-    });
-  }, [details, previewSearch, previewStatus]);
+  const filteredPreviewItems = details?.items ?? [];
+  const totalMatchingRecords = details?.totalMatchingRecords
+    ?? details?.batch.totalRecords
+    ?? filteredPreviewItems.length;
+  const hasMorePreviewItems = details
+    ? details.hasMore ?? filteredPreviewItems.length < totalMatchingRecords
+    : false;
 
   const refreshBatches = useCallback(async () => {
     try {
@@ -180,6 +256,54 @@ export function ContentImportManagement() {
     return () => { active = false; };
   }, []);
 
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      setFilterSearch(previewSearch.trim());
+    }, 250);
+    return () => window.clearTimeout(timer);
+  }, [previewSearch]);
+
+  useEffect(() => {
+    const batchId = details?.batch.id;
+    if (!batchId) return;
+    if (
+      appliedFilters?.batchId === batchId
+      && appliedFilters.status === previewStatus
+      && appliedFilters.search === filterSearch
+      && appliedFilters.category === vocabularyReviewCategory
+    ) return;
+
+    const requestId = ++filterRequestId.current;
+    setLoadingDetails(true);
+    setError('');
+    void getContentImportBatch(batchId, 0, 20, {
+      status: previewStatus,
+      search: filterSearch,
+      category: vocabularyReviewCategory,
+    }).then((updated) => {
+      if (requestId !== filterRequestId.current) return;
+      const filterIsActive = previewStatus !== 'ALL' || Boolean(filterSearch) || Boolean(vocabularyReviewCategory);
+      const unsupportedFilterResponse = filterIsActive
+        && (typeof updated.totalMatchingRecords !== 'number'
+          || (previewStatus !== 'ALL' && updated.items.some((item) => item.status !== previewStatus)));
+      if (unsupportedFilterResponse) {
+        setError('Backend đang chạy phiên bản cũ, chưa hỗ trợ lọc toàn bộ lượt nhập. Hãy chạy `docker compose up --build -d backend frontend` từ thư mục dự án rồi tải lại trang.');
+        return;
+      }
+      setDetails(updated);
+      setAppliedFilters({
+        batchId,
+        status: previewStatus,
+        search: filterSearch,
+        category: vocabularyReviewCategory,
+      });
+    }).catch((requestError) => {
+      if (requestId === filterRequestId.current) setError(cleanErrorMessage(requestError));
+    }).finally(() => {
+      if (requestId === filterRequestId.current) setLoadingDetails(false);
+    });
+  }, [appliedFilters, details?.batch.id, filterSearch, previewStatus, vocabularyReviewCategory]);
+
   async function handleDeleteBatch() {
     if (!batchToDelete) return;
     if (batchToDelete.status === 'PUBLISHED' || batchToDelete.status === 'PARTIAL') {
@@ -205,18 +329,25 @@ export function ContentImportManagement() {
   }
 
   async function openBatch(batchId: string) {
+    const requestId = ++filterRequestId.current;
     setLoadingDetails(true);
     setDetails(null);
     setPreviewSearch('');
+    setFilterSearch('');
     setPreviewStatus('ALL');
+    setVocabularyReviewCategory(null);
+    setAppliedFilters(null);
     setError('');
     setNotice('');
     try {
-      setDetails(await getContentImportBatch(batchId));
+      const batch = await getContentImportBatch(batchId);
+      if (requestId !== filterRequestId.current) return;
+      setDetails(batch);
+      setAppliedFilters({ batchId, status: 'ALL', search: '', category: null });
     } catch (requestError) {
-      setError(cleanErrorMessage(requestError));
+      if (requestId === filterRequestId.current) setError(cleanErrorMessage(requestError));
     } finally {
-      setLoadingDetails(false);
+      if (requestId === filterRequestId.current) setLoadingDetails(false);
     }
   }
 
@@ -226,7 +357,12 @@ export function ContentImportManagement() {
     setError('');
     setNotice('');
     try {
-      const updated = await revalidateContentImportBatch(details.batch.id);
+      await revalidateContentImportBatch(details.batch.id);
+      const updated = await getContentImportBatch(details.batch.id, 0, 20, {
+        status: appliedFilters?.batchId === details.batch.id ? appliedFilters.status : 'ALL',
+        search: appliedFilters?.batchId === details.batch.id ? appliedFilters.search : '',
+        category: appliedFilters?.batchId === details.batch.id ? appliedFilters.category : null,
+      });
       setDetails(updated);
       await refreshBatches();
       setNotice('Đã kiểm tra lại dữ liệu bằng bộ quy tắc hiện tại.');
@@ -237,55 +373,83 @@ export function ContentImportManagement() {
     }
   }
 
-  async function loadAllRows() {
-    if (!details?.hasMore || loadingDetails) return;
-    setLoadingDetails(true);
+  async function downloadReviewReport() {
+    if (!details) return;
+    const batch = details.batch;
+    setProcessing(true);
     setError('');
+    setNotice('');
     try {
-      let merged = details;
-      while (merged.hasMore) {
-        const page = await getContentImportBatch(
-          merged.batch.id,
-          merged.items.length,
-          100,
-        );
-        merged = { ...page, items: [...merged.items, ...page.items] };
+      if (['PREVIEW', 'NO_VALID_ROWS'].includes(batch.status)) {
+        await revalidateContentImportBatch(batch.id);
+        const updated = await getContentImportBatch(batch.id, 0, 20, {
+          status: appliedFilters?.batchId === batch.id ? appliedFilters.status : 'ALL',
+          search: appliedFilters?.batchId === batch.id ? appliedFilters.search : '',
+          category: appliedFilters?.batchId === batch.id ? appliedFilters.category : null,
+        });
+        setDetails(updated);
+        await refreshBatches();
       }
-      setDetails(merged);
+
+      const report = await downloadContentImportReviewReport(batch.id);
+      const url = URL.createObjectURL(report);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = `import-review-${batch.id}.csv`;
+      link.click();
+      window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+      setNotice(`Đã tải báo cáo gồm toàn bộ ${batch.totalRecords.toLocaleString('vi-VN')} dòng, không phụ thuộc bộ lọc hay số dòng đã tải trên màn hình.`);
     } catch (requestError) {
       setError(cleanErrorMessage(requestError));
     } finally {
-      setLoadingDetails(false);
+      setProcessing(false);
     }
   }
 
-  async function handlePreviewItemsUpdated(updated: ImportBatchDetails) {
-    const previousVisibleCount = details?.batch.id === updated.batch.id
-      ? details.items.length
-      : updated.items.length;
-    const targetCount = Math.min(
-      updated.batch.totalRecords,
-      Math.max(previousVisibleCount, updated.items.length + (updated.hasMore ? 1 : 0)),
-    );
-    setDetails(updated);
+  const loadPreviewPage = useCallback(async (offset: number) => {
+    if (!details || loadingDetails || !appliedFilters) return;
+    const requestId = ++filterRequestId.current;
+    setLoadingDetails(true);
     setError('');
-    let refreshError = '';
     try {
-      let merged = updated;
-      while (merged.items.length < targetCount && merged.hasMore) {
-        const page = await getContentImportBatch(
-          updated.batch.id,
-          merged.items.length,
-          Math.min(100, targetCount - merged.items.length),
-        );
-        merged = { ...page, items: [...merged.items, ...page.items] };
-      }
-      setDetails(merged);
+      const page = await getContentImportBatch(details.batch.id, offset, 20, {
+        status: appliedFilters.status,
+        search: appliedFilters.search,
+        category: appliedFilters.category,
+      });
+      if (requestId !== filterRequestId.current) return;
+      setDetails(page);
     } catch (requestError) {
-      refreshError = cleanErrorMessage(requestError);
+      setError(cleanErrorMessage(requestError));
+    } finally {
+      if (requestId === filterRequestId.current) setLoadingDetails(false);
+    }
+  }, [appliedFilters, details, loadingDetails]);
+
+  async function handlePreviewItemsUpdated(updated: ImportBatchDetails, revealUpdatedItems = false) {
+    setError('');
+    try {
+      const filters = !revealUpdatedItems && appliedFilters?.batchId === updated.batch.id
+        ? appliedFilters
+        : { batchId: updated.batch.id, status: 'ALL' as const, search: '', category: null };
+      const offset = revealUpdatedItems ? 0 : details?.batch.id === updated.batch.id ? details.offset : 0;
+      if (revealUpdatedItems) {
+        setPreviewStatus('ALL');
+        setVocabularyReviewCategory(null);
+        setPreviewSearch('');
+        setFilterSearch('');
+        setAppliedFilters(filters);
+      }
+      setDetails(await getContentImportBatch(updated.batch.id, offset, 20, filters));
+    } catch (requestError) {
+      setError(cleanErrorMessage(requestError));
     }
     await refreshBatches();
-    if (refreshError) setError(refreshError);
+  }
+
+  function handleVocabularyReviewFilterChange(category: ImportReviewCategory | null) {
+    setPreviewStatus('ALL');
+    setVocabularyReviewCategory(category);
   }
 
   async function publishBatch() {
@@ -295,7 +459,11 @@ export function ContentImportManagement() {
     setNotice('');
     try {
       await publishContentImport(details.batch.id);
-      const updated = await getContentImportBatch(details.batch.id);
+      const updated = await getContentImportBatch(details.batch.id, 0, 20, {
+        status: appliedFilters?.batchId === details.batch.id ? appliedFilters.status : 'ALL',
+        search: appliedFilters?.batchId === details.batch.id ? appliedFilters.search : '',
+        category: appliedFilters?.batchId === details.batch.id ? appliedFilters.category : null,
+      });
       setDetails(updated);
       setNotice(updated.batch.releaseAt && new Date(updated.batch.releaseAt).getTime() > Date.now()
         ? `Đã publish ${updated.batch.publishedCount.toLocaleString('vi-VN')} mục và đặt lịch mở bộ từ vựng lúc ${formatDate(updated.batch.releaseAt)}. Toàn bộ bộ từ, kể cả từ cũ, sẽ hiển thị với học viên vào thời điểm đó.`
@@ -324,6 +492,7 @@ export function ContentImportManagement() {
   function handleTypeChange(nextType: ImportedContentType) {
     setType(nextType);
     setVocabularyReleaseAt('');
+    setVocabularyTargetRequired(false);
     setFile(null);
     if (fileInputRef.current) fileInputRef.current.value = '';
     setDetails(null);
@@ -350,10 +519,6 @@ export function ContentImportManagement() {
     }
 
     const extension = extensionOf(file.name);
-    if (!acceptedFileExtensions.includes(extension)) {
-      setError(`Định dạng .${extension} không được hỗ trợ cho ${selectedType.label}. ${formatGuidance(selectedType)}.`);
-      return;
-    }
     if (type === 'VOCABULARY' && vocabularyTarget === '__new__' && !newVocabularySetName.trim()) {
       setError('Nhập tên bộ từ vựng mới trước khi tiếp tục.');
       return;
@@ -364,16 +529,24 @@ export function ContentImportManagement() {
         ? { setName: newVocabularySetName.trim(), releaseAt: scheduledReleaseAt() }
         : { setId: vocabularyTarget, releaseAt: scheduledReleaseAt() };
 
+    filterRequestId.current += 1;
     setProcessing(true);
     setError('');
     setNotice('');
+    setVocabularyTargetRequired(false);
     setExtraction(null);
     setMediaAsset(null);
     setDetails(null);
 
     try {
       if (STRUCTURED_EXTENSIONS.includes(extension)) {
-        setDetails(await previewContentImport(type, file, vocabularyDestination));
+        const batch = await previewContentImport(type, file, vocabularyDestination);
+        setDetails(batch);
+        setPreviewStatus('ALL');
+        setPreviewSearch('');
+        setFilterSearch('');
+        setAppliedFilters({ batchId: batch.batch.id, status: 'ALL', search: '', category: null });
+        setVocabularyReviewCategory(null);
         await refreshBatches();
       } else if (selectedType.mediaExtensions.includes(extension)) {
         const uploaded = await uploadContentImportAsset(type, file);
@@ -393,7 +566,13 @@ export function ContentImportManagement() {
       if (fileInputRef.current) fileInputRef.current.value = '';
       setShowImportDialog(false);
     } catch (requestError) {
-      setError(cleanErrorMessage(requestError));
+      if (type === 'VOCABULARY' && isMissingVocabularyTargetError(requestError)) {
+        setVocabularyTarget('__new__');
+        setVocabularyTargetRequired(true);
+        setError('Một hoặc nhiều dòng chưa có bộ từ vựng. Hãy chọn bộ có sẵn hoặc nhập tên bộ mới bên dưới.');
+      } else {
+        setError(cleanErrorMessage(requestError));
+      }
     } finally {
       setProcessing(false);
     }
@@ -410,20 +589,35 @@ export function ContentImportManagement() {
       : vocabularyTarget === '__new__'
         ? { vocabularySetName: newVocabularySetName.trim(), releaseAt: scheduledReleaseAt() }
         : { vocabularySetId: vocabularyTarget, releaseAt: scheduledReleaseAt() };
+    filterRequestId.current += 1;
     setProcessing(true);
     setError('');
     setNotice('');
+    setVocabularyTargetRequired(false);
     try {
       const batch = await parseTextToContentImportPreview(type, {
         text: extraction.text,
         fileName: extraction.fileName,
+        recognitionInstructions,
+        vocabularyFieldMapping: type === 'VOCABULARY' ? vocabularyFieldMapping : undefined,
         ...vocabularyDestination,
       });
       setDetails(batch);
+      setPreviewStatus('ALL');
+      setPreviewSearch('');
+      setFilterSearch('');
+      setAppliedFilters({ batchId: batch.batch.id, status: 'ALL', search: '', category: null });
+      setVocabularyReviewCategory(null);
       await refreshBatches();
       setNotice(`Đã tự động nhận dạng ${batch.batch.totalRecords.toLocaleString('vi-VN')} mục vào bản xem trước.`);
     } catch (requestError) {
-      setError(cleanErrorMessage(requestError));
+      if (type === 'VOCABULARY' && isMissingVocabularyTargetError(requestError)) {
+        setVocabularyTarget('__new__');
+        setVocabularyTargetRequired(true);
+        setError('Một hoặc nhiều dòng chưa có bộ từ vựng. Hãy chọn bộ có sẵn hoặc nhập tên bộ mới bên dưới.');
+      } else {
+        setError(cleanErrorMessage(requestError));
+      }
     } finally {
       setProcessing(false);
     }
@@ -431,7 +625,6 @@ export function ContentImportManagement() {
 
   const detail = details?.batch;
   const canPublish = detail?.status === 'PREVIEW' && detail.validCount > 0;
-  const acceptedFileExtensions = acceptedExtensions(selectedType);
   const currentFileExtension = file ? extensionOf(file.name) : '';
   const isStructuredFile = STRUCTURED_EXTENSIONS.includes(currentFileExtension);
   const isMediaFile = selectedType.mediaExtensions.includes(currentFileExtension);
@@ -526,6 +719,17 @@ export function ContentImportManagement() {
                   <p>{error}</p>
                 </div>
               ) : null}
+              {vocabularyTargetRequired && type === 'VOCABULARY' ? (
+                <VocabularyTargetRecovery
+                  sets={vocabularySets}
+                  target={vocabularyTarget}
+                  setTarget={setVocabularyTarget}
+                  newSetName={newVocabularySetName}
+                  setNewSetName={setNewVocabularySetName}
+                  processing={processing}
+                  onRetry={() => void processFile()}
+                />
+              ) : null}
 
               <div className="grid gap-4 sm:grid-cols-2">
                 <label className="block">
@@ -553,11 +757,12 @@ export function ContentImportManagement() {
                       <input
                         ref={fileInputRef}
                         type="file"
-                        accept={acceptedFileExtensions.map((extension) => `.${extension}`).join(',')}
+                        accept="*/*"
                         disabled={processing}
                         onChange={(event) => {
                           setFile(event.target.files?.[0] ?? null);
                           setError('');
+                          setVocabularyTargetRequired(false);
                           setDetails(null);
                           setExtraction(null);
                           setMediaAsset(null);
@@ -570,6 +775,9 @@ export function ContentImportManagement() {
                     </span>
                   </div>
                 </div>
+                <p className="mt-2 text-xs leading-5 text-slate-500">
+                  Tài liệu được nhận dạng theo nội dung thực kể cả khi tên đuôi sai; {formatGuidance(selectedType)}.
+                </p>
               </div>
 
               {/* Thông báo điều hướng cho Listening & Đề thi thử */}
@@ -590,40 +798,44 @@ export function ContentImportManagement() {
 
               {type === 'VOCABULARY' ? (
                 <div className="mt-4 rounded-xl border border-blue-100 bg-blue-50/50 p-4">
-                  <label className="block text-xs font-semibold text-slate-700" htmlFor="vocabulary-import-target">
-                    Bộ từ vựng đích
-                  </label>
-                  <select
-                    id="vocabulary-import-target"
-                    value={vocabularyTarget}
-                    onChange={(event) => {
-                      setVocabularyTarget(event.target.value);
-                      setError('');
-                    }}
-                    disabled={processing}
-                    className="mt-1.5 h-10 w-full rounded-lg border border-slate-200 bg-white px-3 text-sm text-slate-800 outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-100 disabled:bg-slate-50"
-                  >
-                    <option value="__file__">Dùng setId/topic có trong file</option>
-                    {vocabularySets.map((set) => (
-                      <option key={set.id} value={set.id}>
-                        {set.title || set.name || set.id} ({set.id})
-                      </option>
-                    ))}
-                    <option value="__new__">Tạo bộ từ vựng mới</option>
-                  </select>
-                  {vocabularyTarget === '__new__' ? (
-                    <label className="mt-3 block text-xs font-semibold text-slate-700" htmlFor="new-vocabulary-set-name">
-                      Tên bộ từ vựng mới
-                      <input
-                        id="new-vocabulary-set-name"
-                        value={newVocabularySetName}
-                        onChange={(event) => setNewVocabularySetName(event.target.value)}
-                        maxLength={255}
+                  {!vocabularyTargetRequired ? (
+                    <>
+                      <label className="block text-xs font-semibold text-slate-700" htmlFor="vocabulary-import-target">
+                        Bộ từ vựng đích
+                      </label>
+                      <select
+                        id="vocabulary-import-target"
+                        value={vocabularyTarget}
+                        onChange={(event) => {
+                          setVocabularyTarget(event.target.value);
+                          setError('');
+                        }}
                         disabled={processing}
-                        placeholder="Ví dụ: TOEIC chủ đề văn phòng"
-                        className="mt-1.5 h-10 w-full rounded-lg border border-slate-200 bg-white px-3 text-sm font-normal text-slate-800 outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-100 disabled:bg-slate-50"
-                      />
-                    </label>
+                        className="mt-1.5 h-10 w-full rounded-lg border border-slate-200 bg-white px-3 text-sm text-slate-800 outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-100 disabled:bg-slate-50"
+                      >
+                        <option value="__file__">Dùng setId/topic có trong file</option>
+                        {vocabularySets.map((set) => (
+                          <option key={set.id} value={set.id}>
+                            {set.title || set.name || set.id} ({set.id})
+                          </option>
+                        ))}
+                        <option value="__new__">Tạo bộ từ vựng mới</option>
+                      </select>
+                      {vocabularyTarget === '__new__' ? (
+                        <label className="mt-3 block text-xs font-semibold text-slate-700" htmlFor="new-vocabulary-set-name">
+                          Tên bộ từ vựng mới
+                          <input
+                            id="new-vocabulary-set-name"
+                            value={newVocabularySetName}
+                            onChange={(event) => setNewVocabularySetName(event.target.value)}
+                            maxLength={255}
+                            disabled={processing}
+                            placeholder="Ví dụ: TOEIC chủ đề văn phòng"
+                            className="mt-1.5 h-10 w-full rounded-lg border border-slate-200 bg-white px-3 text-sm font-normal text-slate-800 outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-100 disabled:bg-slate-50"
+                          />
+                        </label>
+                      ) : null}
+                    </>
                   ) : null}
                   <label className="mt-3 block text-xs font-semibold text-slate-700" htmlFor="vocabulary-import-release-at">
                     Thời gian mở bộ từ vựng
@@ -684,6 +896,17 @@ export function ContentImportManagement() {
           <p>{error}</p>
         </div>
       ) : null}
+      {vocabularyTargetRequired && !showImportDialog && extraction && type === 'VOCABULARY' ? (
+        <VocabularyTargetRecovery
+          sets={vocabularySets}
+          target={vocabularyTarget}
+          setTarget={setVocabularyTarget}
+          newSetName={newVocabularySetName}
+          setNewSetName={setNewVocabularySetName}
+          processing={processing}
+          onRetry={() => void convertExtractionToPreview()}
+        />
+      ) : null}
 
       {notice ? (
         <div role="status" className="flex items-start gap-2 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-800">
@@ -721,9 +944,65 @@ export function ContentImportManagement() {
               </button>
             </div>
           </div>
-          <pre className="mt-4 max-h-96 overflow-auto whitespace-pre-wrap rounded-xl bg-slate-50 p-4 text-xs leading-5 text-slate-700">
-            {extraction.text || 'Không trích xuất được văn bản.'}
-          </pre>
+          {type === 'VOCABULARY' ? (
+            <div className="mt-4 rounded-xl border border-blue-100 bg-blue-50/50 p-4">
+              <h3 className="text-sm font-semibold text-slate-900">Ánh xạ nhãn trong tài liệu</h3>
+              <p className="mt-1 text-xs leading-5 text-slate-600">
+                Nhập đúng tiêu đề/cột xuất hiện trong file (ví dụ: “Từvựng”, “Nghĩa”, “Phiên âm”, “Ví dụ”),
+                không nhập giá trị mẫu như “Abandon” hay “Từ bỏ”. Để trống trường không có trong file.
+              </p>
+              <div className="mt-3 grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+                {([
+                  ['word', 'Từ tiếng Anh'],
+                  ['meaning', 'Nghĩa'],
+                  ['pos', 'Loại từ'],
+                  ['ipa', 'Phiên âm'],
+                  ['exampleEn', 'Ví dụ tiếng Anh'],
+                  ['exampleVi', 'Dịch ví dụ'],
+                ] as const).map(([field, label]) => (
+                  <label key={field} className="text-xs font-medium text-slate-700">
+                    {label}
+                    <input
+                      value={vocabularyFieldMapping[field] ?? ''}
+                      onChange={(event) => setVocabularyFieldMapping((current) => ({
+                        ...current,
+                        [field]: event.target.value,
+                      }))}
+                      maxLength={100}
+                      disabled={processing}
+                      placeholder={`Nhãn nguồn cho ${label.toLowerCase()}`}
+                      className="mt-1 block h-9 w-full rounded-lg border border-slate-200 bg-white px-2.5 text-sm font-normal outline-none focus:border-blue-500"
+                    />
+                  </label>
+                ))}
+              </div>
+            </div>
+          ) : null}
+          <label className="mt-4 block text-xs font-semibold text-slate-700">
+            Hướng dẫn nhận dạng riêng (không bắt buộc)
+            <textarea
+              value={recognitionInstructions}
+              onChange={(event) => setRecognitionInstructions(event.target.value)}
+              maxLength={4000}
+              disabled={processing}
+              rows={3}
+              placeholder="Ví dụ: Mỗi mục gồm từ tiếng Anh, loại từ trong ngoặc, phiên âm và nghĩa tiếng Việt; bỏ qua tiêu đề và số trang."
+              className="mt-1.5 w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm font-normal leading-5 outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-100 disabled:bg-slate-50"
+            />
+            <span className="mt-1 block font-normal text-slate-500">
+              Hướng dẫn riêng sẽ dùng Gemini. Ánh xạ chỉ dùng Gemini nếu bộ nhận dạng không đọc được bố cục tài liệu; giới hạn 500.000 ký tự/lần.
+            </span>
+          </label>
+          <label className="mt-4 block text-xs font-semibold text-slate-700">
+            Văn bản trích xuất (có thể chỉnh sửa trước khi nhận dạng)
+            <textarea
+              value={extraction.text}
+              onChange={(event) => setExtraction({ ...extraction, text: event.target.value })}
+              disabled={processing}
+              rows={12}
+              className="mt-1.5 max-h-[32rem] min-h-48 w-full overflow-auto rounded-xl bg-slate-50 p-4 font-mono text-xs leading-5 text-slate-700 outline-none focus:ring-2 focus:ring-blue-100 disabled:opacity-70"
+            />
+          </label>
         </section>
       ) : null}
 
@@ -820,7 +1099,10 @@ export function ContentImportManagement() {
                   <span className="text-xs font-medium text-slate-600">Trạng thái</span>
                   <select
                     value={previewStatus}
-                    onChange={(event) => setPreviewStatus(event.target.value as PreviewStatusFilter)}
+                    onChange={(event) => {
+                      setVocabularyReviewCategory(null);
+                      setPreviewStatus(event.target.value as PreviewStatusFilter);
+                    }}
                     className="h-10 rounded-lg border border-slate-200 bg-white px-3 text-sm text-slate-700 outline-none focus:border-blue-500"
                   >
                     <option value="ALL">Tất cả</option>
@@ -828,10 +1110,11 @@ export function ContentImportManagement() {
                     <option value="INVALID">Lỗi</option>
                     <option value="DUPLICATE">Trùng</option>
                     <option value="PUBLISHED">Đã publish</option>
+                    <option value="DELETED">Đã xóa vĩnh viễn</option>
                   </select>
                 </label>
                 <span className="text-xs text-slate-500 sm:text-right">
-                  {filteredPreviewItems.length.toLocaleString('vi-VN')} / {details.items.length.toLocaleString('vi-VN')} dòng
+                  {loadingDetails ? 'Đang tải...' : `${details.items.length.toLocaleString('vi-VN')} / ${totalMatchingRecords.toLocaleString('vi-VN')} dòng`}
                 </span>
                 {['PREVIEW', 'NO_VALID_ROWS'].includes(details.batch.status) ? (
                   <button
@@ -844,49 +1127,103 @@ export function ContentImportManagement() {
                     Kiểm tra lại
                   </button>
                 ) : null}
-                {details.hasMore && (previewSearch.trim() || previewStatus !== 'ALL') ? (
-                  <button
-                    type="button"
-                    disabled={loadingDetails}
-                    onClick={() => void loadAllRows()}
-                    className="text-left text-xs font-semibold text-blue-700 underline disabled:opacity-50"
-                  >
-                    {loadingDetails ? 'Đang tải...' : 'Tải toàn bộ'}
-                  </button>
-                ) : null}
+                <button
+                  type="button"
+                  disabled={processing || loadingDetails}
+                  onClick={() => void downloadReviewReport()}
+                  title="Tải CSV chứa tất cả dòng, lỗi và thông tin trùng; không phụ thuộc bộ lọc hoặc danh sách đã tải."
+                  className="inline-flex h-9 shrink-0 items-center gap-1.5 rounded-lg border border-emerald-200 bg-emerald-50 px-3 text-xs font-semibold text-emerald-700 transition hover:bg-emerald-100 disabled:opacity-50"
+                >
+                  {processing ? (
+                    <LoaderCircle size={14} className="animate-spin" aria-hidden="true" />
+                  ) : (
+                    <FileSpreadsheet size={14} aria-hidden="true" />
+                  )}
+                  {processing ? 'Đang rà soát…' : 'Rà soát toàn bộ & tải CSV'}
+                </button>
               </div>
+              <p className="border-b border-slate-100 bg-slate-50 px-4 py-2 text-xs text-slate-500">
+                Báo cáo CSV luôn có mọi dòng trong lượt nhập, kèm lỗi, dữ liệu gốc/đã chuẩn hóa và thông tin trùng; có thể lọc kỹ trong Excel.
+              </p>
+              {(previewSearch.trim() || previewStatus !== 'ALL') && hasMorePreviewItems ? (
+                <p className="border-b border-slate-100 bg-slate-50 px-4 py-2 text-xs text-slate-500">
+                  Bộ lọc đang áp dụng trên toàn bộ lượt nhập.
+                </p>
+              ) : null}
 
               {/* RENDER BẢN XEM TRƯỚC PHÂN THEO LOẠI NỘI DUNG */}
-              {details.batch.contentType === 'VOCABULARY' ? (
-                <VocabularyPreviewList
-                  items={filteredPreviewItems}
-                  fileName={details.batch.fileName}
-                  totalRecords={details.batch.totalRecords}
-                  batchId={details.batch.id}
-                  editable={['PREVIEW', 'NO_VALID_ROWS'].includes(details.batch.status)}
-                  onBatchUpdated={(updated) => void handlePreviewItemsUpdated(updated)}
-                />
-              ) : details.batch.contentType === 'GRAMMAR' ? (
-                <GrammarPreviewList
-                  items={filteredPreviewItems}
-                  fileName={details.batch.fileName}
-                  totalRecords={details.batch.totalRecords}
-                  batchId={details.batch.id}
-                  editable={['PREVIEW', 'NO_VALID_ROWS'].includes(details.batch.status)}
-                  onBatchUpdated={(updated) => void handlePreviewItemsUpdated(updated)}
-                />
-              ) : details.batch.contentType === 'READING' ? (
-                <ReadingPreviewList
-                  items={filteredPreviewItems}
-                  fileName={details.batch.fileName}
-                  totalRecords={details.batch.totalRecords}
-                  batchId={details.batch.id}
-                  editable={['PREVIEW', 'NO_VALID_ROWS'].includes(details.batch.status)}
-                  onBatchUpdated={(updated) => void handlePreviewItemsUpdated(updated)}
-                />
-              ) : (
-                <GenericPreviewTable items={filteredPreviewItems} />
-              )}
+              <div
+                ref={previewListRef}
+                role="region"
+                aria-label="Danh sách xem trước"
+                tabIndex={0}
+                className="max-h-[65vh] overflow-y-auto overscroll-contain focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-blue-500"
+              >
+                {details.items.length === 0 ? (
+                  <p className="p-8 text-center text-sm text-slate-500">
+                    {loadingDetails ? 'Đang tìm trong toàn bộ lượt nhập...' : 'Không tìm thấy mục phù hợp với bộ lọc.'}
+                  </p>
+                ) : details.batch.contentType === 'VOCABULARY' ? (
+                  <VocabularyPreviewList
+                    items={filteredPreviewItems}
+                    fileName={details.batch.fileName}
+                    totalRecords={totalMatchingRecords}
+                    filterCounts={details.filterCounts}
+                    activeFilter={vocabularyReviewCategory}
+                    onFilterChange={handleVocabularyReviewFilterChange}
+                    batchId={details.batch.id}
+                    editable={['PREVIEW', 'NO_VALID_ROWS'].includes(details.batch.status)}
+                    onBatchUpdated={(updated, revealUpdatedItems) =>
+                      void handlePreviewItemsUpdated(updated, revealUpdatedItems)}
+                  />
+                ) : details.batch.contentType === 'GRAMMAR' ? (
+                  <GrammarPreviewList
+                    items={filteredPreviewItems}
+                    fileName={details.batch.fileName}
+                    totalRecords={totalMatchingRecords}
+                    batchId={details.batch.id}
+                    editable={['PREVIEW', 'NO_VALID_ROWS'].includes(details.batch.status)}
+                    onBatchUpdated={(updated) => void handlePreviewItemsUpdated(updated)}
+                  />
+                ) : details.batch.contentType === 'READING' ? (
+                  <ReadingPreviewList
+                    items={filteredPreviewItems}
+                    fileName={details.batch.fileName}
+                    totalRecords={totalMatchingRecords}
+                    batchId={details.batch.id}
+                    editable={['PREVIEW', 'NO_VALID_ROWS'].includes(details.batch.status)}
+                    onBatchUpdated={(updated) => void handlePreviewItemsUpdated(updated)}
+                  />
+                ) : (
+                  <GenericPreviewTable items={filteredPreviewItems} />
+                )}
+              </div>
+              <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-100 px-4 py-3">
+                <span className="text-xs text-slate-500">
+                  {details.items.length > 0
+                    ? `Dòng ${(details.offset + 1).toLocaleString('vi-VN')}–${(details.offset + details.items.length).toLocaleString('vi-VN')} / ${totalMatchingRecords.toLocaleString('vi-VN')}`
+                    : `0 / ${totalMatchingRecords.toLocaleString('vi-VN')} dòng`}
+                  {' · '}Trang {Math.floor(details.offset / 20) + 1} / {Math.max(1, Math.ceil(totalMatchingRecords / 20))}
+                </span>
+                <div className="flex gap-2">
+                  <button
+                    type="button"
+                    disabled={loadingDetails || details.offset <= 0}
+                    onClick={() => void loadPreviewPage(Math.max(0, details.offset - 20))}
+                    className="rounded-lg border border-slate-200 px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-40"
+                  >
+                    Trang trước
+                  </button>
+                  <button
+                    type="button"
+                    disabled={loadingDetails || !hasMorePreviewItems}
+                    onClick={() => void loadPreviewPage(details.offset + 20)}
+                    className="rounded-lg border border-slate-200 px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-40"
+                  >
+                    Trang sau
+                  </button>
+                </div>
+              </div>
             </section>
           ) : (
             <div className="rounded-2xl border border-dashed border-slate-200 bg-white p-12 text-center">
@@ -918,7 +1255,9 @@ export function ContentImportManagement() {
             <div className="mt-3 space-y-2 max-h-[600px] overflow-y-auto">
               {batches.map((batch) => {
                 const isSelected = details?.batch.id === batch.id;
-                const isPublished = batch.status === 'PUBLISHED' || batch.status === 'PARTIAL';
+                const isPublished = batch.status === 'PUBLISHED'
+                  || batch.status === 'PARTIAL'
+                  || batch.status === 'PARTIAL_DELETED';
                 return (
                   <div
                     key={batch.id}
@@ -937,7 +1276,9 @@ export function ContentImportManagement() {
                         <p className="text-xs font-bold text-slate-900 truncate">{batch.fileName}</p>
                         <span
                           className={`shrink-0 text-[10px] font-semibold ${
-                            isPublished ? 'text-emerald-700' : 'text-blue-600'
+                            batch.status === 'DELETED' || batch.status === 'PARTIAL_DELETED'
+                              ? 'text-slate-500'
+                              : isPublished ? 'text-emerald-700' : 'text-blue-600'
                           }`}
                         >
                           {statusLabel(batch.status)}

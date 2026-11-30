@@ -211,6 +211,7 @@ interface VocabularyModalsProps {
 
   // Delete Test modal
   deleteTestConfirm: TestItem | null;
+  processingSetAction: boolean;
   onCloseDeleteTest: () => void;
   onConfirmDeleteTest: (action: "DELETE" | "UNPUBLISH") => void;
 
@@ -243,6 +244,7 @@ interface VocabularyModalsProps {
 
   // Delete Word modal
   deleteWordConfirm: WordItem | null;
+  deletingWord: boolean;
   onCloseDeleteWord: () => void;
   onConfirmDeleteWord: () => void;
 }
@@ -267,6 +269,7 @@ export const VocabularyModals: React.FC<VocabularyModalsProps> = ({
   onSaveTestForm,
   existingCategories = [],
   deleteTestConfirm,
+  processingSetAction,
   onCloseDeleteTest,
   onConfirmDeleteTest,
   showAddWordModal,
@@ -274,6 +277,7 @@ export const VocabularyModals: React.FC<VocabularyModalsProps> = ({
   onCloseWordForm,
   onSaveWordForm,
   deleteWordConfirm,
+  deletingWord,
   onCloseDeleteWord,
   onConfirmDeleteWord,
 }) => {
@@ -1265,9 +1269,30 @@ export const VocabularyModals: React.FC<VocabularyModalsProps> = ({
                               ))}
                             </td>
                             <td className="px-3 py-3">
-                              {word.audioUrl || word.audio
-                                ? <audio controls preload="none" className="h-8 w-40" src={word.audioUrl || word.audio} />
-                                : <span className="text-slate-400">Chưa có</span>}
+                              <div className="flex items-center gap-1">
+                                {word.audioUrl || word.audio ? (
+                                  <button
+                                    type="button"
+                                    onClick={() => playAudio(word.audioUrl || word.audio || "", word.word)}
+                                    aria-label={`Phát audio từ ${word.word}`}
+                                    className="inline-flex items-center gap-1.5 rounded-lg border border-blue-200 bg-blue-50 px-2.5 py-1.5 text-xs font-semibold text-blue-700 transition hover:bg-blue-100"
+                                  >
+                                    <Volume2 className="h-3.5 w-3.5" />
+                                    Nghe
+                                  </button>
+                                ) : <span className="text-slate-400">Chưa có</span>}
+                                {(["UK", "US"] as const).map((region) => (
+                                  <button
+                                    key={region}
+                                    type="button"
+                                    onClick={() => playVocabularyPronunciation(word.word, region)}
+                                    aria-label={`Phát âm ${word.word} giọng ${region}`}
+                                    className="rounded px-1.5 py-1 text-[10px] font-bold text-slate-600 transition hover:bg-slate-100"
+                                  >
+                                    {region}
+                                  </button>
+                                ))}
+                              </div>
                             </td>
                           </tr>
                         ))}
@@ -1523,22 +1548,37 @@ export const VocabularyModals: React.FC<VocabularyModalsProps> = ({
             <div className="grid gap-2.5 pt-2">
               <button
                 type="button"
+                disabled={processingSetAction}
                 onClick={() => onConfirmDeleteTest("UNPUBLISH")}
-                className="w-full rounded-xl border border-amber-300 bg-amber-50 py-2.5 text-xs font-bold text-amber-800 transition-all hover:bg-amber-100 cursor-pointer"
+                className="w-full rounded-xl border border-amber-300 bg-amber-50 py-2.5 text-xs font-bold text-amber-800 transition-all hover:bg-amber-100 cursor-pointer disabled:cursor-wait disabled:opacity-60"
               >
-                Ngưng xuất bản (giữ lại dữ liệu)
+                {processingSetAction ? (
+                  <span className="inline-flex items-center gap-2">
+                    <LoaderCircle size={14} className="animate-spin" aria-hidden="true" />
+                    Đang xử lý…
+                  </span>
+                ) : "Ngưng xuất bản (giữ lại dữ liệu)"}
               </button>
               <div className="flex gap-2.5">
                 <button
                   type="button"
+                  disabled={processingSetAction}
                   onClick={onCloseDeleteTest}
-                  className="flex-1 rounded-xl bg-slate-100 py-2.5 text-xs font-semibold text-slate-700 transition-all hover:bg-slate-200 cursor-pointer"
+                  className="flex-1 rounded-xl bg-slate-100 py-2.5 text-xs font-semibold text-slate-700 transition-all hover:bg-slate-200 cursor-pointer disabled:cursor-wait disabled:opacity-60"
                 >Hủy</button>
                 <button
                   type="button"
+                  disabled={processingSetAction}
                   onClick={() => onConfirmDeleteTest("DELETE")}
-                  className="flex-1 rounded-xl bg-rose-600 py-2.5 text-xs font-bold text-white shadow-xs transition-all hover:bg-rose-700 cursor-pointer"
-                >Xóa vĩnh viễn</button>
+                  className="flex-1 rounded-xl bg-rose-600 py-2.5 text-xs font-bold text-white shadow-xs transition-all hover:bg-rose-700 cursor-pointer disabled:cursor-wait disabled:opacity-60"
+                >
+                  {processingSetAction ? (
+                    <span className="inline-flex items-center justify-center gap-2">
+                      <LoaderCircle size={14} className="animate-spin" aria-hidden="true" />
+                      Đang xóa…
+                    </span>
+                  ) : "Xóa vĩnh viễn"}
+                </button>
               </div>
             </div>
           </div>
@@ -2509,17 +2549,24 @@ export const VocabularyModals: React.FC<VocabularyModalsProps> = ({
             <div className="flex gap-2.5 pt-2">
               <button
                 type="button"
+                disabled={deletingWord}
                 onClick={onCloseDeleteWord}
-                className="flex-1 py-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-semibold transition-all cursor-pointer"
+                className="flex-1 py-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-semibold transition-all cursor-pointer disabled:cursor-wait disabled:opacity-60"
               >
                 Hủy
               </button>
               <button
                 type="button"
+                disabled={deletingWord}
                 onClick={onConfirmDeleteWord}
-                className="flex-1 py-2.5 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold shadow-xs transition-all cursor-pointer"
+                className="flex-1 py-2.5 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold shadow-xs transition-all cursor-pointer disabled:cursor-wait disabled:opacity-60"
               >
-                Xóa ngay
+                {deletingWord ? (
+                  <span className="inline-flex items-center justify-center gap-2">
+                    <LoaderCircle size={14} className="animate-spin" aria-hidden="true" />
+                    Đang xóa…
+                  </span>
+                ) : "Xóa ngay"}
               </button>
             </div>
           </div>

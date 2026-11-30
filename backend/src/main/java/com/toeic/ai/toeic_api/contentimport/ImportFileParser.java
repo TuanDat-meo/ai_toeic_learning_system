@@ -91,12 +91,16 @@ public class ImportFileParser {
     }
 
     private JsonNode rowsForKnownSource(JsonNode root, ContentType type) {
-        if (root == null || !root.isObject() || type == null) {
+        if (root == null || type == null) {
             return root;
         }
+        if (type == ContentType.GRAMMAR) {
+            return mapGrammarSource(root);
+        }
+        if (!root.isObject()) return root;
         return switch (type) {
             case VOCABULARY -> root.path("words").isArray() ? mapVocabularyRows(root) : root;
-            case GRAMMAR -> root.has("coreTheory") ? mapGrammarRow(root) : root;
+            case GRAMMAR -> root;
             case LISTENING -> mapListeningSource(root);
             case READING -> mapReadingSource(root);
             case QUESTION -> root.path("questions").isArray() ? mapQuestionRows(root) : root;
@@ -130,30 +134,166 @@ public class ImportFileParser {
         return rows;
     }
 
+    private JsonNode mapGrammarSource(JsonNode source) {
+        if (source.isArray()) {
+            return mapGrammarEntries(source);
+        }
+        if (!source.isObject()) {
+            return source;
+        }
+        if (isGrammarTopic(source)) {
+            return mapGrammarRow(source);
+        }
+        for (String field : List.of(
+                "grammarTopics", "topics", "chapters", "lessons", "units", "sections",
+                "entries", "records", "items", "list", "data", "result", "payload", "grammar", "content",
+                "chuyenDe", "chuDe", "baiHoc", "phan", "danhSach",
+                "chuyên đề", "chủ đề", "bài học", "phần", "danh sách")) {
+            JsonNode nested = source.get(field);
+            if (nested != null && (nested.isArray() || nested.isObject())) {
+                JsonNode rows = mapGrammarSource(nested);
+                if (rows.isArray() && !rows.isEmpty()) {
+                    return rows;
+                }
+            }
+        }
+        return source;
+    }
+
+    private ArrayNode mapGrammarEntries(JsonNode entries) {
+        ArrayNode rows = objectMapper.createArrayNode();
+        for (JsonNode entry : entries) {
+            JsonNode mapped = mapGrammarSource(entry);
+            if (mapped.isArray()) {
+                rows.addAll((ArrayNode) mapped);
+            } else {
+                rows.add(mapped);
+            }
+        }
+        return rows;
+    }
+
+    private boolean isGrammarTopic(JsonNode source) {
+        boolean hasTitle = hasAnyField(source,
+                "title", "titleVi", "titleEn", "englishTitle", "topic", "topicName",
+                "topicTitle", "name", "heading", "lessonTitle", "chapterTitle", "topicCode",
+                "ten", "tenChuDe", "tenChuyenDe", "tenBai", "tieuDe",
+                "tên", "tên chủ đề", "tên chuyên đề", "tên bài", "tiêu đề");
+        boolean hasContent = hasAnyField(source,
+                "coreTheory", "rule", "formula", "structure", "pattern", "grammarRule",
+                "ruleText", "theory", "description", "explanation", "summary", "content",
+                "details", "body", "text", "questions", "gradedQuestions", "exercises",
+                "lyThuyet", "congThuc", "cauTruc", "quyTac", "noiDung", "giaiThich",
+                "baiTap", "cauHoi", "lý thuyết", "công thức", "cấu trúc",
+                "quy tắc", "nội dung", "giải thích", "bài tập", "câu hỏi");
+        return hasContent && (hasTitle || hasAnyField(source, "coreTheory", "topicCode"));
+    }
+
+    private boolean hasAnyField(JsonNode source, String... fields) {
+        for (String field : fields) {
+            if (source.hasNonNull(field)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     private ObjectNode mapGrammarRow(JsonNode source) {
         ObjectNode row = objectMapper.createObjectNode();
-        copyFirstText(source, row, "title", "titleVi", "title");
-        copyFirstText(source, row, "rule", "coreTheory", "rule", "formula");
-        copyFirstText(source, row, "explanation", "description", "explanation", "coreTheory");
-        copyFirstText(source, row, "englishTitle", "titleEn", "englishTitle");
+        copyGrammarValue(source, row, "title",
+                "titleVi", "title", "topicTitle", "topicName", "topic", "name", "heading",
+                "lessonTitle", "chapterTitle", "titleEn",
+                "tenChuyenDe", "tenChuDe", "tenBai", "ten", "tieuDe",
+                "tên chuyên đề", "tên chủ đề", "tên bài", "tên", "tiêu đề");
+        copyGrammarValue(source, row, "rule",
+                "rule", "formula", "structure", "pattern", "grammarRule", "ruleText", "theory",
+                "lyThuyet", "congThuc", "cauTruc", "quyTac",
+                "lý thuyết", "công thức", "cấu trúc", "quy tắc", "coreTheory");
+        copyGrammarValue(source, row, "coreTheory", "coreTheory");
+        copyGrammarValue(source, row, "explanation",
+                "description", "explanation", "summary", "content", "details", "body", "text", "theory",
+                "noiDung", "giaiThich", "moTa", "chiTiet", "viDu",
+                "nội dung", "giải thích", "mô tả", "chi tiết", "ví dụ");
+        if (!row.has("rule") && row.has("title")) {
+            row.set("rule", row.path("title").deepCopy());
+        }
+        if (!row.has("explanation") && row.has("rule")) {
+            row.set("explanation", row.path("rule").deepCopy());
+        }
+        copyGrammarValue(source, row, "englishTitle",
+                "titleEn", "englishTitle", "english_title", "tenTiengAnh", "tieuDeTiengAnh",
+                "tên tiếng Anh", "tiêu đề tiếng Anh");
         copyFirstText(source, row, "code", "topicCode", "code");
         copyFirstText(source, row, "codeName", "codeName");
         copyFirstText(source, row, "category", "category");
-        copyFirstText(source, row, "signalClues", "signalClues");
-        copyFirstText(source, row, "tipsAndTricks", "tipsAndTricks");
-        copyFirstText(source, row, "commonTraps", "commonTraps");
-        copyFirstText(source, row, "summaryTable", "summaryTable");
+        copyGrammarValue(source, row, "signalClues",
+                "signalClues", "signalWords", "signals", "keywords", "indicators", "dauHieu", "tuNhanBiet",
+                "dấu hiệu", "từ nhận biết");
+        copyGrammarValue(source, row, "tipsAndTricks", "tipsAndTricks", "tips", "notes", "meo", "mẹo");
+        copyGrammarValue(source, row, "commonTraps",
+                "commonTraps", "traps", "commonMistakes", "bayThuongGap", "loiThuongGap",
+                "bẫy thường gặp", "lỗi thường gặp");
+        copyGrammarValue(source, row, "summaryTable", "summaryTable", "summary_table");
         copyFirstText(source, row, "reference", "reference");
         copyUrl(source, row, "imageUrl", "imageUrl", "imageURL", "image");
         copyUrl(source, row, "audioUrl", "audioUrl", "audioURL", "audio");
-        JsonNode questions = source.path("gradedQuestions");
-        if (!questions.isArray() || questions.isEmpty()) {
-            questions = source.path("questions");
-        }
-        if (questions.isArray()) {
+        JsonNode questions = firstArray(source,
+                "gradedQuestions", "questions", "exercises", "quiz", "practiceQuestions",
+                "baiTap", "cauHoi", "bài tập", "câu hỏi");
+        if (questions != null) {
             row.set("questions", questions.deepCopy());
         }
+        JsonNode theory = source.get("theory");
+        if (theory != null && theory.isObject()) {
+            row.set("theory", theory.deepCopy());
+        }
         return row;
+    }
+
+    private JsonNode firstArray(JsonNode source, String... fields) {
+        for (String field : fields) {
+            JsonNode value = source.get(field);
+            if (value != null && value.isArray()) {
+                return value;
+            }
+        }
+        return null;
+    }
+
+    private void copyGrammarValue(JsonNode source, ObjectNode target, String targetField, String... sourceFields) {
+        for (String sourceField : sourceFields) {
+            JsonNode value = source.get(sourceField);
+            if (value != null && !value.isNull()) {
+                String text = grammarValueAsText(value);
+                if (!text.isBlank()) {
+                    target.put(targetField, text);
+                    return;
+                }
+            }
+        }
+    }
+
+    private String grammarValueAsText(JsonNode value) {
+        if (value.isValueNode()) {
+            return value.asText("").trim();
+        }
+        if (value.isArray()) {
+            List<String> entries = new ArrayList<>();
+            value.forEach(entry -> {
+                String text = grammarValueAsText(entry);
+                if (!text.isBlank()) entries.add(text);
+            });
+            return String.join("\n", entries);
+        }
+        if (value.isObject()) {
+            List<String> entries = new ArrayList<>();
+            value.fields().forEachRemaining(entry -> {
+                String text = grammarValueAsText(entry.getValue());
+                if (!text.isBlank()) entries.add(entry.getKey() + ": " + text);
+            });
+            return String.join("\n", entries);
+        }
+        return "";
     }
 
     private JsonNode mapListeningSource(JsonNode root) {

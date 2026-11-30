@@ -13,6 +13,8 @@ export interface GrammarQuestionItem {
   part: GrammarPart | string;     // 'PART_5' | 'PART_6' | 'PART_7'
   questionText: string;
   options: { [key: string]: string };
+  underlinedParts?: { [key: string]: string };
+  underliningSource?: 'SOURCE' | 'INFERRED' | 'MANUAL' | 'NEEDS_REVIEW' | string;
   correctAnswer: 'A' | 'B' | 'C' | 'D' | string;
   explanation: string;
   trapNote?: string;

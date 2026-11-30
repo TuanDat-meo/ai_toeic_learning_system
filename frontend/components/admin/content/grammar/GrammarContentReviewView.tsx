@@ -11,21 +11,43 @@ import {
   TriangleAlert,
 } from "lucide-react";
 import type { GrammarTopicItem } from "@/app/admin/content/grammar/types";
+import type { GrammarQuestionItem } from "@/app/admin/content/grammar/types";
 import { analyzeGrammarTopic } from "@/lib/grammarReview";
 
 interface GrammarContentReviewViewProps {
   topics: GrammarTopicItem[];
-  onEditTopic: (topic: GrammarTopicItem) => void;
+  onEditTopic: (topic: GrammarTopicItem, findingId?: string) => void;
+  onEditQuestion: (topic: GrammarTopicItem, question: GrammarQuestionItem) => void;
   onChangeStatus: (topic: GrammarTopicItem, status: "DRAFT" | "PUBLISHED") => void;
+}
+
+function getFindingDestination(findingId: string): string {
+  if (findingId.startsWith("question-") || findingId.startsWith("duplicate-question-")) return "Câu hỏi";
+  if (findingId === "titleVi") return "Thông tin chung · Tên chủ điểm tiếng Việt";
+  if (findingId === "titleEn") return "Thông tin chung · Tên chủ điểm tiếng Anh";
+  if (findingId === "summary") return "Thông tin chung · Tóm tắt";
+  if (findingId === "part") return "Thông tin chung · Part";
+  if (findingId === "missingParent") return "Thông tin chung · Chủ điểm cha";
+  if (findingId === "theory") return "Lý thuyết";
+  if (findingId === "formula") return "Công thức & bẫy · Công thức";
+  if (findingId === "signalWords") return "Công thức & bẫy · Dấu hiệu nhận biết";
+  if (findingId === "traps") return "Công thức & bẫy · Bẫy đề";
+  if (findingId === "examples" || findingId.startsWith("example-") || findingId.startsWith("duplicate-example-")) {
+    return "Ví dụ minh họa";
+  }
+  if (findingId === "questions") return "Câu hỏi";
+  if (findingId === "duplicateCode") return "Mã chủ điểm (được tạo tự động)";
+  return "Thông tin chung";
 }
 
 export const GrammarContentReviewView: React.FC<GrammarContentReviewViewProps> = ({
   topics,
   onEditTopic,
+  onEditQuestion,
   onChangeStatus,
 }) => {
   const [search, setSearch] = useState("");
-  const [filter, setFilter] = useState<"ALL" | "INCOMPLETE" | "READY" | "DRAFT" | "PUBLISHED">("ALL");
+  const [filter, setFilter] = useState<"ALL" | "INCOMPLETE" | "READY" | "DRAFT" | "IN_REVIEW" | "PUBLISHED">("ALL");
   const reviewItems = useMemo(() => topics.map((topic) => {
     const findings = analyzeGrammarTopic(topic, topics);
     const publishErrors = analyzeGrammarTopic(topic, topics, "PUBLISHED")
@@ -45,14 +67,16 @@ export const GrammarContentReviewView: React.FC<GrammarContentReviewViewProps> =
       filter === "ALL" ||
       (filter === "INCOMPLETE" && findings.length > 0) ||
       (filter === "READY" && publishErrors.length === 0) ||
-      (filter === "DRAFT" && topic.status !== "PUBLISHED") ||
+      (filter === "DRAFT" && topic.status === "DRAFT") ||
+      (filter === "IN_REVIEW" && topic.status === "IN_REVIEW") ||
       (filter === "PUBLISHED" && topic.status === "PUBLISHED");
     return matchesSearch && matchesFilter;
   }), [reviewItems, search, filter]);
   const incompleteCount = reviewItems.filter(({ findings }) => findings.length > 0).length;
   const readyCount = reviewItems.filter(({ publishErrors }) => publishErrors.length === 0).length;
   const publishedCount = topics.filter((topic) => topic.status === "PUBLISHED").length;
-  const draftCount = topics.length - publishedCount;
+  const reviewCount = topics.filter((topic) => topic.status === "IN_REVIEW").length;
+  const draftCount = topics.filter((topic) => topic.status === "DRAFT").length;
 
   return (
     <section className="space-y-5" aria-labelledby="grammar-review-title">
@@ -71,7 +95,7 @@ export const GrammarContentReviewView: React.FC<GrammarContentReviewViewProps> =
           { label: "Tổng chuyên đề", value: topics.length, color: "text-slate-900" },
           { label: "Đủ điều kiện phát hành", value: readyCount, color: "text-emerald-700" },
           { label: "Cần hoàn thiện", value: incompleteCount, color: "text-rose-700" },
-          { label: "Đã phát hành / Bản nháp", value: `${publishedCount} / ${draftCount}`, color: "text-blue-700" },
+          { label: "Phát hành / Chờ duyệt / Nháp", value: `${publishedCount} / ${reviewCount} / ${draftCount}`, color: "text-blue-700" },
         ].map((item) => (
           <div key={item.label} className="rounded-2xl border border-slate-200 bg-white p-4">
             <p className="text-xs font-medium text-slate-500">{item.label}</p>
@@ -108,6 +132,7 @@ export const GrammarContentReviewView: React.FC<GrammarContentReviewViewProps> =
               <option value="INCOMPLETE">Cần hoàn thiện</option>
               <option value="READY">Đủ điều kiện phát hành</option>
               <option value="DRAFT">Bản nháp</option>
+              <option value="IN_REVIEW">Chờ duyệt</option>
               <option value="PUBLISHED">Đã phát hành</option>
             </select>
           </div>
@@ -120,6 +145,7 @@ export const GrammarContentReviewView: React.FC<GrammarContentReviewViewProps> =
           <div className="grammar-list-scroll space-y-3 p-3">
             {filteredItems.map(({ topic, findings, publishErrors }) => {
               const isPublished = topic.status === "PUBLISHED";
+              const isInReview = topic.status === "IN_REVIEW";
               const isReady = publishErrors.length === 0;
               const errors = findings.filter((finding) => finding.severity === "error");
               const warnings = findings.filter((finding) => finding.severity === "warning");
@@ -132,9 +158,13 @@ export const GrammarContentReviewView: React.FC<GrammarContentReviewViewProps> =
                     <div className="flex flex-wrap items-center gap-2">
                       <span className="font-mono text-xs font-semibold text-slate-500">{topic.code}</span>
                       <span className={`rounded-full px-2 py-0.5 text-[11px] font-semibold ${
-                        isPublished ? "bg-emerald-50 text-emerald-700" : "bg-amber-50 text-amber-700"
+                        isPublished
+                          ? "bg-emerald-50 text-emerald-700"
+                          : isInReview
+                            ? "bg-blue-50 text-blue-700"
+                            : "bg-amber-50 text-amber-700"
                       }`}>
-                        {isPublished ? "Đã phát hành" : "Bản nháp"}
+                        {isPublished ? "Đã phát hành" : isInReview ? "Chờ duyệt" : "Bản nháp"}
                       </span>
                       <span className="text-xs text-slate-500">{topic.part}</span>
                     </div>
@@ -153,15 +183,73 @@ export const GrammarContentReviewView: React.FC<GrammarContentReviewViewProps> =
                       </div>
                     )}
                     {errors.length > 0 ? (
-                      <ul className="mt-2 list-inside list-disc space-y-1 text-[11px] text-rose-700">
-                        {errors.map((finding) => <li key={finding.id}>{finding.message}</li>)}
+                      <ul className="mt-2 space-y-1.5 text-[11px] text-rose-700">
+                        {errors.map((finding) => {
+                          const questionIndex = /^(?:question|duplicate-question)-(\d+)$/.exec(finding.id);
+                          const question = questionIndex
+                            ? topic.questions[Number(questionIndex[1])]
+                            : null;
+                          return (
+                            <li key={finding.id} className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                              <span className="before:mr-1 before:content-['•']">{finding.message}</span>
+                              {question ? (
+                                <button
+                                  type="button"
+                                  onClick={() => onEditQuestion(topic, question)}
+                                  className="inline-flex items-center gap-1 font-semibold text-blue-700 underline underline-offset-2 hover:text-blue-900"
+                                >
+                                  <Pencil className="h-3 w-3" />
+                                  Sửa câu hỏi
+                                </button>
+                              ) : (
+                                <button
+                                  type="button"
+                                  onClick={() => onEditTopic(topic, finding.id)}
+                                  className="inline-flex items-center gap-1 font-semibold text-blue-700 underline underline-offset-2 hover:text-blue-900"
+                                >
+                                  <Pencil className="h-3 w-3" />
+                                  Sửa tại {getFindingDestination(finding.id)}
+                                </button>
+                              )}
+                            </li>
+                          );
+                        })}
                       </ul>
                     ) : null}
                     {warnings.length > 0 ? (
                       <div className="mt-2 flex items-start gap-2 text-[11px] text-amber-800">
                         <TriangleAlert className="mt-0.5 h-3.5 w-3.5 shrink-0" />
                         <ul className="list-inside list-disc space-y-1">
-                          {warnings.map((finding) => <li key={finding.id}>{finding.message}</li>)}
+                          {warnings.map((finding) => {
+                            const questionIndex = /^(?:question|duplicate-question)-(\d+)$/.exec(finding.id);
+                            const question = questionIndex
+                              ? topic.questions[Number(questionIndex[1])]
+                              : null;
+                            return (
+                              <li key={finding.id} className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                                <span>{finding.message}</span>
+                                {question ? (
+                                  <button
+                                    type="button"
+                                    onClick={() => onEditQuestion(topic, question)}
+                                    className="inline-flex items-center gap-1 font-semibold text-blue-700 underline underline-offset-2 hover:text-blue-900"
+                                  >
+                                    <Pencil className="h-3 w-3" />
+                                    Mở câu hỏi
+                                  </button>
+                                ) : (
+                                  <button
+                                    type="button"
+                                    onClick={() => onEditTopic(topic, finding.id)}
+                                    className="inline-flex items-center gap-1 font-semibold text-blue-700 underline underline-offset-2 hover:text-blue-900"
+                                  >
+                                    <Pencil className="h-3 w-3" />
+                                    Mở {getFindingDestination(finding.id)}
+                                  </button>
+                                )}
+                              </li>
+                            );
+                          })}
                         </ul>
                       </div>
                     ) : null}
@@ -175,20 +263,28 @@ export const GrammarContentReviewView: React.FC<GrammarContentReviewViewProps> =
                       <Pencil className="h-3.5 w-3.5" />
                       Chỉnh sửa nội dung
                     </button>
-                    <button
-                      type="button"
-                      disabled={!isPublished && !isReady}
-                      onClick={() => onChangeStatus(topic, isPublished ? "DRAFT" : "PUBLISHED")}
-                      title={!isPublished && !isReady ? "Hoàn thiện các mục bắt buộc trước khi phát hành" : undefined}
-                      className={`inline-flex items-center justify-center gap-2 rounded-xl px-3 py-2 text-xs font-semibold transition disabled:cursor-not-allowed disabled:opacity-50 ${
-                        isPublished
-                          ? "border border-amber-200 text-amber-800 hover:bg-amber-50"
-                          : "bg-emerald-600 text-white hover:bg-emerald-700"
-                      }`}
-                    >
-                      <ClipboardCheck className="h-3.5 w-3.5" />
-                      {isPublished ? "Chuyển về nháp" : "Phát hành"}
-                    </button>
+                    {isPublished || isInReview ? (
+                      <button
+                        type="button"
+                        onClick={() => onChangeStatus(topic, "DRAFT")}
+                        className="inline-flex items-center justify-center gap-2 rounded-xl border border-amber-200 px-3 py-2 text-xs font-semibold text-amber-800 transition hover:bg-amber-50"
+                      >
+                        <ClipboardCheck className="h-3.5 w-3.5" />
+                        {isInReview ? "Trả về bản nháp" : "Chuyển về nháp"}
+                      </button>
+                    ) : null}
+                    {!isPublished ? (
+                      <button
+                        type="button"
+                        disabled={!isReady}
+                        onClick={() => onChangeStatus(topic, "PUBLISHED")}
+                        title={!isReady ? "Hoàn thiện các mục bắt buộc trước khi phát hành" : undefined}
+                        className="inline-flex items-center justify-center gap-2 rounded-xl bg-emerald-600 px-3 py-2 text-xs font-semibold text-white transition hover:bg-emerald-700 disabled:cursor-not-allowed disabled:opacity-50"
+                      >
+                        <ClipboardCheck className="h-3.5 w-3.5" />
+                        Phát hành
+                      </button>
+                    ) : null}
                   </div>
                 </article>
               );

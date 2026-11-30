@@ -8,6 +8,7 @@ interface RawGrammarTopic {
   titleVi?: string;
   titleEn?: string;
   englishTitle?: string;
+  category?: string;
   part?: string;
   targetScore?: string;
   status?: string;
@@ -43,6 +44,95 @@ interface RawGrammarTopic {
   masteryPercent?: number;
 }
 
+function splitInlineGrammarOptions(questionText: string) {
+  const markerPattern = /(?:^|\s)([A-D])[.)]\s*/gi;
+  const markers: Array<{ label: string; start: number; contentStart: number }> = [];
+  for (const match of questionText.matchAll(markerPattern)) {
+    const markerOffset = match[0].search(/[A-D]/i);
+    markers.push({
+      label: match[1].toUpperCase(),
+      start: match.index! + markerOffset,
+      contentStart: match.index! + match[0].length,
+    });
+  }
+
+  for (let start = 0; start + 2 < markers.length; start += 1) {
+    if (markers[start].label !== 'A' || markers[start + 1].label !== 'B' || markers[start + 2].label !== 'C') {
+      continue;
+    }
+
+    const count = markers[start + 3]?.label === 'D' ? 4 : 3;
+    if (start + count !== markers.length) continue;
+
+    const cleanQuestionText = questionText.slice(0, markers[start].start).trim();
+    const options: Record<string, string> = {};
+    for (let offset = 0; offset < count; offset += 1) {
+      const markerIndex = start + offset;
+      const optionEnd = markers[markerIndex + 1]?.start ?? questionText.length;
+      const optionText = questionText.slice(markers[markerIndex].contentStart, optionEnd).trim();
+      if (!optionText) break;
+      options[markers[markerIndex].label] = optionText;
+    }
+
+    if (cleanQuestionText && Object.keys(options).length === count) {
+      return { questionText: cleanQuestionText, options };
+    }
+  }
+
+  return { questionText, options: {} as Record<string, string> };
+}
+
+function inferPronunciationUnderlines(
+  questionText: string,
+  options: Record<string, string>,
+  question: Record<string, any>,
+  topicContext: string,
+) {
+  const context = [
+    topicContext,
+    questionText,
+    question.signalInQuestion,
+    question.solutionMethod,
+    question.explanation,
+    question.formulaApplied,
+    question.translation?.questionVi,
+    question.translation?.fullSentenceVi,
+  ].filter((value) => typeof value === 'string').join(' ').toLowerCase();
+  const pronunciationQuestion = /phát âm|pronunciation|phonetic|gạch chân/i.test(context);
+  if (!pronunciationQuestion) return { parts: {} as Record<string, string>, source: '' };
+
+  const parts: Record<string, string> = {};
+  const entries = Object.entries(options);
+  const optionTexts = entries.map(([, value]) => value.trim().toLocaleLowerCase());
+  if (new Set(optionTexts).size !== optionTexts.length) {
+    return { parts, source: 'NEEDS_REVIEW' };
+  }
+  const fillMatches = (pattern: RegExp) => {
+    for (const [key, value] of entries) {
+      const match = value.match(pattern);
+      if (match?.[0]) parts[key] = match[0];
+    }
+  };
+
+  if (/(?:-ed|\+\s*ed\b)/i.test(context)) {
+    fillMatches(/ed$/i);
+  }
+  if (!Object.keys(parts).length && (/-es|-s/i.test(context) || /đuôi.{0,30}\b(?:s|es)\b/i.test(context))) {
+    fillMatches(/e?s$/i);
+  }
+  if (!Object.keys(parts).length && /nguyên âm|vowel|'ee'|'ea'/i.test(context)) {
+    for (const [key, value] of entries) {
+      const groups = value.match(/[aeiou]{2,3}/gi);
+      if (groups?.length) parts[key] = groups.at(-1)!;
+    }
+  }
+  if (!Object.keys(parts).length && /\/θ\/|\/ð\//i.test(context)) fillMatches(/th/i);
+  if (!Object.keys(parts).length && /chữ cái đầu 'h'|chữ 'h'|h câm/i.test(context)) fillMatches(/^h/i);
+  if (!Object.keys(parts).length && /chữ 'b'|chữ cái 'b'|b câm/i.test(context)) fillMatches(/b/i);
+  if (!Object.keys(parts).length && /gh|sh|ss/i.test(context)) fillMatches(/gh|sh|ss/i);
+  return { parts, source: Object.keys(parts).length ? 'INFERRED' : 'NEEDS_REVIEW' };
+}
+
 function mapGrammarTopic(t: RawGrammarTopic): GrammarTopicItem {
   const titleVi = t.title || t.titleVi || '';
   const titleEn = t.englishTitle || t.titleEn || '';
@@ -59,17 +149,35 @@ function mapGrammarTopic(t: RawGrammarTopic): GrammarTopicItem {
     .filter((ex) => ex.sentence && ex.sentence.trim().length > 0);
 
   const rawQuestions = Array.isArray(t.questions) ? t.questions : [];
-  const mappedQuestions: GrammarQuestionItem[] = rawQuestions.map((q: any, index: number) => ({
-    id: String(q.id ?? `${t.id}-question-${index + 1}`),
-    part: q.part || '',
-    questionText: q.questionText || q.question || '',
-    options: q.options || {},
-    correctAnswer: q.correctAnswer ? String(q.correctAnswer) : '',
-    explanation: q.explanation || q.solutionMethod || '',
-    trapNote: q.trapNote || '',
-    translation: typeof q.translation === 'string' ? q.translation : (q.translation?.questionVi || ''),
-    difficulty: q.difficulty || q.levelShort || '',
-  }));
+  const mappedQuestions: GrammarQuestionItem[] = rawQuestions.map((q: any, index: number) => {
+    const splitQuestion = splitInlineGrammarOptions(String(q.questionText || q.question || ''));
+    const rawOptions = q.options && typeof q.options === 'object' && !Array.isArray(q.options) ? q.options : {};
+    const options = { ...splitQuestion.options, ...rawOptions };
+    const inferredUnderline = inferPronunciationUnderlines(
+      splitQuestion.questionText,
+      options,
+      q,
+      `${titleVi} ${titleEn} ${t.category || ''}`,
+    );
+    const storedUnderlineIsInferred = q.underliningSource === 'INFERRED';
+    const underlinedParts = !storedUnderlineIsInferred
+      && q.underlinedParts && typeof q.underlinedParts === 'object'
+      ? q.underlinedParts
+      : inferredUnderline.parts;
+    return {
+      id: String(q.id ?? `${t.id}-question-${index + 1}`),
+      part: q.part || t.part || '',
+      questionText: splitQuestion.questionText,
+      options,
+      underlinedParts,
+      underliningSource: storedUnderlineIsInferred ? inferredUnderline.source : q.underliningSource || inferredUnderline.source,
+      correctAnswer: q.correctAnswer ? String(q.correctAnswer) : '',
+      explanation: q.explanation || q.solutionMethod || '',
+      trapNote: q.trapNote || '',
+      translation: typeof q.translation === 'string' ? q.translation : (q.translation?.questionVi || ''),
+      difficulty: q.difficulty || q.levelShort || '',
+    };
+  });
 
   const formula = t.formula ?? '';
   const signalWords = Array.isArray(t.signalWords) ? t.signalWords : [];
@@ -385,6 +493,10 @@ export async function deleteGrammarQuestion(topicId: string, questionId: string)
 
 export async function bulkUpdateGrammarStatus(ids: string[], status: string): Promise<void> {
   await writeAuthRequest<void>('POST', '/api/admin/grammar/topics/bulk-status', { ids, status });
+}
+
+export async function returnGrammarTopicToDraft(id: string): Promise<void> {
+  await writeAuthRequest<void>('POST', `/api/admin/grammar/topics/${encodeURIComponent(id)}/return-to-draft`);
 }
 
 export async function bulkDeleteGrammarTopics(ids: string[]): Promise<void> {

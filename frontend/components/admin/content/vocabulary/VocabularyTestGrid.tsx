@@ -11,6 +11,7 @@ import {
   Eye,
   CheckCircle2,
   Clock,
+  LoaderCircle,
 } from "lucide-react";
 import { TestItem, getTestCategoryKey, getCategoryLabel } from "@/app/admin/content/vocabulary/types";
 
@@ -23,6 +24,7 @@ interface VocabularyTestGridProps {
   onOpenWordList: (test: TestItem) => void;
   onOpenPreview: (test: TestItem) => void;
   onToggleStatus?: (test: TestItem, e?: React.MouseEvent) => void;
+  loadingSetId?: string | null;
 }
 
 export const VocabularyTestGrid: React.FC<VocabularyTestGridProps> = ({
@@ -34,6 +36,7 @@ export const VocabularyTestGrid: React.FC<VocabularyTestGridProps> = ({
   onOpenWordList,
   onOpenPreview,
   onToggleStatus,
+  loadingSetId,
 }) => {
   const [searchQuery, setSearchQuery] = useState("");
   const [viewMode, setViewMode] = useState<"grid" | "table">("grid");
@@ -214,21 +217,27 @@ export const VocabularyTestGrid: React.FC<VocabularyTestGridProps> = ({
                 <button
                   type="button"
                   onClick={() => onOpenWordList(t)}
+                  disabled={loadingSetId === t.id}
                   className="flex-1 py-2 px-3 rounded-xl bg-blue-50 hover:bg-blue-600 text-blue-700 hover:text-white text-xs font-bold transition flex items-center justify-center gap-1.5 cursor-pointer shadow-2xs"
                   title="Mở danh sách từ để quản lý, sửa nghĩa và thêm từ"
                 >
-                  <FolderOpen className="w-3.5 h-3.5" />
-                  Quản lý từ ({t.words?.length || t.wordCount || 0})
+                  {loadingSetId === t.id
+                    ? <LoaderCircle className="w-3.5 h-3.5 animate-spin" />
+                    : <FolderOpen className="w-3.5 h-3.5" />}
+                  {loadingSetId === t.id ? "Đang tải..." : `Quản lý từ (${t.words?.length || t.wordCount || 0})`}
                 </button>
 
                 <button
                   type="button"
                   onClick={() => onOpenPreview(t)}
+                  disabled={loadingSetId === t.id}
                   className="py-2 px-3 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 text-xs font-semibold transition flex items-center justify-center gap-1 cursor-pointer shadow-2xs"
                   title="Xem trước dữ liệu dưới góc nhìn quản trị"
                 >
-                  <Eye className="w-3.5 h-3.5 text-slate-500" />
-                  Xem trước
+                  {loadingSetId === t.id
+                    ? <LoaderCircle className="w-3.5 h-3.5 animate-spin" />
+                    : <Eye className="w-3.5 h-3.5 text-slate-500" />}
+                  {loadingSetId === t.id ? "Đang tải..." : "Xem trước"}
                 </button>
               </div>
             </div>
@@ -305,16 +314,18 @@ export const VocabularyTestGrid: React.FC<VocabularyTestGridProps> = ({
                         <button
                           type="button"
                           onClick={() => onOpenWordList(t)}
+                          disabled={loadingSetId === t.id}
                           className="px-2.5 py-1.5 rounded-lg bg-blue-50 text-blue-700 hover:bg-blue-600 hover:text-white font-semibold text-xs transition cursor-pointer"
                         >
-                          Quản lý từ
+                          {loadingSetId === t.id ? "Đang tải..." : "Quản lý từ"}
                         </button>
                         <button
                           type="button"
                           onClick={() => onOpenPreview(t)}
+                          disabled={loadingSetId === t.id}
                           className="px-2.5 py-1.5 rounded-lg border border-slate-200 text-slate-700 hover:bg-slate-100 text-xs transition cursor-pointer"
                         >
-                          Xem trước
+                          {loadingSetId === t.id ? "Đang tải..." : "Xem trước"}
                         </button>
                         <button
                           type="button"

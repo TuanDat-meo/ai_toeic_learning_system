@@ -224,6 +224,20 @@ public class VocabularyController {
         return vocabularyService.listSets(category, userId, true);
     }
 
+    @GetMapping("/api/admin/vocabulary/sets/summary")
+    public List<VocabularyService.VocabularyTestSet> adminListSetSummaries(
+            @RequestParam(required = false) String category) {
+        return vocabularyService.listAdminSetSummaries(category);
+    }
+
+    @GetMapping("/api/admin/vocabulary/sets/{setId}")
+    public VocabularyService.VocabularyTestSet adminGetSetDetails(
+            @PathVariable String setId,
+            Authentication authentication) {
+        UUID userId = extractUserId(authentication);
+        return vocabularyService.getSetDetails(setId, userId, true);
+    }
+
     @PostMapping("/api/admin/vocabulary/sets")
     @ResponseStatus(HttpStatus.CREATED)
     public VocabularyService.VocabularyTestSet createSet(@RequestBody VocabularyService.CreateSetRequest request) {

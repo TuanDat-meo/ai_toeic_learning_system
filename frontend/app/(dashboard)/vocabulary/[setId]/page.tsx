@@ -3,23 +3,12 @@
 import Link from "next/link";
 import { useEffect, useMemo, useState } from "react";
 import { ArrowLeft, BookOpen, Gamepad2, Search, Volume2 } from "lucide-react";
-import type { VocabularyTestSet, WordItem } from "@/app/admin/content/vocabulary/types";
+import type { VocabularyTestSet } from "@/app/admin/content/vocabulary/types";
 import { getVocabularySet } from "@/lib/api/vocabulary";
 import { subscribeToVocabularyContentChanges } from "@/lib/vocabulary-content-sync";
+import { playVocabularyAudio, playVocabularyPronunciation } from "@/lib/vocabulary-pronunciation";
 
 type DetailTab = "overview" | "words";
-
-function speak(word: WordItem) {
-  const source = word.audioUrl || word.audio;
-  if (source && (/^https?:\/\//i.test(source) || source.startsWith("/"))) {
-    void new Audio(source).play().catch(() => undefined);
-  } else if ("speechSynthesis" in window) {
-    window.speechSynthesis.cancel();
-    const utterance = new SpeechSynthesisUtterance(word.word);
-    utterance.lang = "en-US";
-    window.speechSynthesis.speak(utterance);
-  }
-}
 
 export default function VocabularySetDetailPage({ params }: { params: Promise<{ setId: string }> }) {
   const [setId, setSetId] = useState("");
@@ -136,7 +125,26 @@ export default function VocabularySetDetailPage({ params }: { params: Promise<{ 
                     ))}
                     <p className="mt-2 text-xs text-slate-500">Trạng thái: {word.progressStatus || "NEW"}</p>
                   </div>
-                  <button type="button" onClick={() => speak(word)} className="inline-flex items-center gap-1 self-start rounded-lg bg-blue-50 px-3 py-2 text-xs font-semibold text-blue-700"><Volume2 className="h-4 w-4" /> Phát âm</button>
+                  <div className="flex shrink-0 items-center gap-1">
+                    <button
+                      type="button"
+                      onClick={() => playVocabularyAudio(word.audioUrl || word.audio, word.word)}
+                      aria-label={`Phát audio từ ${word.word}`}
+                      className="inline-flex items-center gap-1 rounded-lg bg-blue-50 px-3 py-2 text-xs font-semibold text-blue-700"
+                    ><Volume2 className="h-4 w-4" /> Nghe</button>
+                    <button
+                      type="button"
+                      onClick={() => playVocabularyPronunciation(word.word, "UK")}
+                      aria-label={`Phát âm ${word.word} giọng UK`}
+                      className="rounded px-1.5 py-1 text-[10px] font-bold text-slate-600 hover:bg-slate-100"
+                    >UK</button>
+                    <button
+                      type="button"
+                      onClick={() => playVocabularyPronunciation(word.word, "US")}
+                      aria-label={`Phát âm ${word.word} giọng US`}
+                      className="rounded px-1.5 py-1 text-[10px] font-bold text-slate-600 hover:bg-slate-100"
+                    >US</button>
+                  </div>
                 </li>
               ))}
             </ul>

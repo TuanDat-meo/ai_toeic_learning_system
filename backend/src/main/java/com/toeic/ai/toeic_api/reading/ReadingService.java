@@ -128,7 +128,7 @@ public class ReadingService {
 
     @EventListener(ApplicationReadyEvent.class)
     @Transactional
-    public void seedInitialDataIfEmpty() {
+    public void syncPublishedImportsOnStartup() {
         syncPublishedImports();
     }
 

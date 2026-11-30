@@ -39,9 +39,9 @@ export function GrammarTodayStrip() {
 
   if (loading) {
     return (
-      <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4 animate-pulse">
-        {[1, 2, 3, 4].map((i) => (
-          <div key={i} className="h-24 rounded-2xl border border-slate-200/80 bg-slate-50/60 p-4" />
+      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3 animate-pulse">
+        {[1, 2, 3].map((i) => (
+          <div key={i} className="h-28 rounded-2xl border border-slate-200/80 bg-slate-50/60 p-4" />
         ))}
       </div>
     );
@@ -53,22 +53,22 @@ export function GrammarTodayStrip() {
 
   if (data.newLearner) {
     return (
-      <div className="relative overflow-hidden rounded-2xl border border-blue-200 bg-linear-to-r from-blue-50 to-indigo-50 p-5 shadow-xs">
-        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
-          <div className="flex items-center gap-3.5">
+      <div className="relative overflow-hidden rounded-2xl border border-blue-200 bg-linear-to-r from-blue-50 to-indigo-50 p-4 shadow-xs sm:p-5">
+        <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+          <div className="flex items-start gap-3.5 sm:items-center">
             <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-blue-600 text-white shadow-xs">
               <Sparkles className="h-5 w-5" />
             </div>
-            <div>
+            <div className="min-w-0">
               <h3 className="text-sm font-bold text-slate-900">Chào mừng bạn bắt đầu học Ngữ pháp TOEIC!</h3>
-              <p className="text-xs text-slate-600 mt-0.5">
+              <p className="mt-0.5 text-xs leading-relaxed text-slate-600">
                 Hãy chọn chủ điểm đầu tiên hoặc xem bản đồ lộ trình để khởi đầu quá trình chinh phục mục tiêu.
               </p>
             </div>
           </div>
           <Link
             href="/grammar/path"
-            className="inline-flex shrink-0 items-center justify-center gap-1.5 rounded-xl bg-blue-600 px-4 py-2 text-xs font-bold text-white shadow-xs hover:bg-blue-700 transition"
+            className="inline-flex min-h-10 shrink-0 items-center justify-center gap-1.5 rounded-xl bg-blue-600 px-4 py-2 text-xs font-bold text-white shadow-xs transition hover:bg-blue-700"
           >
             Khám phá lộ trình
             <ArrowRight className="h-3.5 w-3.5" />
@@ -81,9 +81,21 @@ export function GrammarTodayStrip() {
   const hasDue = (data.due.count ?? 0) > 0;
   const hasResume = Boolean(data.resume.topicId);
   const hasSuggestion = Boolean(data.suggestion.topicId && data.suggestion.reason?.trim());
+  const visibleCount = [hasDue, hasResume, hasSuggestion].filter(Boolean).length;
+
+  if (visibleCount === 0) {
+    return null;
+  }
+
+  const gridColsClass =
+    visibleCount === 1
+      ? "grid-cols-1"
+      : visibleCount === 2
+      ? "grid-cols-1 sm:grid-cols-2"
+      : "grid-cols-1 sm:grid-cols-2 lg:grid-cols-3";
 
   return (
-    <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+    <div className={`grid gap-3 ${gridColsClass}`}>
       {hasDue && (
         <div className="flex flex-col justify-between rounded-2xl border border-amber-200/90 bg-linear-to-br from-amber-50/70 to-white p-4 shadow-2xs hover:shadow-xs transition">
           <div>

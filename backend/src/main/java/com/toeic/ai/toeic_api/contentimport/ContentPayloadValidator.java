@@ -8,7 +8,10 @@ import java.util.ArrayList;
 import java.util.HexFormat;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Set;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 import org.springframework.stereotype.Component;
 
@@ -20,11 +23,18 @@ import com.toeic.ai.toeic_api.vocabulary.VocabularyPartOfSpeech;
 
 @Component
 public class ContentPayloadValidator {
+    private static final Pattern INLINE_GRAMMAR_OPTION_MARKER =
+            Pattern.compile("(?:^|\\s)([A-D])[.)]\\s*", Pattern.CASE_INSENSITIVE);
+    private static final Pattern UNDERLINE_MARKER = Pattern.compile(
+            "(?is)<(?:u|ins)\\b[^>]*>(.+?)</(?:u|ins)>|__(.+?)__");
+    private static final String DICTIONARY_AUTO_FILLED_FIELD = "_dictionaryAutoFilled";
+    private static final String MANUAL_APPROVED_FIELD = "_manualApproved";
     private static final Set<String> VOCABULARY_FIELDS = Set.of(
             "word", "meaning", "pos", "partOfSpeech", "ipa", "example", "exampleEn",
             "exampleVi", "topic", "category", "setName", "setId", "set_id", "level", "synonyms", "antonyms",
             "collocations", "audioUrl", "imageUrl", "senses", "subCategory", "sub_category",
-            "wordFamily", "word_family");
+            "wordFamily", "word_family", DocumentContentRecognizer.RECOGNITION_ISSUE_FIELD,
+            DocumentContentRecognizer.RECOGNITION_SOURCE_FIELD);
     private static final Set<String> GRAMMAR_FIELDS = Set.of(
             "title", "titleVi", "titleEn", "englishTitle", "english_title",
             "code", "topicCode", "codeName", "category",
@@ -61,7 +71,9 @@ public class ContentPayloadValidator {
         List<String> errors = new ArrayList<>();
         Set<String> allowedFields = fieldsFor(type);
         raw.fieldNames().forEachRemaining(field -> {
-            if (!allowedFields.contains(field)) {
+            if (!allowedFields.contains(field)
+                    && !(type == ContentType.VOCABULARY
+                            && Set.of(DICTIONARY_AUTO_FILLED_FIELD, MANUAL_APPROVED_FIELD).contains(field))) {
                 errors.add("Không nhận diện được cột \"" + field + "\".");
             }
         });
@@ -76,8 +88,10 @@ public class ContentPayloadValidator {
         }
 
         String title = titleFor(type, normalized);
-        if (title.length() > 500) {
+        int titleCodePoints = title.codePointCount(0, title.length());
+        if (titleCodePoints > 500) {
             errors.add("Tiêu đề không được vượt quá 500 ký tự.");
+            title = title.substring(0, title.offsetByCodePoints(0, 500));
         }
         return new ValidationResult(normalized, List.copyOf(errors), digest(identityFor(type, normalized)), title);
     }
@@ -147,6 +161,7 @@ public class ContentPayloadValidator {
         copyText(raw, out, "example", errors, false);
         copyText(raw, out, "exampleEn", errors, false);
         copyText(raw, out, "exampleVi", errors, false);
+        validateVocabularyTextColumns(out, errors);
         copyText(raw, out, "subCategory", errors, false);
         if (!raw.has("subCategory")) copyText(raw, out, "sub_category", errors, false);
         if (out.has("sub_category")) out.put("subCategory", out.remove("sub_category").asText());
@@ -168,8 +183,68 @@ public class ContentPayloadValidator {
         normalizeStringArray(raw, out, "collocations", errors);
         copyText(raw, out, "audioUrl", errors, false);
         copyText(raw, out, "imageUrl", errors, false);
-        validateUrl(out, "audioUrl", errors);
-        validateUrl(out, "imageUrl", errors);
+        errors.addAll(vocabularyPersistenceErrors(out));
+    }
+
+    public List<String> vocabularyPersistenceErrors(JsonNode vocabulary) {
+        List<String> errors = new ArrayList<>();
+        validateStorageLength(vocabulary, "word", 128, errors);
+        validateStorageLength(vocabulary, "ipa", 128, errors);
+        validateStorageLength(vocabulary, "pos", 64, errors);
+        validateStorageLength(vocabulary, "setId", 64, errors);
+        validateStorageLength(vocabulary, "category", 255, errors);
+        validateStorageLength(vocabulary, "setName", 255, errors);
+        JsonNode senses = vocabulary.path("senses");
+        if (senses.isArray()) {
+            for (int index = 0; index < senses.size(); index++) {
+                JsonNode sense = senses.get(index);
+                validateStorageLength(sense, "partOfSpeech", 64, "senses[" + index + "].partOfSpeech", errors);
+                validateStorageLength(sense, "subCategory", 128, "senses[" + index + "].subCategory", errors);
+            }
+        }
+        return List.copyOf(errors);
+    }
+
+    private void validateStorageLength(JsonNode data, String field, int maxCodePoints, List<String> errors) {
+        validateStorageLength(data, field, maxCodePoints, field, errors);
+    }
+
+    private void validateStorageLength(
+            JsonNode data, String field, int maxCodePoints, String label, List<String> errors) {
+        JsonNode value = data.path(field);
+        if (!value.isTextual()) return;
+        String text = value.asText();
+        int length = text.codePointCount(0, text.length());
+        if (length > maxCodePoints) {
+            errors.add("Trường \"" + label + "\" vượt giới hạn lưu trữ " + maxCodePoints + " ký tự.");
+        }
+    }
+
+    private void validateVocabularyTextColumns(ObjectNode vocabulary, List<String> errors) {
+        String meaning = vocabulary.path("meaning").asText();
+        if (meaning.matches("(?is).*\\((?:n|v|adj|adv|prep|conj|pron|interj)\\).*")) {
+            errors.add("Trường \"meaning\" có nhãn từ loại lẫn trong nội dung; hãy rà soát lại các cột đã trích xuất.");
+        }
+
+        if (containsVietnameseDiacritics(meaning) && containsEnglishSentenceMarker(meaning)) {
+            errors.add("Trường \"meaning\" có dấu hiệu chứa câu tiếng Anh; hãy rà soát lại việc tách cột.");
+        }
+        String exampleVi = vocabulary.path("exampleVi").asText();
+        if (containsVietnameseDiacritics(exampleVi) && containsEnglishSentenceMarker(exampleVi)) {
+            errors.add("Trường \"exampleVi\" có dấu hiệu chứa nội dung tiếng Anh; hãy rà soát lại việc tách cột.");
+        }
+        if (containsVietnameseDiacritics(vocabulary.path("exampleEn").asText())) {
+            errors.add("Trường \"exampleEn\" có dấu hiệu chứa nội dung tiếng Việt; hãy rà soát lại việc tách cột.");
+        }
+    }
+
+    private boolean containsVietnameseDiacritics(String value) {
+        String decomposed = Normalizer.normalize(value, Normalizer.Form.NFD);
+        return decomposed.matches("(?s).*\\p{M}.*") || value.matches("(?s).*[đĐ].*");
+    }
+
+    private boolean containsEnglishSentenceMarker(String value) {
+        return value.matches("(?iuU).*\\b(?:the|a|an|to|of|is|are|was|were|and|with|for|by|have|has)\\b.*");
     }
 
     private void normalizeVocabularySenses(JsonNode raw, ObjectNode out, List<String> errors) {
@@ -266,6 +341,7 @@ public class ContentPayloadValidator {
         } else {
             errors.add("Thiếu trường bắt buộc \"rule\", \"formula\" hoặc \"coreTheory\".");
         }
+        copyText(raw, out, "coreTheory", errors, false);
 
         if (raw.has("explanation")) {
             copyText(raw, out, "explanation", errors, true);
@@ -364,11 +440,240 @@ public class ContentPayloadValidator {
 
         if (raw.has("questions")) {
             normalizeJsonArrayField(raw, out, "questions", errors);
+            normalizeGrammarQuestionParts(out, errors);
         } else if (raw.has("gradedQuestions")) {
             JsonNode questions = raw.deepCopy();
             ((ObjectNode) questions).set("questions", raw.path("gradedQuestions"));
             normalizeJsonArrayField(questions, out, "questions", errors);
+            normalizeGrammarQuestionParts(out, errors);
         }
+    }
+
+    private void normalizeGrammarQuestionParts(ObjectNode topic, List<String> errors) {
+        JsonNode questions = topic.path("questions");
+        if (!questions.isArray()) return;
+
+        ArrayNode normalizedQuestions = (ArrayNode) questions.deepCopy();
+        topic.set("questions", normalizedQuestions);
+        String fallbackPart = topic.path("part").asText("PART_5");
+        for (JsonNode question : normalizedQuestions) {
+            if (!question.isObject()) continue;
+            ObjectNode questionObject = (ObjectNode) question;
+            if (!questionObject.hasNonNull("part") || questionObject.path("part").asText().isBlank()) {
+                questionObject.put("part", fallbackPart);
+            }
+            normalizePart(questionObject, "part", errors);
+            normalizeInlineGrammarOptions(questionObject);
+            normalizePronunciationQuestion(questionObject, topic);
+        }
+    }
+
+    private void normalizeInlineGrammarOptions(ObjectNode question) {
+        String textField = question.hasNonNull("questionText") ? "questionText"
+                : question.hasNonNull("question") ? "question" : null;
+        if (textField == null) return;
+
+        String text = question.path(textField).asText();
+        Matcher matcher = INLINE_GRAMMAR_OPTION_MARKER.matcher(text);
+        List<int[]> markers = new ArrayList<>();
+        List<String> labels = new ArrayList<>();
+        while (matcher.find()) {
+            markers.add(new int[] { matcher.start(), matcher.end() });
+            labels.add(matcher.group(1).toUpperCase(Locale.ROOT));
+        }
+
+        for (int start = 0; start + 2 < labels.size(); start++) {
+            if (!"A".equals(labels.get(start))
+                    || !"B".equals(labels.get(start + 1))
+                    || !"C".equals(labels.get(start + 2))) {
+                continue;
+            }
+            int optionCount = start + 3 < labels.size() && "D".equals(labels.get(start + 3)) ? 4 : 3;
+            if (start + optionCount != labels.size()) continue;
+
+            int questionEnd = markers.get(start)[0];
+            String questionText = text.substring(0, questionEnd).trim();
+            if (questionText.isEmpty()) return;
+
+            ObjectNode inlineOptions = objectMapper.createObjectNode();
+            for (int offset = 0; offset < optionCount; offset++) {
+                int markerIndex = start + offset;
+                int optionStart = markers.get(markerIndex)[1];
+                int optionEnd = markerIndex + 1 < markers.size()
+                        ? markers.get(markerIndex + 1)[0] : text.length();
+                String optionText = text.substring(optionStart, optionEnd).trim();
+                if (optionText.isEmpty()) return;
+                inlineOptions.put(labels.get(markerIndex), optionText);
+            }
+
+            question.put(textField, questionText);
+            JsonNode currentOptions = question.path("options");
+            ObjectNode mergedOptions = currentOptions.isObject()
+                    ? (ObjectNode) currentOptions.deepCopy()
+                    : objectMapper.createObjectNode();
+            inlineOptions.fields().forEachRemaining(entry -> {
+                if (!mergedOptions.hasNonNull(entry.getKey())
+                        || mergedOptions.path(entry.getKey()).asText().isBlank()) {
+                    mergedOptions.set(entry.getKey(), entry.getValue().deepCopy());
+                }
+            });
+            if (!mergedOptions.isEmpty()) {
+                question.set("options", mergedOptions);
+            }
+            return;
+        }
+    }
+
+    private void normalizePronunciationQuestion(ObjectNode question, ObjectNode topic) {
+        JsonNode optionsNode = question.path("options");
+        if (!optionsNode.isObject() || optionsNode.isEmpty()) return;
+
+        ObjectNode options = (ObjectNode) optionsNode;
+        ObjectNode underlinedParts = question.path("underlinedParts").isObject()
+                ? (ObjectNode) question.path("underlinedParts").deepCopy()
+                : objectMapper.createObjectNode();
+
+        options.fields().forEachRemaining(entry -> {
+            if (!entry.getValue().isTextual()) return;
+            Matcher underlineMatcher = UNDERLINE_MARKER.matcher(entry.getValue().asText());
+            if (!underlineMatcher.find()) return;
+
+            String markedText = underlineMatcher.group(1) != null ? underlineMatcher.group(1) : underlineMatcher.group(2);
+            String plainText = underlineMatcher.replaceAll("$1$2").trim();
+            if (!markedText.isBlank()) {
+                underlinedParts.put(entry.getKey(), markedText.trim());
+                options.put(entry.getKey(), plainText);
+            }
+        });
+
+        String underliningSource = question.path("underliningSource").asText("");
+        if (!underlinedParts.isEmpty() && !underliningSource.equalsIgnoreCase("INFERRED")) {
+            question.set("underlinedParts", underlinedParts);
+            question.put("underliningSource",
+                    underliningSource.equalsIgnoreCase("MANUAL") ? "MANUAL" : "SOURCE");
+            return;
+        }
+
+        if (underliningSource.equalsIgnoreCase("MANUAL")
+                && question.path("underlinedParts").isObject()) {
+            return;
+        }
+
+        if (underliningSource.equalsIgnoreCase("INFERRED")) {
+            question.remove("underlinedParts");
+        }
+        Map<String, String> inferredParts = inferPronunciationParts(question, topic, options);
+        if (inferredParts.isEmpty()) {
+            if (isPronunciationQuestion(question, topic)) {
+                question.put("underliningSource", "NEEDS_REVIEW");
+            }
+            return;
+        }
+
+        ObjectNode inferred = objectMapper.createObjectNode();
+        inferredParts.forEach(inferred::put);
+        question.set("underlinedParts", inferred);
+        question.put("underliningSource", "INFERRED");
+    }
+
+    private Map<String, String> inferPronunciationParts(ObjectNode question, ObjectNode topic, ObjectNode options) {
+        JsonNode translation = question.path("translation");
+        String translationContext = translation.isObject()
+                ? String.join(" ", translation.path("questionVi").asText(""),
+                        translation.path("fullSentenceVi").asText(""))
+                : translation.asText("");
+        String context = String.join(" ",
+                question.path("question").asText(""),
+                question.path("questionText").asText(""),
+                question.path("signalInQuestion").asText(""),
+                question.path("solutionMethod").asText(""),
+                question.path("explanation").asText(""),
+                question.path("formulaApplied").asText(""),
+                translationContext,
+                topic.path("title").asText(""),
+                topic.path("titleVi").asText(""),
+                topic.path("category").asText(""));
+        String normalizedContext = context.toLowerCase(Locale.ROOT);
+        Map<String, String> inferred = new java.util.LinkedHashMap<>();
+        if (!isPronunciationQuestion(question, topic)) return inferred;
+        if (hasDuplicateOptionTexts(options)) return inferred;
+
+        if (normalizedContext.contains("-ed") || normalizedContext.matches("(?s).*\\+\\s*ed\\b.*")) {
+            addOptionSuffixes(options, inferred, "ed");
+        }
+        if (inferred.isEmpty() && (normalizedContext.contains("-es") || normalizedContext.contains("-s")
+                || normalizedContext.contains("đuôi") && normalizedContext.matches("(?s).*\\bs\\b.*"))) {
+            addOptionSuffixes(options, inferred, "e?s");
+        }
+        if (inferred.isEmpty() && (normalizedContext.contains("nguyên âm") || normalizedContext.contains("vowel")
+                || normalizedContext.contains("'ee'") || normalizedContext.contains("'ea'"))) {
+            options.fields().forEachRemaining(entry -> {
+                if (!entry.getValue().isTextual()) return;
+                Matcher vowelGroup = Pattern.compile("(?i)[aeiou]{1,3}")
+                        .matcher(entry.getValue().asText());
+                String lastGroup = null;
+                while (vowelGroup.find()) lastGroup = vowelGroup.group();
+                if (lastGroup != null && lastGroup.length() > 1) inferred.put(entry.getKey(), lastGroup);
+            });
+        }
+        if (inferred.isEmpty() && (normalizedContext.contains("/θ/") || normalizedContext.contains("/ð/"))) {
+            addOptionMatches(options, inferred, "(?i)th");
+        }
+        if (inferred.isEmpty() && (normalizedContext.contains("chữ 'h'") || normalizedContext.contains("chữ cái đầu 'h'")
+                || normalizedContext.contains("h câm"))) {
+            addOptionMatches(options, inferred, "(?i)^h");
+        }
+        if (inferred.isEmpty() && (normalizedContext.contains("chữ 'b'") || normalizedContext.contains("b câm")
+                || normalizedContext.contains("chữ cái 'b'"))) {
+            addOptionMatches(options, inferred, "(?i)b");
+        }
+        if (inferred.isEmpty() && (normalizedContext.contains("gh") || normalizedContext.contains("sh")
+                || normalizedContext.contains("ss"))) {
+            addOptionMatches(options, inferred, "(?i)(gh|sh|ss)");
+        }
+        return inferred;
+    }
+
+    private boolean isPronunciationQuestion(ObjectNode question, ObjectNode topic) {
+        String context = String.join(" ",
+                question.path("question").asText(""),
+                question.path("questionText").asText(""),
+                question.path("signalInQuestion").asText(""),
+                topic.path("title").asText(""),
+                topic.path("titleVi").asText(""),
+                topic.path("titleEn").asText(""),
+                topic.path("category").asText(""))
+                .toLowerCase(Locale.ROOT);
+        return context.contains("phát âm") || context.contains("pronunciation")
+                || context.contains("phonetic") || context.contains("gạch chân");
+    }
+
+    private boolean hasDuplicateOptionTexts(ObjectNode options) {
+        List<String> values = new ArrayList<>();
+        options.fields().forEachRemaining(entry -> {
+            if (entry.getValue().isTextual()) {
+                values.add(entry.getValue().asText().trim().toLowerCase(Locale.ROOT));
+            }
+        });
+        return values.size() != values.stream().distinct().count();
+    }
+
+    private void addOptionSuffixes(ObjectNode options, Map<String, String> result, String suffixPattern) {
+        Pattern pattern = Pattern.compile("(?i)(" + suffixPattern + ")$");
+        options.fields().forEachRemaining(entry -> {
+            if (!entry.getValue().isTextual()) return;
+            Matcher matcher = pattern.matcher(entry.getValue().asText());
+            if (matcher.find()) result.put(entry.getKey(), matcher.group(1));
+        });
+    }
+
+    private void addOptionMatches(ObjectNode options, Map<String, String> result, String expression) {
+        Pattern pattern = Pattern.compile(expression);
+        options.fields().forEachRemaining(entry -> {
+            if (!entry.getValue().isTextual()) return;
+            Matcher matcher = pattern.matcher(entry.getValue().asText());
+            if (matcher.find()) result.put(entry.getKey(), matcher.group());
+        });
     }
 
     private void copyGrammarTextAlias(JsonNode raw, ObjectNode out, String field, String alias,

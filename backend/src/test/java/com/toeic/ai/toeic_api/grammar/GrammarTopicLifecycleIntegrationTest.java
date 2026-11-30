@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 
 import org.junit.jupiter.api.AfterEach;
@@ -25,6 +26,7 @@ class GrammarTopicLifecycleIntegrationTest {
 
     @AfterEach
     void cleanUpFixtures() {
+        jdbc.update("DELETE FROM grammar_topics WHERE code LIKE 'FOPT-%'");
         jdbc.update("""
                 DELETE FROM grammar_topic_questions
                 WHERE topic_id LIKE 'lifecycle-%'
@@ -59,6 +61,118 @@ class GrammarTopicLifecycleIntegrationTest {
                         .isEqualTo(HttpStatus.BAD_REQUEST));
 
         assertThat(statusOf(topicId)).isEqualTo("DRAFT");
+    }
+
+    @Test
+    void allowsPublishingLeafTopicWithCompleteQuestionsWithoutSeparateRuleRecord() {
+        String topicId = createTopic("Complete topic without separate rule");
+        jdbc.update("""
+                UPDATE grammar_topics
+                SET status = 'DRAFT',
+                    questions = (
+                        SELECT jsonb_agg(jsonb_build_object(
+                            'id', 'publish-question-' || question_number,
+                            'part', 'Part 5',
+                            'questionText', 'Choose the correct answer for question ' || question_number || '.',
+                            'options', jsonb_build_object(
+                                'A', 'answer A', 'B', 'answer B', 'C', 'answer C', 'D', 'answer D'),
+                            'correctAnswer', 'A',
+                            'explanation', 'This explanation contains enough detail to explain the correct answer.'
+                        ) ORDER BY question_number)
+                        FROM generate_series(1, 10) AS questions(question_number)
+                    )
+                WHERE id = ?
+                """, topicId);
+
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM grammar_rule WHERE topic_id = ?",
+                Integer.class, topicId)).isZero();
+
+        grammarService.bulkUpdateStatus(List.of(topicId), "PUBLISHED");
+
+        assertThat(statusOf(topicId)).isEqualTo("PUBLISHED");
+    }
+
+    @Test
+    void allowsBulkReturningTopicToDraftEvenWhenQuestionContentIsInvalid() {
+        String topicId = createTopic("Draft with invalid question");
+        jdbc.update("""
+                UPDATE grammar_topics
+                SET questions = '[{"questionText":"   "}]'::jsonb
+                WHERE id = ?
+                """, topicId);
+
+        grammarService.bulkUpdateStatus(List.of(topicId), "DRAFT");
+
+        assertThat(statusOf(topicId)).isEqualTo("DRAFT");
+    }
+
+    @Test
+    void allowsReturningTopicToDraftThroughDedicatedOperationWhenQuestionContentIsInvalid() {
+        String topicId = createTopic("Dedicated draft with invalid question");
+        jdbc.update("""
+                UPDATE grammar_topics
+                SET questions = '[{"questionText":"   "}]'::jsonb
+                WHERE id = ?
+                """, topicId);
+
+        grammarService.returnTopicToDraft(topicId);
+
+        assertThat(statusOf(topicId)).isEqualTo("DRAFT");
+    }
+
+    @Test
+    void acceptsLegacyQuestionAndSolutionMethodFieldsWhenPublishing() {
+        String parentId = createTopic("Legacy question parent");
+        createTopic("Legacy question child", parentId);
+        jdbc.update("""
+                UPDATE grammar_topics
+                SET status = 'DRAFT',
+                    questions = '[{
+                        "question":"Choose the correct verb form.",
+                        "part":"Part 5",
+                        "options":{"A":"works","B":"work","C":"working","D":"worked"},
+                        "correctAnswer":"A",
+                        "solutionMethod":"The singular subject requires the present tense verb."
+                    }]'::jsonb
+                WHERE id = ?
+                """, parentId);
+
+        grammarService.bulkUpdateStatus(List.of(parentId), "PUBLISHED");
+
+        assertThat(statusOf(parentId)).isEqualTo("PUBLISHED");
+    }
+
+    @Test
+    void allowsCreatingTopicWithoutFormula() {
+        String suffix = UUID.randomUUID().toString().replace("-", "");
+        GrammarService.GrammarTopic topic = grammarService.createTopic(
+                new GrammarService.CreateGrammarTopicRequest(
+                        "FOPT-" + suffix.substring(0, 20),
+                        "Chủ điểm không cần công thức " + suffix,
+                        "Grammar topic without formula",
+                        null,
+                        null,
+                        "Part 5",
+                        "ALL",
+                        "DRAFT",
+                        "Tóm tắt chủ điểm.",
+                        "",
+                        null,
+                        null,
+                        "other",
+                        null,
+                        List.of("Part 5"),
+                        "MEDIUM",
+                        Map.of(),
+                        Map.of(),
+                        List.of(),
+                        List.of(),
+                        List.of(),
+                        List.of(),
+                        List.of(),
+                        null));
+
+        assertThat(topic.formula()).isEmpty();
     }
 
     @Test

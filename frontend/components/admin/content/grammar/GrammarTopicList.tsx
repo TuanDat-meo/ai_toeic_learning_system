@@ -138,7 +138,6 @@ export const GrammarTopicList: React.FC<GrammarTopicListProps> = ({
                     !(topic.titleVi || topic.title)?.trim(),
                     !(topic.titleEn || topic.englishTitle)?.trim(),
                     !topic.summary?.trim(),
-                    !topic.formula?.trim(),
                     !stats.hasExamples,
                     childCount === 0 && !stats.hasQuestions,
                   ].filter(Boolean).length;

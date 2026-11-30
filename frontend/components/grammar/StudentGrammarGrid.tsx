@@ -6,15 +6,16 @@ import {
   Search,
   AlertTriangle,
   Layers,
-  Sparkles,
   SlidersHorizontal,
   Bookmark,
   X,
   Target,
-  ArrowUpDown,
   BookOpen,
-  Play,
   RotateCcw,
+  ChevronDown,
+  CheckCircle2,
+  Gauge,
+  ArrowUpDown,
 } from "lucide-react";
 import { GrammarTopicItem } from "@/app/admin/content/grammar/types";
 import { StudentCardProgressAction } from "@/components/common/StudentCardProgressAction";
@@ -58,93 +59,97 @@ function StudentGrammarCardItem({
   }, [topic.targetScore]);
 
   return (
-    <div className="group relative flex flex-col justify-between rounded-2xl border border-slate-200/90 bg-white p-5 shadow-xs hover:border-blue-400 hover:shadow-md transition-all duration-200">
-      <div className="space-y-3">
+    <article className="group relative flex h-full min-w-0 flex-col justify-between rounded-2xl border border-slate-200/90 bg-white p-4 shadow-xs transition-all duration-200 hover:border-blue-400 hover:shadow-md sm:p-5">
+      <div className="min-w-0 space-y-3.5">
         {/* Card Top: Code, Part, Target Score, Bookmark */}
-        <div className="flex items-center justify-between gap-2">
-          <div className="flex items-center gap-1.5 flex-wrap">
-            <span className="font-mono text-xs font-bold text-slate-800 bg-slate-100 px-2.5 py-0.5 rounded-lg border border-slate-200">
+        <div className="flex items-start justify-between gap-2">
+          <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+            <span className="rounded-lg border border-slate-200 bg-slate-100 px-2.5 py-0.5 font-mono text-xs font-bold text-slate-800">
               {topic.code}
             </span>
-            <span className="px-2 py-0.5 rounded-md text-[10px] font-extrabold bg-blue-50 text-blue-700 border border-blue-100">
+            <span className="rounded-md border border-blue-100 bg-blue-50 px-2 py-0.5 text-[10px] font-extrabold text-blue-700">
               {topic.part || "Part 5-6"}
             </span>
             {scoreLabel && (
-              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-bold bg-amber-50 text-amber-800 border border-amber-200">
-                <Target className="w-2.5 h-2.5 text-amber-600" />
+              <span className="inline-flex items-center gap-1 rounded-md border border-amber-200 bg-amber-50 px-2 py-0.5 text-[10px] font-bold text-amber-800">
+                <Target className="h-2.5 w-2.5 shrink-0 text-amber-600" />
                 {scoreLabel}
               </span>
             )}
           </div>
 
-          <div className="flex items-center gap-1">
-            <button
-              type="button"
-              onClick={(e) => {
-                e.stopPropagation();
-                onToggleBookmark(topic.id, isBookmarked);
-              }}
-              title={isBookmarked ? "Đã lưu vào sổ tay (Nhấn để hủy)" : "Lưu vào sổ tay"}
-              className={`rounded-lg p-1.5 transition-colors cursor-pointer ${
-                isBookmarked
-                  ? "bg-amber-50 text-amber-600 hover:bg-amber-100"
-                  : "text-slate-400 hover:bg-slate-100 hover:text-slate-600"
-              }`}
-            >
-              <Bookmark className={`w-4 h-4 ${isBookmarked ? "fill-amber-500 text-amber-500" : ""}`} />
-            </button>
-          </div>
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              onToggleBookmark(topic.id, isBookmarked);
+            }}
+            title={isBookmarked ? "Đã lưu vào sổ tay (Nhấn để hủy)" : "Lưu vào sổ tay"}
+            aria-label={isBookmarked ? "Hủy lưu vào sổ tay" : "Lưu vào sổ tay"}
+            className={`shrink-0 cursor-pointer rounded-lg p-1.5 transition-colors ${
+              isBookmarked
+                ? "bg-amber-50 text-amber-600 hover:bg-amber-100"
+                : "text-slate-400 hover:bg-slate-100 hover:text-slate-600"
+            }`}
+          >
+            <Bookmark className={`h-4 w-4 ${isBookmarked ? "fill-amber-500 text-amber-500" : ""}`} />
+          </button>
         </div>
 
         {/* Title & Info */}
-        <div>
-          <h4
+        <div className="min-w-0">
+          <h3
             onClick={() => onOpenTheory(topic)}
-            className="text-base font-bold text-slate-900 leading-snug line-clamp-1 group-hover:text-blue-600 transition-colors cursor-pointer"
+            className="line-clamp-2 cursor-pointer text-base font-bold leading-snug text-slate-900 transition-colors group-hover:text-blue-600 sm:text-lg"
           >
             {topic.titleVi || topic.title}
-          </h4>
-          <p className="text-xs text-slate-400 italic mt-0.5 line-clamp-1">
+          </h3>
+          <p className="mt-1 line-clamp-1 text-xs italic text-slate-500 sm:text-sm">
             {topic.titleEn || topic.englishTitle || "TOEIC Grammar Topic"}
           </p>
 
-          <div className="mt-2 flex flex-wrap items-center gap-1.5">
-            {topic.learningStatus && (
-              <span className="inline-flex rounded-full border border-slate-200 bg-slate-50 px-2 py-0.5 text-[10px] font-bold text-slate-700">
-                {topic.learningStatus}
-              </span>
-            )}
-            {(topic.dueCount ?? 0) > 0 && (
-              <span className="inline-flex rounded-full border border-amber-200 bg-amber-50 px-2 py-0.5 text-[10px] font-bold text-amber-700">
-                {topic.dueCount} câu đến hạn
-              </span>
-            )}
-          </div>
+          {(topic.learningStatus || (topic.dueCount ?? 0) > 0) && (
+            <div className="mt-2.5 flex flex-wrap items-center gap-1.5">
+              {topic.learningStatus && (
+                <span className="inline-flex rounded-full border border-slate-200 bg-slate-50 px-2.5 py-0.5 text-[11px] font-bold text-slate-700">
+                  {topic.learningStatus}
+                </span>
+              )}
+              {(topic.dueCount ?? 0) > 0 && (
+                <span className="inline-flex rounded-full border border-amber-200 bg-amber-50 px-2.5 py-0.5 text-[11px] font-bold text-amber-700">
+                  {topic.dueCount} câu đến hạn
+                </span>
+              )}
+            </div>
+          )}
 
           {topic.lockedSoft && topic.prerequisiteNames?.length ? (
-            <p className="mt-2 text-[10px] font-semibold text-amber-700 bg-amber-50/80 rounded-md p-1.5 border border-amber-200">
+            <p className="mt-2.5 rounded-lg border border-amber-200 bg-amber-50/80 p-2 text-xs font-semibold leading-relaxed text-amber-700">
               💡 Khuyên học trước: {topic.prerequisiteNames.join(", ")}
             </p>
           ) : null}
         </div>
+      </div>
 
+      {/* Card Footer: Metrics, Progress & Actions */}
+      <div className="mt-4 space-y-3 border-t border-slate-100 pt-3">
         {/* Badges / Metrics */}
-        <div className="flex items-center gap-3 text-xs text-slate-500 pt-1">
-          <span className="flex items-center gap-1">
-            <Layers className="w-3.5 h-3.5 text-blue-600" />
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 text-xs text-slate-600 sm:text-sm">
+          <span className="flex items-center gap-1.5 font-medium">
+            <Layers className="h-3.5 w-3.5 shrink-0 text-blue-600 sm:h-4 sm:w-4" />
             {totalQ} câu bài tập
           </span>
-          <span className="flex items-center gap-1">
-            <AlertTriangle className="w-3.5 h-3.5 text-amber-500" />
+          <span className="flex items-center gap-1.5 font-medium">
+            <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-amber-500 sm:h-4 sm:w-4" />
             {trapsCount} bẫy đề thi
           </span>
         </div>
 
         {/* Progress Bar */}
         <div className="space-y-1">
-          <div className="flex justify-between text-[11px] text-slate-500 font-medium">
+          <div className="flex justify-between gap-2 text-xs font-medium text-slate-500">
             <span>Tiến độ</span>
-            <span>
+            <span className="font-semibold text-slate-700">
               {completedQ}/{totalQ} câu ({progressPercent}%)
             </span>
           </div>
@@ -163,22 +168,20 @@ function StudentGrammarCardItem({
         </div>
 
         {/* Action Controls */}
-        <div className="pt-2">
-          <StudentCardProgressAction
-            progressKey={`grammar-${topic.id}`}
-            totalQuestions={totalQ}
-            savedCount={topic.savedCount ?? (isBookmarked ? 1 : 0)}
-            completedCount={completedQ}
-            wrongCountOverride={topic.wrongCount ?? 0}
-            actionLabel={completedQ > 0 ? "Tiếp tục" : "Luyện tập"}
-            onStart={(nextIdx) => onStartQuiz(topic, nextIdx, false)}
-            onRedoWrong={() => onStartQuiz(topic, 0, true)}
-            onOpenTheory={() => onOpenTheory(topic)}
-            onOpenSaved={() => router.push(`/grammar/notebook?topicId=${encodeURIComponent(topic.id)}`)}
-          />
-        </div>
+        <StudentCardProgressAction
+          progressKey={`grammar-${topic.id}`}
+          totalQuestions={totalQ}
+          savedCount={topic.savedCount ?? (isBookmarked ? 1 : 0)}
+          completedCount={completedQ}
+          wrongCountOverride={topic.wrongCount ?? 0}
+          actionLabel={completedQ > 0 ? "Tiếp tục" : "Luyện tập"}
+          onStart={(nextIdx) => onStartQuiz(topic, nextIdx, false)}
+          onRedoWrong={() => onStartQuiz(topic, 0, true)}
+          onOpenTheory={() => onOpenTheory(topic)}
+          onOpenSaved={() => router.push(`/grammar/notebook?topicId=${encodeURIComponent(topic.id)}`)}
+        />
       </div>
-    </div>
+    </article>
   );
 }
 
@@ -252,12 +255,16 @@ export const StudentGrammarGrid: React.FC<StudentGrammarGridProps> = ({
     };
   }, [topics]);
 
+  const advancedFilterCount = [
+    filterStatus !== "ALL",
+    filterDifficulty !== "ALL",
+    filterScore !== "ALL",
+    sortMode !== "DEFAULT",
+  ].filter(Boolean).length;
+
   const hasActiveFilters =
     filterPart !== "ALL" ||
-    filterStatus !== "ALL" ||
-    filterDifficulty !== "ALL" ||
-    filterScore !== "ALL" ||
-    sortMode !== "DEFAULT" ||
+    advancedFilterCount > 0 ||
     searchQuery.trim().length > 0;
 
   const resetFilters = () => {
@@ -322,153 +329,263 @@ export const StudentGrammarGrid: React.FC<StudentGrammarGridProps> = ({
   }, [topics, searchQuery, serverTopicIds, filterPart, filterStatus, filterDifficulty, filterScore, sortMode]);
 
   return (
-    <div className="space-y-5">
+    <div className="min-w-0 space-y-4 sm:space-y-5">
       {/* Search & Filter Toolbar */}
-      <div className="flex flex-col gap-3 rounded-2xl border border-slate-200/90 bg-white p-4 shadow-xs">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+      <section className="flex min-w-0 flex-col gap-3.5 rounded-2xl border border-slate-200/80 bg-white p-3.5 shadow-sm sm:p-5">
+        <div className="flex min-w-0 flex-col gap-3 xl:flex-row xl:items-center xl:justify-between">
           {/* Search Input */}
-          <div className="relative flex-1 sm:max-w-md">
-            <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
+          <div className="relative w-full min-w-0 xl:max-w-md xl:flex-1">
+            <Search className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
             <input
               type="text"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
               placeholder="Tìm theo tên chuyên đề, công thức, mã..."
-              className="w-full pl-10 pr-9 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs focus:bg-white focus:outline-hidden focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 transition"
+              className="min-h-11 w-full rounded-xl border border-slate-200/90 bg-slate-50/80 py-2.5 pl-10 pr-10 text-sm text-slate-800 transition placeholder:text-slate-400 hover:border-slate-300 focus:border-blue-500 focus:bg-white focus:outline-hidden focus:ring-4 focus:ring-blue-500/10"
             />
             {searchQuery && (
               <button
                 type="button"
                 onClick={() => setSearchQuery("")}
-                className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600"
+                aria-label="Xóa từ khóa tìm kiếm"
+                className="absolute right-2.5 top-1/2 -translate-y-1/2 cursor-pointer rounded-full p-1 text-slate-400 transition hover:bg-slate-200/70 hover:text-slate-700"
               >
-                <X className="w-3.5 h-3.5" />
+                <X className="h-3.5 w-3.5" />
               </button>
             )}
           </div>
 
-          {/* Part Chips & Filter Drawer Toggle */}
-          <div className="flex items-center gap-2 overflow-x-auto pb-1 sm:pb-0 scrollbar-none">
-            {(["ALL", "Part 5", "Part 6", "Part 7"] as const).map((part) => {
-              const count = partCounts[part] || 0;
-              const isActive = filterPart === part;
-              return (
-                <button
-                  key={part}
-                  type="button"
-                  onClick={() => setFilterPart(part)}
-                  className={`px-3 py-1.5 rounded-xl text-xs font-bold transition flex items-center gap-1.5 cursor-pointer shrink-0 ${
-                    isActive
-                      ? "bg-blue-600 text-white shadow-xs"
-                      : "bg-slate-100 text-slate-600 hover:bg-slate-200 hover:text-slate-900"
-                  }`}
-                >
-                  <span>{part === "ALL" ? "Tất cả Part" : part}</span>
-                  <span
-                    className={`text-[10px] px-1.5 py-0.2 rounded-full font-mono ${
-                      isActive ? "bg-blue-500/50 text-white" : "bg-slate-200 text-slate-600"
+          {/* Segmented Part Tabs & Filter Drawer Toggle */}
+          <div className="flex min-w-0 flex-col gap-2.5 sm:flex-row sm:items-center sm:justify-between xl:justify-end">
+            <div
+              role="group"
+              aria-label="Lọc theo Part TOEIC"
+              className="grid grid-cols-2 gap-1 rounded-xl border border-slate-200/70 bg-slate-100/90 p-1 sm:flex sm:items-center"
+            >
+              {(["ALL", "Part 5", "Part 6", "Part 7"] as const).map((part) => {
+                const count = partCounts[part] || 0;
+                const isActive = filterPart === part;
+                return (
+                  <button
+                    key={part}
+                    type="button"
+                    onClick={() => setFilterPart(part)}
+                    className={`flex min-h-9 min-w-0 cursor-pointer items-center justify-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-bold transition-all sm:px-3 ${
+                      isActive
+                        ? "bg-white text-blue-700 shadow-xs ring-1 ring-slate-200/80"
+                        : "text-slate-600 hover:bg-white/60 hover:text-slate-900"
                     }`}
                   >
-                    {count}
-                  </span>
-                </button>
-              );
-            })}
+                    <span className="truncate">{part === "ALL" ? "Tất cả" : part}</span>
+                    <span
+                      className={`rounded-full px-1.5 py-0.2 font-mono text-[10px] font-extrabold ${
+                        isActive ? "bg-blue-50 text-blue-700" : "bg-slate-200/80 text-slate-600"
+                      }`}
+                    >
+                      {count}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
 
             <button
               type="button"
               onClick={() => setShowFilters((prev) => !prev)}
-              className={`shrink-0 flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-bold transition cursor-pointer ${
-                showFilters
-                  ? "border-blue-500 bg-blue-50 text-blue-700"
-                  : "border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100"
+              aria-expanded={showFilters}
+              className={`flex min-h-11 shrink-0 cursor-pointer items-center justify-center gap-2 rounded-xl border px-3.5 py-2 text-xs font-bold transition-all ${
+                showFilters || advancedFilterCount > 0
+                  ? "border-blue-300 bg-blue-50/90 text-blue-700 shadow-2xs hover:bg-blue-100/70"
+                  : "border-slate-200/90 bg-white text-slate-700 shadow-2xs hover:border-slate-300 hover:bg-slate-50"
               }`}
             >
-              <SlidersHorizontal className="h-3.5 w-3.5" />
-              Bộ lọc nâng cao
+              <SlidersHorizontal className="h-3.5 w-3.5 shrink-0" />
+              <span>Bộ lọc</span>
+              {advancedFilterCount > 0 && (
+                <span className="flex h-4 min-w-4 items-center justify-center rounded-full bg-blue-600 px-1 font-mono text-[10px] font-extrabold text-white">
+                  {advancedFilterCount}
+                </span>
+              )}
+              <ChevronDown
+                className={`h-3.5 w-3.5 shrink-0 transition-transform duration-200 ${
+                  showFilters ? "rotate-180" : ""
+                }`}
+              />
             </button>
           </div>
         </div>
 
-        {/* Collapsible Advanced Filters Drawer */}
+        {/* Collapsible Advanced Filters Panel */}
         {showFilters && (
-          <div className="grid gap-2.5 pt-3 border-t border-slate-100 sm:grid-cols-2 lg:grid-cols-4 animate-in fade-in duration-150">
-            <div>
-              <label className="text-[11px] font-bold text-slate-500 block mb-1">Trạng thái học</label>
-              <select
-                value={filterStatus}
-                onChange={(e) => setFilterStatus(e.target.value)}
-                className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs focus:bg-white focus:outline-hidden focus:ring-1 focus:ring-blue-500"
-              >
-                <option value="ALL">Tất cả trạng thái</option>
-                <option value="CHƯA HỌC">Chưa học</option>
-                <option value="ĐANG HỌC">Đang học</option>
-                <option value="CẦN ÔN LẠI">Cần ôn lại</option>
-                <option value="ĐÃ ĐẠT">Đã đạt</option>
-                <option value="ĐÃ GHI NHỚ">Đã ghi nhớ</option>
-              </select>
+          <div className="grid gap-3 rounded-xl border border-slate-200/80 bg-slate-50/70 p-3.5 animate-in fade-in duration-150 sm:grid-cols-2 lg:grid-cols-4 sm:p-4">
+            <div className="space-y-1.5">
+              <label className="flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wide text-slate-500">
+                <CheckCircle2 className="h-3.5 w-3.5 text-blue-600" />
+                Trạng thái học
+              </label>
+              <div className="relative">
+                <select
+                  value={filterStatus}
+                  onChange={(e) => setFilterStatus(e.target.value)}
+                  className="min-h-10 w-full cursor-pointer appearance-none rounded-xl border border-slate-200 bg-white py-2 pl-3 pr-9 text-xs font-semibold text-slate-700 shadow-2xs transition hover:border-slate-300 focus:border-blue-500 focus:outline-hidden focus:ring-4 focus:ring-blue-500/10"
+                >
+                  <option value="ALL">Tất cả trạng thái</option>
+                  <option value="CHƯA HỌC">Chưa học</option>
+                  <option value="ĐANG HỌC">Đang học</option>
+                  <option value="CẦN ÔN LẠI">Cần ôn lại</option>
+                  <option value="ĐÃ ĐẠT">Đã đạt</option>
+                  <option value="ĐÃ GHI NHỚ">Đã ghi nhớ</option>
+                </select>
+                <ChevronDown className="pointer-events-none absolute right-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
+              </div>
             </div>
 
-            <div>
-              <label className="text-[11px] font-bold text-slate-500 block mb-1">Mục tiêu điểm (Target)</label>
-              <select
-                value={filterScore}
-                onChange={(e) => setFilterScore(e.target.value)}
-                className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs focus:bg-white focus:outline-hidden focus:ring-1 focus:ring-blue-500"
-              >
-                <option value="ALL">Mọi mục tiêu điểm</option>
-                <option value="350_500">Nền tảng (350–500)</option>
-                <option value="500_750">Trung cấp (500–750)</option>
-                <option value="750_PLUS">Nâng cao (750+)</option>
-              </select>
+            <div className="space-y-1.5">
+              <label className="flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wide text-slate-500">
+                <Target className="h-3.5 w-3.5 text-amber-600" />
+                Mục tiêu điểm
+              </label>
+              <div className="relative">
+                <select
+                  value={filterScore}
+                  onChange={(e) => setFilterScore(e.target.value)}
+                  className="min-h-10 w-full cursor-pointer appearance-none rounded-xl border border-slate-200 bg-white py-2 pl-3 pr-9 text-xs font-semibold text-slate-700 shadow-2xs transition hover:border-slate-300 focus:border-blue-500 focus:outline-hidden focus:ring-4 focus:ring-blue-500/10"
+                >
+                  <option value="ALL">Mọi mục tiêu điểm</option>
+                  <option value="350_500">Nền tảng (350–500)</option>
+                  <option value="500_750">Trung cấp (500–750)</option>
+                  <option value="750_PLUS">Nâng cao (750+)</option>
+                </select>
+                <ChevronDown className="pointer-events-none absolute right-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
+              </div>
             </div>
 
-            <div>
-              <label className="text-[11px] font-bold text-slate-500 block mb-1">Độ khó</label>
-              <select
-                value={filterDifficulty}
-                onChange={(e) => setFilterDifficulty(e.target.value)}
-                className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs focus:bg-white focus:outline-hidden focus:ring-1 focus:ring-blue-500"
-              >
-                <option value="ALL">Mọi độ khó</option>
-                <option value="EASY">Dễ (Basic)</option>
-                <option value="MEDIUM">Trung bình</option>
-                <option value="HARD">Khó (Advanced)</option>
-              </select>
+            <div className="space-y-1.5">
+              <label className="flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wide text-slate-500">
+                <Gauge className="h-3.5 w-3.5 text-emerald-600" />
+                Độ khó
+              </label>
+              <div className="relative">
+                <select
+                  value={filterDifficulty}
+                  onChange={(e) => setFilterDifficulty(e.target.value)}
+                  className="min-h-10 w-full cursor-pointer appearance-none rounded-xl border border-slate-200 bg-white py-2 pl-3 pr-9 text-xs font-semibold text-slate-700 shadow-2xs transition hover:border-slate-300 focus:border-blue-500 focus:outline-hidden focus:ring-4 focus:ring-blue-500/10"
+                >
+                  <option value="ALL">Mọi độ khó</option>
+                  <option value="EASY">Dễ (Basic)</option>
+                  <option value="MEDIUM">Trung bình</option>
+                  <option value="HARD">Khó (Advanced)</option>
+                </select>
+                <ChevronDown className="pointer-events-none absolute right-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
+              </div>
             </div>
 
-            <div>
-              <label className="text-[11px] font-bold text-slate-500 block mb-1">Sắp xếp</label>
-              <select
-                value={sortMode}
-                onChange={(e) => setSortMode(e.target.value)}
-                className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs focus:bg-white focus:outline-hidden focus:ring-1 focus:ring-blue-500"
-              >
-                <option value="DEFAULT">Thứ tự mặc định</option>
-                <option value="PRIORITY">Cần ôn gấp (SRS cao nhất)</option>
-                <option value="NEW">Mới thêm gần đây</option>
-              </select>
+            <div className="space-y-1.5">
+              <label className="flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wide text-slate-500">
+                <ArrowUpDown className="h-3.5 w-3.5 text-violet-600" />
+                Sắp xếp
+              </label>
+              <div className="relative">
+                <select
+                  value={sortMode}
+                  onChange={(e) => setSortMode(e.target.value)}
+                  className="min-h-10 w-full cursor-pointer appearance-none rounded-xl border border-slate-200 bg-white py-2 pl-3 pr-9 text-xs font-semibold text-slate-700 shadow-2xs transition hover:border-slate-300 focus:border-blue-500 focus:outline-hidden focus:ring-4 focus:ring-blue-500/10"
+                >
+                  <option value="DEFAULT">Thứ tự mặc định</option>
+                  <option value="PRIORITY">Cần ôn gấp (SRS cao nhất)</option>
+                  <option value="NEW">Mới thêm gần đây</option>
+                </select>
+                <ChevronDown className="pointer-events-none absolute right-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
+              </div>
             </div>
           </div>
         )}
 
-        {/* Filter Summary & Result Count */}
-        <div className="flex flex-wrap items-center justify-between gap-2 pt-1 text-xs text-slate-500">
-          <span>
-            Hiển thị <strong className="text-slate-800">{filteredTopics.length}</strong> / {topics.length} chuyên đề
-          </span>
+        {/* Filter Summary, Active Chips & Result Count */}
+        <div className="flex flex-wrap items-center justify-between gap-2.5 border-t border-slate-100 pt-3 text-xs sm:text-sm">
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="text-slate-500">
+              Hiển thị{" "}
+              <strong className="font-extrabold text-slate-900">{filteredTopics.length}</strong> /{" "}
+              {topics.length} chuyên đề
+            </span>
+
+            {filterPart !== "ALL" && (
+              <button
+                type="button"
+                onClick={() => setFilterPart("ALL")}
+                className="inline-flex cursor-pointer items-center gap-1 rounded-full border border-blue-200 bg-blue-50 px-2.5 py-0.5 text-[11px] font-bold text-blue-700 transition hover:bg-blue-100"
+              >
+                <span>{filterPart}</span>
+                <X className="h-3 w-3" />
+              </button>
+            )}
+            {filterStatus !== "ALL" && (
+              <button
+                type="button"
+                onClick={() => setFilterStatus("ALL")}
+                className="inline-flex cursor-pointer items-center gap-1 rounded-full border border-slate-200 bg-slate-100 px-2.5 py-0.5 text-[11px] font-bold text-slate-700 transition hover:bg-slate-200"
+              >
+                <span>{filterStatus}</span>
+                <X className="h-3 w-3" />
+              </button>
+            )}
+            {filterScore !== "ALL" && (
+              <button
+                type="button"
+                onClick={() => setFilterScore("ALL")}
+                className="inline-flex cursor-pointer items-center gap-1 rounded-full border border-amber-200 bg-amber-50 px-2.5 py-0.5 text-[11px] font-bold text-amber-800 transition hover:bg-amber-100"
+              >
+                <span>
+                  {filterScore === "350_500"
+                    ? "Target 350–500"
+                    : filterScore === "500_750"
+                    ? "Target 500–750"
+                    : "Target 750+"}
+                </span>
+                <X className="h-3 w-3" />
+              </button>
+            )}
+            {filterDifficulty !== "ALL" && (
+              <button
+                type="button"
+                onClick={() => setFilterDifficulty("ALL")}
+                className="inline-flex cursor-pointer items-center gap-1 rounded-full border border-emerald-200 bg-emerald-50 px-2.5 py-0.5 text-[11px] font-bold text-emerald-700 transition hover:bg-emerald-100"
+              >
+                <span>
+                  {filterDifficulty === "EASY"
+                    ? "Dễ"
+                    : filterDifficulty === "MEDIUM"
+                    ? "Trung bình"
+                    : "Khó"}
+                </span>
+                <X className="h-3 w-3" />
+              </button>
+            )}
+            {sortMode !== "DEFAULT" && (
+              <button
+                type="button"
+                onClick={() => setSortMode("DEFAULT")}
+                className="inline-flex cursor-pointer items-center gap-1 rounded-full border border-violet-200 bg-violet-50 px-2.5 py-0.5 text-[11px] font-bold text-violet-700 transition hover:bg-violet-100"
+              >
+                <span>{sortMode === "PRIORITY" ? "Cần ôn gấp" : "Mới nhất"}</span>
+                <X className="h-3 w-3" />
+              </button>
+            )}
+          </div>
+
           {hasActiveFilters && (
             <button
               type="button"
               onClick={resetFilters}
-              className="inline-flex items-center gap-1 font-bold text-blue-600 hover:text-blue-800 cursor-pointer"
+              className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg px-2.5 py-1 text-xs font-bold text-blue-600 transition hover:bg-blue-50 hover:text-blue-700"
             >
-              <RotateCcw className="w-3.5 h-3.5" />
-              Đặt lại bộ lọc
+              <RotateCcw className="h-3.5 w-3.5" />
+              <span>Đặt lại bộ lọc</span>
             </button>
           )}
         </div>
-      </div>
+      </section>
 
       {searchError && (
         <div role="status" className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-xs text-amber-800">
@@ -495,7 +612,7 @@ export const StudentGrammarGrid: React.FC<StudentGrammarGridProps> = ({
           )}
         </div>
       ) : (
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5">
+        <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3 lg:gap-5">
           {filteredTopics.map((topic) => (
             <StudentGrammarCardItem
               key={topic.id}

@@ -1,4 +1,4 @@
-import { apiRequest, writeAuthRequest } from './client';
+import { ApiRequestError, apiRequest, writeAuthRequest } from './client';
 import { normalizeVocabularyLevel, type VocabularyRelatedForm, type VocabularySense, type VocabularyTestSet, type WordItem } from '@/app/admin/content/vocabulary/types';
 import type { ContentStatus } from '@/lib/types/domain';
 import { normalizeVocabularyPartOfSpeech } from '@/lib/vocabulary-part-of-speech';
@@ -298,6 +298,33 @@ export async function getAdminVocabularySets(category?: string): Promise<Vocabul
   const query = category && category !== 'all' ? `?category=${encodeURIComponent(category)}` : '';
   const list = await apiRequest<RawVocabularyTestSet[]>(`/api/admin/vocabulary/sets${query}`);
   return Array.isArray(list) ? list.map(mapSet) : [];
+}
+
+export async function getAdminVocabularySetSummaries(category?: string): Promise<VocabularyTestSet[]> {
+  const query = category && category !== 'all' ? `?category=${encodeURIComponent(category)}` : '';
+  let list: RawVocabularyTestSet[];
+  try {
+    list = await apiRequest<RawVocabularyTestSet[]>(`/api/admin/vocabulary/sets/summary${query}`);
+  } catch (error) {
+    if (!(error instanceof ApiRequestError) || ![404, 405].includes(error.status)) throw error;
+    return getAdminVocabularySets(category);
+  }
+  return Array.isArray(list) ? list.map(mapSet) : [];
+}
+
+export async function getAdminVocabularySet(setId: string): Promise<VocabularyTestSet> {
+  try {
+    const data = await apiRequest<RawVocabularyTestSet>(
+      `/api/admin/vocabulary/sets/${encodeURIComponent(setId)}`,
+    );
+    return mapSet(data);
+  } catch (error) {
+    if (!(error instanceof ApiRequestError) || ![404, 405].includes(error.status)) throw error;
+    const sets = await getAdminVocabularySets();
+    const set = sets.find((item) => item.id === setId);
+    if (!set) throw new Error(`Không tìm thấy bộ từ vựng: ${setId}`);
+    return set;
+  }
 }
 
 export async function getVocabularySet(setId: string): Promise<VocabularyTestSet> {

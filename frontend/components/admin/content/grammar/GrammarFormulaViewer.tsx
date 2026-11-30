@@ -15,8 +15,9 @@ import {
   ArrowRight,
   Lightbulb,
   FileText,
+  Pencil,
 } from "lucide-react";
-import type { GrammarExampleAnnotation } from "@/app/admin/content/grammar/types";
+import type { GrammarExampleAnnotation, GrammarQuestionItem } from "@/app/admin/content/grammar/types";
 import { AnnotatedGrammarSentence } from "./GrammarExampleAnnotations";
 
 // ==========================================
@@ -73,6 +74,24 @@ export const FormattedText: React.FC<{ text: string; className?: string }> = ({
         return <span key={idx}>{part}</span>;
       })}
     </span>
+  );
+};
+
+const UnderlinedFormattedText: React.FC<{ text: string; underlinedPart?: string }> = ({
+  text,
+  underlinedPart,
+}) => {
+  const start = underlinedPart ? text.toLocaleLowerCase().indexOf(underlinedPart.toLocaleLowerCase()) : -1;
+  if (start < 0 || !underlinedPart) return <FormattedText text={text} />;
+  const end = start + underlinedPart.length;
+  return (
+    <>
+      <FormattedText text={text.slice(0, start)} />
+      <u className="decoration-2 underline-offset-2 decoration-blue-700">
+        <FormattedText text={text.slice(start, end)} />
+      </u>
+      <FormattedText text={text.slice(end)} />
+    </>
   );
 };
 
@@ -1150,20 +1169,9 @@ export const GrammarExamplesViewer: React.FC<{
 };
 
 export const GrammarQuestionsViewer: React.FC<{
-  questions: Array<{
-    id?: string | number;
-    questionText?: string;
-    question?: string;
-    options?: Record<string, string>;
-    correctAnswer?: string;
-    explanation?: string;
-    solutionMethod?: string;
-    trapNote?: string;
-    translation?: string | { questionVi?: string; fullSentenceVi?: string };
-    difficulty?: string;
-    level?: string;
-  }>;
-}> = ({ questions }) => {
+  questions: GrammarQuestionItem[];
+  onEditQuestion?: (question: GrammarQuestionItem) => void;
+}> = ({ questions, onEditQuestion }) => {
   if (!questions.length) {
     return (
       <div className="rounded-2xl border border-slate-200 bg-slate-50 p-8 text-center text-xs text-slate-500">
@@ -1176,11 +1184,11 @@ export const GrammarQuestionsViewer: React.FC<{
     <div className="space-y-3 font-sans">
       {questions.map((question, index) => {
         const correctAnswer = (question.correctAnswer || "").trim().toUpperCase();
-        const questionText = question.questionText || question.question || "";
-        const explanation = question.explanation || question.solutionMethod || "";
+        const questionText = question.questionText;
+        const explanation = question.explanation;
         const translation = typeof question.translation === "string"
           ? question.translation
-          : question.translation?.fullSentenceVi || question.translation?.questionVi || "";
+          : "";
 
         return (
           <article
@@ -1189,12 +1197,39 @@ export const GrammarQuestionsViewer: React.FC<{
           >
             <div className="flex flex-wrap items-center justify-between gap-2">
               <span className="rounded-md bg-blue-100 px-2 py-0.5 text-[11px] font-black text-blue-800">CÂU HỎI #{index + 1}</span>
-              {question.difficulty || question.level ? (
-                <span className="text-[11px] font-medium text-slate-500">{question.difficulty || question.level}</span>
-              ) : null}
+              <div className="ml-auto flex flex-wrap items-center gap-2">
+                {question.part ? (
+                  <span className="rounded-md bg-slate-100 px-2 py-0.5 text-[11px] font-semibold text-slate-600">
+                    {question.part}
+                  </span>
+                ) : null}
+                {question.difficulty ? (
+                  <span className="text-[11px] font-medium text-slate-500">{question.difficulty}</span>
+                ) : null}
+              </div>
               <span className="rounded-lg border border-emerald-100 bg-emerald-50 px-2 py-0.5 text-xs font-black text-emerald-700">
                 Đáp án đúng: {question.correctAnswer}
               </span>
+              {question.underliningSource === "INFERRED" ? (
+                <span className="rounded-lg border border-amber-200 bg-amber-50 px-2 py-0.5 text-[11px] font-semibold text-amber-800">
+                  Tự nhận diện · cần rà soát
+                </span>
+              ) : question.underliningSource === "NEEDS_REVIEW" ? (
+                <span className="rounded-lg border border-amber-200 bg-amber-50 px-2 py-0.5 text-[11px] font-semibold text-amber-800">
+                  Chưa xác định phần gạch chân
+                </span>
+              ) : null}
+              {onEditQuestion ? (
+                <button
+                  type="button"
+                  onClick={() => onEditQuestion(question)}
+                  className="inline-flex min-h-9 items-center gap-1.5 rounded-lg border border-blue-200 px-2.5 py-1.5 text-xs font-semibold text-blue-700 transition hover:bg-blue-50"
+                  aria-label={`Chỉnh sửa câu hỏi ${index + 1}`}
+                >
+                  <Pencil className="h-3.5 w-3.5" />
+                  Sửa câu hỏi
+                </button>
+              ) : null}
             </div>
 
             <p className="text-xs font-bold leading-relaxed text-slate-900 sm:text-sm">
@@ -1221,7 +1256,12 @@ export const GrammarQuestionsViewer: React.FC<{
                     >
                       {optionKey}
                     </span>
-                    <span>{optionValue}</span>
+                    <span>
+                      <UnderlinedFormattedText
+                        text={String(optionValue)}
+                        underlinedPart={question.underlinedParts?.[optionKey]}
+                      />
+                    </span>
                     {isCorrect ? <CheckCircle2 className="ml-auto h-4 w-4 shrink-0 text-emerald-600" /> : null}
                   </div>
                 );

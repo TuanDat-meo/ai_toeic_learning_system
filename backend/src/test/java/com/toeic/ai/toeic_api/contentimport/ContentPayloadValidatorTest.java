@@ -39,6 +39,26 @@ class ContentPayloadValidatorTest {
     }
 
     @Test
+    void reportsOverlongTitleButReturnsDatabaseSafeTitle() throws Exception {
+        String title = "T".repeat(499) + "😀x";
+        var raw = new ObjectMapper().createObjectNode()
+                .put("title", title)
+                .put("rule", "A validation rule");
+
+        var result = validator.validate(ContentType.GRAMMAR, raw);
+
+        assertThat(result.errors()).contains("Tiêu đề không được vượt quá 500 ký tự.");
+        assertThat(result.title().codePointCount(0, result.title().length())).isEqualTo(500);
+        assertThat(result.title()).doesNotEndWith("\uD83D");
+
+        var supplementaryTitle = validator.validate(
+                ContentType.GRAMMAR,
+                new ObjectMapper().createObjectNode().put("title", "😀".repeat(300)).put("rule", "A rule"));
+        assertThat(supplementaryTitle.errors()).doesNotContain("Tiêu đề không được vượt quá 500 ký tự.");
+        assertThat(supplementaryTitle.title().codePointCount(0, supplementaryTitle.title().length())).isEqualTo(300);
+    }
+
+    @Test
     void normalizesVocabularyAndItsArrayFields() throws Exception {
         var raw = new ObjectMapper().readTree("""
                 {
@@ -61,6 +81,24 @@ class ContentPayloadValidatorTest {
     }
 
     @Test
+    void acceptsVocabularyAudioReferencesThatAreNotHttpUrls() throws Exception {
+        var raw = new ObjectMapper().readTree("""
+                {
+                  "word": "schedule",
+                  "meaning": "lịch trình",
+                  "audioUrl": "generated-audio/schedule/pronunciation.wav"
+                }
+                """);
+
+        var result = validator.validate(ContentType.VOCABULARY, raw);
+
+        assertThat(result.valid()).isTrue();
+        assertThat(result.errors()).noneMatch(error -> error.contains("audioUrl"));
+        assertThat(result.normalizedData().path("audioUrl").asText())
+                .isEqualTo("generated-audio/schedule/pronunciation.wav");
+    }
+
+    @Test
     void preservesVocabularySetName() throws Exception {
         var raw = new ObjectMapper().readTree("""
                 {"word":"schedule","meaning":"lịch trình","setId":"import-custom","setName":"TOEIC Office"}
@@ -71,6 +109,71 @@ class ContentPayloadValidatorTest {
         assertThat(result.valid()).isTrue();
         assertThat(result.normalizedData().path("setId").asText()).isEqualTo("import-custom");
         assertThat(result.normalizedData().path("setName").asText()).isEqualTo("TOEIC Office");
+    }
+
+    @Test
+    void flagsVocabularyFieldsThatExceedDatabaseColumnLimits() throws Exception {
+        var raw = new ObjectMapper().createObjectNode()
+                .put("word", "schedule")
+                .put("meaning", "lịch trình")
+                .put("ipa", "ɪ".repeat(129));
+
+        var result = validator.validate(ContentType.VOCABULARY, raw);
+
+        assertThat(result.errors())
+                .contains("Trường \"ipa\" vượt giới hạn lưu trữ 128 ký tự.");
+    }
+
+    @Test
+    void flagsVocabularyRowsWithLikelyMisassignedTextColumns() throws Exception {
+        var raw = new ObjectMapper().readTree("""
+                {
+                  "word":"aboard",
+                  "meaning":"(adv) ở nước ngoài; (n) nước ngoài",
+                  "exampleEn":"Go to aboard",
+                  "exampleVi":"Đi nước ngoài"
+                }
+                """);
+
+        var result = validator.validate(ContentType.VOCABULARY, raw);
+
+        assertThat(result.valid()).isFalse();
+        assertThat(result.errors())
+                .anyMatch(error -> error.contains("nhãn từ loại lẫn trong nội dung"));
+    }
+
+    @Test
+    void flagsEnglishSentenceFragmentsMixedIntoVietnameseVocabularyColumns() throws Exception {
+        var raw = new ObjectMapper().readTree("""
+                {
+                  "word":"abuse",
+                  "meaning":"lạm dụng quyền hạn of the company",
+                  "exampleVi":"Công ty have xử lý vi phạm"
+                }
+                """);
+
+        var result = validator.validate(ContentType.VOCABULARY, raw);
+
+        assertThat(result.valid()).isFalse();
+        assertThat(result.errors())
+                .anyMatch(error -> error.contains("meaning") && error.contains("câu tiếng Anh"))
+                .anyMatch(error -> error.contains("exampleVi") && error.contains("nội dung tiếng Anh"));
+    }
+
+    @Test
+    void acceptsVietnameseMeaningAndExampleColumnsWithoutQualityErrors() throws Exception {
+        var raw = new ObjectMapper().readTree("""
+                {
+                  "word":"abandon",
+                  "meaning":"Từ bỏ, bỏ",
+                  "exampleEn":"Drivers caught in the snowstorm had to abandon their vehicles.",
+                  "exampleVi":"Những người tài xế bị kẹt trong bão tuyết phải bỏ xe lại."
+                }
+                """);
+
+        var result = validator.validate(ContentType.VOCABULARY, raw);
+
+        assertThat(result.valid()).isTrue();
     }
 
     @Test
@@ -254,10 +357,151 @@ class ContentPayloadValidatorTest {
         assertThat(result.normalizedData().path("tipsAndTricks").asText()).isEqualTo("Mẹo ghi nhớ.");
         assertThat(result.normalizedData().path("commonTraps").asText()).isEqualTo("Các lỗi dễ nhầm.");
         assertThat(result.normalizedData().path("questions")).hasSize(1);
+        assertThat(result.normalizedData().path("questions").get(0).path("part").asText()).isEqualTo("PART_5");
         assertThat(result.normalizedData().path("questions").get(0).path("translation").path("questionVi").asText())
                 .isEqualTo("Chọn đáp án đúng.");
         assertThat(result.normalizedData().path("summaryTable").asText()).contains("Quy tắc");
         assertThat(result.normalizedData().path("reference").asText()).isEqualTo("Tài liệu tham khảo");
+    }
+
+    @Test
+    void extractsInlineGrammarOptionsFromQuestionTextWithoutOverwritingStructuredOptions() throws Exception {
+        var raw = new ObjectMapper().readTree("""
+                {
+                  "title":"Giới từ chỉ thời gian",
+                  "rule":"Dùng giới từ chỉ thời gian.",
+                  "questions":[
+                    {
+                      "question":"The meeting will commence promptly ____ 9:00 AM. A. in B. on C. at D. to",
+                      "options":{"A":"in","B":"on","C":"at","D":"to"},
+                      "correctAnswer":"C"
+                    },
+                    {
+                      "questionText":"Choose the correct word. A. has B. have C. had D. having",
+                      "correctAnswer":"A"
+                    }
+                  ]
+                }
+                """);
+
+        var result = validator.validate(ContentType.GRAMMAR, raw);
+
+        assertThat(result.normalizedData().path("questions").get(0).path("question").asText())
+                .isEqualTo("The meeting will commence promptly ____ 9:00 AM.");
+        assertThat(result.normalizedData().path("questions").get(0).path("options").path("C").asText())
+                .isEqualTo("at");
+        assertThat(result.normalizedData().path("questions").get(0).path("correctAnswer").asText()).isEqualTo("C");
+        assertThat(result.normalizedData().path("questions").get(1).path("questionText").asText())
+                .isEqualTo("Choose the correct word.");
+        assertThat(result.normalizedData().path("questions").get(1).path("options").path("A").asText())
+                .isEqualTo("has");
+        assertThat(result.normalizedData().path("questions").get(1).path("options").path("D").asText())
+                .isEqualTo("having");
+    }
+
+    @Test
+    void infersPronunciationUnderlineSegmentsAndFlagsUnclearTargetsForReview() throws Exception {
+        var raw = new ObjectMapper().readTree("""
+                {
+                  "title":"Phát âm",
+                  "rule":"Nhận diện âm trong từ.",
+                  "questions":[
+                    {
+                      "question":"Chọn từ có phần gạch chân phát âm khác.",
+                      "options":{"A":"invited","B":"visited","C":"needed","D":"worked"},
+                      "signalInQuestion":"Các từ tận cùng bằng đuôi '-ed'."
+                    },
+                    {
+                      "question":"Chọn từ có phần gạch chân phát âm khác.",
+                      "options":{"A":"see","B":"free","C":"meet","D":"bread"},
+                      "signalInQuestion":"Nguyên âm đôi 'ee' và 'ea'."
+                    },
+                    {
+                      "question":"Chọn từ có phần gạch chân phát âm khác.",
+                      "options":{"A":"hour","B":"house","C":"horse","D":"heavy"},
+                      "signalInQuestion":"Chữ cái đầu 'h'."
+                    },
+                    {
+                      "question":"Chọn từ có phần gạch chân phát âm khác.",
+                      "options":{"A":"books","B":"cats","C":"maps","D":"dogs"},
+                      "signalInQuestion":"Đuôi '-s' đứng sau các âm."
+                    },
+                    {
+                      "question":"Chọn từ có phần gạch chân phát âm khác.",
+                      "options":{"A":"think","B":"thank","C":"thin","D":"this"},
+                      "signalInQuestion":"Cặp âm /θ/ và /ð/."
+                    },
+                    {
+                      "question":"Chọn từ có phần gạch chân phát âm khác.",
+                      "options":{"A":"debt","B":"doubt","C":"climb","D":"timber"},
+                      "signalInQuestion":"Chữ 'b' đứng sau 'm' hoặc trước 't'."
+                    },
+                    {
+                      "question":"Chọn từ có phần gạch chân phát âm khác.",
+                      "options":{"A":"invited","B":"visited","C":"needed","D":"worked"}
+                    },
+                    {
+                      "question":"Chọn từ có phần gạch chân phát âm khác.",
+                      "options":{"A":"invited","B":"invited","C":"needed","D":"worked"},
+                      "signalInQuestion":"Các từ tận cùng bằng đuôi '-ed'."
+                    },
+                    {
+                      "question":"Chọn từ có phần gạch chân phát âm khác.",
+                      "options":{"A":"invited","B":"visited","C":"needed","D":"worked"},
+                      "underlinedParts":{"A":"ed","B":"ed","C":"ed","D":"ed"},
+                      "underliningSource":"INFERRED"
+                    },
+                    {
+                      "question":"Chọn từ có phần gạch chân phát âm khác.",
+                      "options":{"A":"alpha","B":"bravo","C":"hotel","D":"zulu"}
+                    }
+                  ]
+                }
+                """);
+
+        var result = validator.validate(ContentType.GRAMMAR, raw);
+        var questions = result.normalizedData().path("questions");
+
+        assertThat(questions.get(0).path("underlinedParts").path("A").asText()).isEqualTo("ed");
+        assertThat(questions.get(0).path("underlinedParts").path("B").asText()).isEqualTo("ed");
+        assertThat(questions.get(0).path("underlinedParts").path("C").asText()).isEqualTo("ed");
+        assertThat(questions.get(0).path("underlinedParts").path("D").asText()).isEqualTo("ed");
+        assertThat(questions.get(0).path("underliningSource").asText()).isEqualTo("INFERRED");
+        assertThat(questions.get(1).path("underlinedParts").path("A").asText()).isEqualTo("ee");
+        assertThat(questions.get(1).path("underlinedParts").path("D").asText()).isEqualTo("ea");
+        assertThat(questions.get(2).path("underlinedParts").path("A").asText()).isEqualTo("h");
+        assertThat(questions.get(3).path("underlinedParts").path("A").asText()).isEqualTo("s");
+        assertThat(questions.get(4).path("underlinedParts").path("D").asText()).isEqualTo("th");
+        assertThat(questions.get(5).path("underlinedParts").path("A").asText()).isEqualTo("b");
+        assertThat(questions.get(6).path("underliningSource").asText()).isEqualTo("NEEDS_REVIEW");
+        assertThat(questions.get(6).path("underlinedParts").isMissingNode()).isTrue();
+        assertThat(questions.get(7).path("underliningSource").asText()).isEqualTo("NEEDS_REVIEW");
+        assertThat(questions.get(7).path("underlinedParts").isMissingNode()).isTrue();
+        assertThat(questions.get(8).path("underliningSource").asText()).isEqualTo("NEEDS_REVIEW");
+        assertThat(questions.get(8).path("underlinedParts").isMissingNode()).isTrue();
+        assertThat(questions.get(9).path("underliningSource").asText()).isEqualTo("NEEDS_REVIEW");
+    }
+
+    @Test
+    void preservesExplicitUnderlinedMarkupInPronunciationOptions() throws Exception {
+        var raw = new ObjectMapper().readTree("""
+                {
+                  "title":"Phát âm",
+                  "rule":"Nhận diện âm trong từ.",
+                  "questions":[{
+                    "question":"Chọn từ có phần gạch chân phát âm khác.",
+                    "options":{"A":"invit<u>ed</u>","B":"visit<u>ed</u>"},
+                    "correctAnswer":"A"
+                  }]
+                }
+                """);
+
+        var result = validator.validate(ContentType.GRAMMAR, raw);
+        var question = result.normalizedData().path("questions").get(0);
+
+        assertThat(question.path("options").path("A").asText()).isEqualTo("invited");
+        assertThat(question.path("underlinedParts").path("A").asText()).isEqualTo("ed");
+        assertThat(question.path("underliningSource").asText()).isEqualTo("SOURCE");
     }
 
     @Test

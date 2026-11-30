@@ -64,6 +64,36 @@ export async function apiRequest<T>(path: string, init: RequestInit = {}): Promi
   return payload as T;
 }
 
+export async function apiBlobRequest(path: string): Promise<Blob> {
+  let response: Response;
+  try {
+    response = await fetch(`${API_BASE_URL}${path}`, {
+      credentials: 'include',
+      headers: { Accept: 'text/csv' },
+    });
+  } catch {
+    throw new Error('Không thể kết nối máy chủ. Vui lòng thử lại sau.');
+  }
+
+  if (!response.ok) {
+    const payload = await response.json().catch(() => null) as ApiMessage | null;
+    if (response.status === 401) {
+      throw new ApiRequestError('Phiên đăng nhập không hợp lệ hoặc đã hết hạn.', 401);
+    }
+    if (response.status === 403) {
+      throw new Error(payload?.detail || payload?.message || 'Bạn không có quyền thực hiện thao tác này.');
+    }
+    const message = payload?.detail || payload?.message || (
+      response.status === 404
+        ? 'Không tìm thấy API. Hãy kiểm tra URL hoặc cập nhật backend rồi thử lại.'
+        : `Yêu cầu chưa thể xử lý (HTTP ${response.status}). Vui lòng thử lại.`
+    );
+    throw new ApiRequestError(message, response.status);
+  }
+
+  return response.blob();
+}
+
 export async function writeAuthRequest<T>(method: 'POST' | 'PUT' | 'PATCH' | 'DELETE', path: string, body?: unknown): Promise<T> {
   const csrf = await getCsrfToken();
   return apiRequest<T>(path, {

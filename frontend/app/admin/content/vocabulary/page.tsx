@@ -1,12 +1,14 @@
 "use client";
 
-import React, { useState, useEffect, useCallback } from "react";
-import { Sparkles } from "lucide-react";
+import React, { useState, useEffect, useCallback, useRef } from "react";
+import { LoaderCircle, Sparkles } from "lucide-react";
 import { WordItem, VocabularyTestSet, TestItem, type VocabularyRelatedForm, type VocabularySense } from "./types";
 import { CONTENT_STATUS_LABEL } from "@/lib/types/domain";
 import { exportToExcel } from "@/lib/exportExcel";
 import {
   getAdminVocabularySets,
+  getAdminVocabularySet,
+  getAdminVocabularySetSummaries,
   createVocabularySet,
   updateVocabularySet,
   deleteVocabularySet,
@@ -33,7 +35,13 @@ export default function VocabularyLearningPage() {
   const [activeSubCategory, setActiveSubCategory] = useState<string>("all");
   const [tests, setTests] = useState<VocabularyTestSet[]>([]);
   const [loading, setLoading] = useState<boolean>(true);
+  const [loadingAllWords, setLoadingAllWords] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
+  const [processingSetAction, setProcessingSetAction] = useState(false);
+  const [deletingWord, setDeletingWord] = useState(false);
+  const [loadingSetDetails, setLoadingSetDetails] = useState<string | null>(null);
+  const [allSetsLoaded, setAllSetsLoaded] = useState(false);
+  const fullSetsRequest = useRef<Promise<VocabularyTestSet[]> | null>(null);
 
   // Notify student views only after the backend confirms a change.
   const updateTestsState = (updater: (prev: VocabularyTestSet[]) => VocabularyTestSet[]) => {
@@ -63,10 +71,14 @@ export default function VocabularyLearningPage() {
     try {
       setLoading(true);
       setLoadError(null);
-      const data = await getAdminVocabularySets();
+      const data = await getAdminVocabularySetSummaries();
       setTests(data);
+      setAllSetsLoaded(false);
+      fullSetsRequest.current = null;
     } catch (err) {
       setTests([]);
+      setAllSetsLoaded(false);
+      fullSetsRequest.current = null;
       setLoadError(err instanceof Error ? err.message : "Không thể tải dữ liệu từ vựng từ máy chủ.");
     } finally {
       setLoading(false);
@@ -76,6 +88,77 @@ export default function VocabularyLearningPage() {
   useEffect(() => {
     loadSets();
   }, [loadSets]);
+
+  const loadFullSets = useCallback(async () => {
+    if (allSetsLoaded) return tests;
+    if (!fullSetsRequest.current) {
+      fullSetsRequest.current = getAdminVocabularySets();
+    }
+
+    try {
+      const data = await fullSetsRequest.current;
+      setTests(data);
+      setAllSetsLoaded(true);
+      return data;
+    } finally {
+      fullSetsRequest.current = null;
+    }
+  }, [allSetsLoaded, tests]);
+
+  const handleMainTabChange = (tab: typeof activeMainTab) => {
+    setActiveMainTab(tab);
+    if (tab === "all_words" && !allSetsLoaded) {
+      setLoadingAllWords(true);
+      setLoadError(null);
+    }
+  };
+
+  useEffect(() => {
+    if (activeMainTab !== "all_words" || allSetsLoaded) return;
+    let active = true;
+    loadFullSets()
+      .catch((error) => {
+        if (active) {
+          setLoadError(error instanceof Error ? error.message : "Không thể tải ngân hàng từ vựng.");
+        }
+      })
+      .finally(() => {
+        setLoadingAllWords(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [activeMainTab, allSetsLoaded, loadFullSets]);
+
+  const openWordList = async (test: TestItem) => {
+    setLoadingSetDetails(test.id);
+    try {
+      const data = await loadFullSets();
+      const selectedSet = data.find((set) => set.id === test.id);
+      if (!selectedSet) throw new Error("Không tìm thấy bộ từ vựng vừa chọn.");
+      setWordListModalTest(selectedSet);
+    } catch (error) {
+      showToast(error instanceof Error
+        ? `Không thể tải danh sách từ: ${error.message}`
+        : "Không thể tải danh sách từ. Vui lòng thử lại.");
+    } finally {
+      setLoadingSetDetails(null);
+    }
+  };
+
+  const openSetPreview = async (test: TestItem) => {
+    setLoadingSetDetails(test.id);
+    try {
+      const details = await getAdminVocabularySet(test.id);
+      setPreviewTest(details);
+    } catch (error) {
+      showToast(error instanceof Error
+        ? `Không thể tải dữ liệu xem trước: ${error.message}`
+        : "Không thể tải dữ liệu xem trước. Vui lòng thử lại.");
+    } finally {
+      setLoadingSetDetails(null);
+    }
+  };
 
   // Audio synthesis & native MP3 playback
   const playAudio = (audioUrl: string, word: string) => {
@@ -125,14 +208,25 @@ export default function VocabularyLearningPage() {
     return Array.from(set);
   }, [tests]);
 
-  const totalWordsCount = allWordsCombined.length;
+  const totalWordsCount = allSetsLoaded
+    ? allWordsCombined.length
+    : tests.reduce((total, test) => total + (test.wordCount || 0), 0);
 
   // Export CSV
-  const handleExportCsv = () => {
+  const handleExportCsv = async () => {
+    let setsToExport: VocabularyTestSet[];
+    try {
+      setsToExport = await loadFullSets();
+    } catch (error) {
+      showToast(error instanceof Error
+        ? `Không thể tải dữ liệu xuất file: ${error.message}`
+        : "Không thể tải dữ liệu xuất file. Vui lòng thử lại.");
+      return;
+    }
     const wordsToExport: Array<Record<string, any>> = [];
     let stt = 1;
 
-    tests.forEach((t) => {
+    setsToExport.forEach((t) => {
       const setName = t.nameVi || t.title || t.name || "Bộ từ vựng";
       const setCategory = t.year ? `ETS ${t.year}` : t.category || "Cơ bản";
       const setStatus = (t.status && (CONTENT_STATUS_LABEL as Record<string, string>)[t.status]) ?? t.status ?? "PUBLISHED";
@@ -176,7 +270,7 @@ export default function VocabularyLearningPage() {
       title: "HỆ THỐNG QUẢN LÝ TỪ VỰNG TIẾNG ANH TOEIC AI",
       metadata: [
         { label: "Ngày xuất báo cáo", value: new Date().toLocaleDateString("vi-VN") },
-        { label: "Tổng số bộ từ", value: tests.length },
+        { label: "Tổng số bộ từ", value: setsToExport.length },
         { label: "Tổng số từ vựng", value: wordsToExport.length },
       ],
       columns: [
@@ -260,7 +354,8 @@ export default function VocabularyLearningPage() {
   };
 
   const handleConfirmDeleteTest = async (action: "DELETE" | "UNPUBLISH") => {
-    if (!deleteTestConfirm) return;
+    if (!deleteTestConfirm || processingSetAction) return;
+    setProcessingSetAction(true);
     try {
       if (action === "DELETE") {
         await deleteVocabularySet(deleteTestConfirm.id);
@@ -282,9 +377,12 @@ export default function VocabularyLearningPage() {
       setDeleteTestConfirm(null);
     } catch (err) {
       console.error(action === "DELETE" ? "Lỗi xóa bộ từ:" : "Lỗi ngưng xuất bản bộ từ:", err);
-      showToast(action === "DELETE"
-        ? "Không thể xóa bộ từ. Vui lòng thử lại."
-        : "Không thể ngưng xuất bản bộ từ. Vui lòng thử lại.");
+      const actionLabel = action === "DELETE" ? "xóa bộ từ" : "ngưng xuất bản bộ từ";
+      showToast(err instanceof Error
+        ? `Không thể ${actionLabel}: ${err.message}`
+        : `Không thể ${actionLabel}. Vui lòng thử lại.`);
+    } finally {
+      setProcessingSetAction(false);
     }
   };
 
@@ -500,13 +598,18 @@ export default function VocabularyLearningPage() {
   };
 
   const handleConfirmDeleteWord = async () => {
-    if (!deleteWordConfirm) return;
+    if (!deleteWordConfirm || deletingWord) return;
+    setDeletingWord(true);
     try {
       await deleteVocabularyWord(deleteWordConfirm.id);
     } catch (err) {
       console.error("Lỗi xóa từ:", err);
-      showToast("Không thể xóa từ vựng. Vui lòng thử lại.");
+      showToast(err instanceof Error
+        ? `Không thể xóa từ vựng: ${err.message}`
+        : "Không thể xóa từ vựng. Vui lòng thử lại.");
       return;
+    } finally {
+      setDeletingWord(false);
     }
     if (!wordListModalTest) {
       updateTestsState((prev) => prev.map((test) => {
@@ -532,7 +635,7 @@ export default function VocabularyLearningPage() {
       {/* Header Admin */}
       <VocabularyHeader
         activeMainTab={activeMainTab}
-        setActiveMainTab={setActiveMainTab}
+        setActiveMainTab={handleMainTabChange}
         totalTests={tests.length}
         totalWords={totalWordsCount}
         onOpenCreateTest={() => setShowCreateTestModal(true)}
@@ -541,6 +644,12 @@ export default function VocabularyLearningPage() {
       {loadError ? (
         <div role="alert" className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">
           Không thể tải dữ liệu từ vựng từ backend: {loadError}
+        </div>
+      ) : null}
+      {loading ? (
+        <div role="status" aria-live="polite" className="flex items-center justify-center gap-2 rounded-xl border border-blue-100 bg-blue-50 px-4 py-5 text-sm font-medium text-blue-700">
+          <LoaderCircle size={18} className="animate-spin" aria-hidden="true" />
+          Đang tải danh sách từ vựng…
         </div>
       ) : null}
       {!loading && !loadError && tests.length === 0 ? (
@@ -563,20 +672,29 @@ export default function VocabularyLearningPage() {
             if (e) e.stopPropagation();
             setDeleteTestConfirm(t);
           }}
-          onOpenWordList={setWordListModalTest}
-          onOpenPreview={setPreviewTest}
+          onOpenWordList={openWordList}
+          onOpenPreview={openSetPreview}
           onToggleStatus={handleToggleTestStatus}
+          loadingSetId={loadingSetDetails}
         />
       )}
 
       {/* Tab 2: Ngân hàng toàn bộ từ vựng */}
-      {activeMainTab === "all_words" && (
+      {activeMainTab === "all_words" && loadingAllWords && (
+        <div className="flex items-center justify-center gap-2 rounded-xl border border-blue-100 bg-blue-50 px-4 py-8 text-sm font-medium text-blue-700">
+          <LoaderCircle className="h-5 w-5 animate-spin" />
+          Đang tải ngân hàng từ vựng...
+        </div>
+      )}
+      {activeMainTab === "all_words" && !loadingAllWords && !loadError && (
         <VocabularyAllWordsView
           words={allWordsCombined}
           playAudio={playAudio}
           onSyncMissingAudio={async () => {
             const updatedCount = await fillMissingVocabularyAudio();
-            await loadSets();
+            const data = await getAdminVocabularySets();
+            setTests(data);
+            setAllSetsLoaded(true);
             return updatedCount;
           }}
           onOpenWordDetails={setWordDetails}
@@ -618,10 +736,11 @@ export default function VocabularyLearningPage() {
         playAudio={playAudio}
         onSyncMissingAudio={async (setId) => {
           const updatedCount = await fillMissingVocabularyAudio(setId);
-          const data = await getAdminVocabularySets();
-          setTests(data);
-          const updatedSet = data.find((set) => set.id === setId);
-          if (updatedSet) setWordListModalTest(updatedSet);
+          const updatedSet = await getAdminVocabularySet(setId);
+          setTests((prev) => prev.map((set) => set.id === setId
+            ? { ...set, ...updatedSet }
+            : set));
+          setWordListModalTest(updatedSet);
           notifyVocabularyContentChanged();
           return updatedCount;
         }}
@@ -648,14 +767,20 @@ export default function VocabularyLearningPage() {
         }}
         onSaveTestForm={handleSaveTestForm}
         deleteTestConfirm={deleteTestConfirm}
-        onCloseDeleteTest={() => setDeleteTestConfirm(null)}
+        processingSetAction={processingSetAction}
+        onCloseDeleteTest={() => {
+          if (!processingSetAction) setDeleteTestConfirm(null);
+        }}
         onConfirmDeleteTest={handleConfirmDeleteTest}
         showAddWordModal={showAddWordModal}
         editingWord={editingWord}
         onCloseWordForm={() => setShowAddWordModal(false)}
         onSaveWordForm={handleSaveWordForm}
         deleteWordConfirm={deleteWordConfirm}
-        onCloseDeleteWord={() => setDeleteWordConfirm(null)}
+        deletingWord={deletingWord}
+        onCloseDeleteWord={() => {
+          if (!deletingWord) setDeleteWordConfirm(null);
+        }}
         onConfirmDeleteWord={handleConfirmDeleteWord}
       />
 

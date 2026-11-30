@@ -6,6 +6,7 @@ import { WordItem, TestItem } from "@/app/admin/content/vocabulary/types";
 import { recordQuestionAnswer } from "@/lib/practiceProgress";
 import { QuestionErrorReportButton } from "@/components/support/QuestionErrorReportButton";
 import { recordVocabularyAnswer, type VocabularySrsRating } from "@/lib/api/vocabulary";
+import { playVocabularyPronunciation } from "@/lib/vocabulary-pronunciation";
 
 function getWordSenses(word: WordItem) {
   return word.senses?.length
@@ -21,7 +22,7 @@ interface StudentVocabularyModalsProps {
   // Word list modal
   wordListModalTest: TestItem | null;
   onCloseWordList: () => void;
-  playAudio: (text: string) => void;
+  playAudio: (audioUrl: string | undefined, word: string) => void;
   onStartFlashcardsFromList: (test: TestItem) => void;
   onStartGameFromList: (test: TestItem) => void;
 
@@ -288,12 +289,25 @@ export const StudentVocabularyModals: React.FC<StudentVocabularyModalsProps> = (
                         ))}
                         <button
                           type="button"
-                          onClick={() => playAudio(w.audio || w.audioUrl || w.word)}
+                          onClick={() => playAudio(w.audioUrl || w.audio, w.word)}
                           className="w-6 h-6 rounded-full bg-blue-50 hover:bg-blue-100 text-blue-600 flex items-center justify-center transition-colors cursor-pointer"
-                          title="Nghe phát âm chuẩn US"
+                          title="Phát audio"
+                          aria-label={`Phát audio từ ${w.word}`}
                         >
                           <Volume2 className="w-3.5 h-3.5" />
                         </button>
+                        <button
+                          type="button"
+                          onClick={() => playVocabularyPronunciation(w.word, "UK")}
+                          className="rounded px-1.5 py-1 text-[10px] font-bold text-slate-600 hover:bg-slate-100"
+                          aria-label={`Phát âm ${w.word} giọng UK`}
+                        >UK</button>
+                        <button
+                          type="button"
+                          onClick={() => playVocabularyPronunciation(w.word, "US")}
+                          className="rounded px-1.5 py-1 text-[10px] font-bold text-slate-600 hover:bg-slate-100"
+                          aria-label={`Phát âm ${w.word} giọng US`}
+                        >US</button>
                       </div>
                       {senses.map((sense, senseIndex) => (
                         <div key={sense.id ?? `${sense.partOfSpeech}-${senseIndex}`} className="space-y-0.5">
@@ -487,17 +501,34 @@ export const StudentVocabularyModals: React.FC<StudentVocabularyModalsProps> = (
                       <span className="font-mono text-sm text-slate-500 bg-white/80 px-3 py-1 rounded-full border border-slate-200">
                         {currentWord.ipa}
                       </span>
-                      <button
-                        type="button"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          playAudio(currentWord.audio || currentWord.audioUrl || currentWord.word);
-                        }}
-                        className="p-2.5 rounded-full bg-blue-600 text-white hover:bg-blue-700 transition-transform active:scale-95 shadow-md cursor-pointer"
-                        title="Phát âm"
-                      >
-                        <Volume2 className="w-5 h-5" />
-                      </button>
+                      <div className="flex items-center gap-1">
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            playAudio(currentWord.audioUrl || currentWord.audio, currentWord.word);
+                          }}
+                          className="p-2.5 rounded-full bg-blue-600 text-white hover:bg-blue-700 transition-transform active:scale-95 shadow-md cursor-pointer"
+                          title="Phát audio"
+                          aria-label={`Phát audio từ ${currentWord.word}`}
+                        >
+                          <Volume2 className="w-5 h-5" />
+                        </button>
+                        {(["UK", "US"] as const).map((region) => (
+                          <button
+                            key={region}
+                            type="button"
+                            onClick={(event) => {
+                              event.stopPropagation();
+                              playVocabularyPronunciation(currentWord.word, region);
+                            }}
+                            className="rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-bold text-slate-600 transition hover:border-blue-200 hover:bg-blue-50 hover:text-blue-700"
+                            aria-label={`Phát âm ${currentWord.word} giọng ${region}`}
+                          >
+                            {region}
+                          </button>
+                        ))}
+                      </div>
                       <p className="text-xs text-slate-400 font-medium pt-2">
                         💡 Chạm vào thẻ để lật xem nghĩa và ví dụ
                       </p>
@@ -901,7 +932,7 @@ export const StudentVocabularyModals: React.FC<StudentVocabularyModalsProps> = (
                           <div className="flex items-center gap-1.5">
                             <button
                               type="button"
-                              onClick={() => playAudio(currentWord.audio || currentWord.audioUrl || currentWord.word)}
+                              onClick={() => playAudio(currentWord.audioUrl || currentWord.audio, currentWord.word)}
                               className="p-1.5 rounded-lg bg-blue-600 text-white hover:bg-blue-700 transition cursor-pointer"
                               title="Nghe phát âm"
                             >
