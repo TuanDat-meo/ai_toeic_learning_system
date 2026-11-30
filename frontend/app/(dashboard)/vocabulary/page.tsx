@@ -12,6 +12,7 @@ import { LearningQuotaBadge } from "@/components/billing/LearningQuotaBadge";
 import { consumeLearningFeature } from "@/lib/api/billing";
 import { getItemProgress } from "@/lib/practiceProgress";
 import { subscribeToVocabularyContentChanges } from "@/lib/vocabulary-content-sync";
+import { playVocabularyAudio } from "@/lib/vocabulary-pronunciation";
 
 export default function StudentVocabularyPage() {
   const [activeSubCategory, setActiveSubCategory] = useState<string>("all");
@@ -112,21 +113,8 @@ export default function StudentVocabularyPage() {
     }
   }, [dueWordsExpanded]);
 
-  // Audio synthesis phát âm tiếng Anh chuẩn MP3 hoặc fallback
-  const playAudio = (textOrUrl: string) => {
-    if (!textOrUrl?.trim()) return;
-    if (textOrUrl.startsWith("/") || textOrUrl.startsWith("http://") || textOrUrl.startsWith("https://")) {
-      const audio = new Audio(textOrUrl);
-      audio.play().catch(() => {});
-      return;
-    }
-    if (typeof window !== "undefined" && "speechSynthesis" in window) {
-      window.speechSynthesis.cancel();
-      const utterance = new SpeechSynthesisUtterance(textOrUrl);
-      utterance.lang = "en-US";
-      utterance.rate = 0.9;
-      window.speechSynthesis.speak(utterance);
-    }
+  const playAudio = (audioUrl: string | undefined, word: string) => {
+    playVocabularyAudio(audioUrl, word);
   };
 
   // Tính tổng số từ trong kho

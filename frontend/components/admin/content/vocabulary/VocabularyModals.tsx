@@ -1269,9 +1269,30 @@ export const VocabularyModals: React.FC<VocabularyModalsProps> = ({
                               ))}
                             </td>
                             <td className="px-3 py-3">
-                              {word.audioUrl || word.audio
-                                ? <audio controls preload="none" className="h-8 w-40" src={word.audioUrl || word.audio} />
-                                : <span className="text-slate-400">Chưa có</span>}
+                              <div className="flex items-center gap-1">
+                                {word.audioUrl || word.audio ? (
+                                  <button
+                                    type="button"
+                                    onClick={() => playAudio(word.audioUrl || word.audio || "", word.word)}
+                                    aria-label={`Phát audio từ ${word.word}`}
+                                    className="inline-flex items-center gap-1.5 rounded-lg border border-blue-200 bg-blue-50 px-2.5 py-1.5 text-xs font-semibold text-blue-700 transition hover:bg-blue-100"
+                                  >
+                                    <Volume2 className="h-3.5 w-3.5" />
+                                    Nghe
+                                  </button>
+                                ) : <span className="text-slate-400">Chưa có</span>}
+                                {(["UK", "US"] as const).map((region) => (
+                                  <button
+                                    key={region}
+                                    type="button"
+                                    onClick={() => playVocabularyPronunciation(word.word, region)}
+                                    aria-label={`Phát âm ${word.word} giọng ${region}`}
+                                    className="rounded px-1.5 py-1 text-[10px] font-bold text-slate-600 transition hover:bg-slate-100"
+                                  >
+                                    {region}
+                                  </button>
+                                ))}
+                              </div>
                             </td>
                           </tr>
                         ))}
