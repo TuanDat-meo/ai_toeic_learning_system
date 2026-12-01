@@ -898,6 +898,18 @@ public class ContentPayloadValidator {
         validateUrl(out, "imageUrl", errors);
         validateUrl(out, "audioUrl", errors);
         normalizeOptions(raw, out, errors);
+        String part = out.path("part").asText();
+        if ("PART_1".equals(part) && out.path("imageUrl").asText().isBlank()) {
+            errors.add("Part 1 cần có ảnh minh họa.");
+        }
+        if (Set.of("PART_1", "PART_2", "PART_3", "PART_4").contains(part)
+                && out.path("audioUrl").asText().isBlank()) {
+            errors.add("Part 1–4 cần có file âm thanh hoặc URL audio.");
+        }
+        if (Set.of("PART_3", "PART_4", "PART_6", "PART_7").contains(part)
+                && out.path("passage").asText().isBlank()) {
+            errors.add("Part 3, 4, 6 và 7 cần có đoạn văn hoặc transcript.");
+        }
     }
 
     private void normalizeQuestionPart(ObjectNode out, List<String> errors) {

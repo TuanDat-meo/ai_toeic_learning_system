@@ -113,6 +113,8 @@ class ImportFileParserTest {
                       "questionNumber":1,
                       "part":"Part 1: Photographs",
                       "questionEn":"A person is working.",
+                      "imageUrl":"https://example.test/photo.jpg",
+                      "audioUrl":"https://example.test/audio.mp3",
                       "options":{"A":"First","B":"Second","C":"Third","D":"Fourth"},
                       "correctAnswer":"B",
                       "explanation":"Choice B is correct.",
@@ -403,5 +405,168 @@ class ImportFileParserTest {
         assertThatThrownBy(() -> parser.parse(file))
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessageContaining("CSV, XLSX hoặc JSON");
+    }
+
+
+    @Test
+    void rejectsEmptyMalformedJsonAndCsvWithoutHeaders() {
+        var empty = new MockMultipartFile("file", "empty.json", "application/json", new byte[0]);
+        var malformed = new MockMultipartFile("file", "broken.json", "application/json", "{".getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        var csvWithoutHeader = new MockMultipartFile("file", "blank.csv", "text/csv", "\n".getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        assertThatThrownBy(() -> parser.parse(empty)).isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> parser.parse(malformed)).isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> parser.parse(csvWithoutHeader)).isInstanceOf(IllegalArgumentException.class);
+    }
+
+    @Test
+    void rejectsCsvWithMoreThanMaximumRows() {
+        StringBuilder csv = new StringBuilder("word,meaning\n");
+        for (int i = 1; i <= ImportFileParser.MAX_ROWS + 1; i++) {
+            csv.append("word").append(i).append(",meaning\n");
+        }
+        var file = new MockMultipartFile("file", "large.csv", "text/csv",
+                csv.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        assertThatThrownBy(() -> parser.parse(file))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("5000");
+    }
+
+    @Test
+    void rejectsJsonArraysContainingNonObjectRowsWithRowNumber() {
+        var file = new MockMultipartFile("file", "mixed.json", "application/json",
+                "[{\"word\":\"invoice\"},\"invalid\"]".getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        assertThatThrownBy(() -> parser.parse(file))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("2");
+    }
+
+    @Test
+    void rejectsCsvWithBlankOrDuplicateHeadersAfterNormalization() {
+        var blankHeader = new MockMultipartFile("file", "blank-header.csv", "text/csv",
+                ",meaning\ninvoice,bill\n".getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        var duplicateHeader = new MockMultipartFile("file", "duplicate.csv", "text/csv",
+                "word, word \ninvoice,bill\n".getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        assertThatThrownBy(() -> parser.parse(blankHeader)).isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> parser.parse(duplicateHeader))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("trùng");
+    }
+
+    @Test
+    void rejectsJsonArrayOverMaximumRowsWithoutReturningPartialRows() {
+        StringBuilder json = new StringBuilder("[");
+        for (int i = 0; i <= ImportFileParser.MAX_ROWS; i++) {
+            if (i > 0) json.append(',');
+            json.append("{\"word\":\"word").append(i).append("\"}");
+        }
+        json.append(']');
+        var file = new MockMultipartFile("file", "too-many.json", "application/json",
+                json.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        assertThatThrownBy(() -> parser.parse(file))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("5000");
+    }
+
+    @Test
+    void parsesQuestionCsvAfterMetadataAndNormalizesQuestionAliasesAndOptions() {
+        var file = new MockMultipartFile("file", "questions.csv", "text/csv",
+                ("TOEIC question bank export\n"
+                        + "Part,Question text,Option A,Option B,Answer\n"
+                        + "Part 5,Choose the correct form.,has,have,A\n"
+                        + "\n"
+                        + "Part 6,Choose the next sentence.,then,there,B\n")
+                                .getBytes(java.nio.charset.StandardCharsets.UTF_8));
+
+        var rows = parser.parse(file, ContentType.QUESTION);
+
+        assertThat(rows).hasSize(2);
+        assertThat(rows.getFirst().rowNumber()).isEqualTo(3);
+        assertThat(rows.getFirst().data().path("part").asText()).isEqualTo("Part 5");
+        assertThat(rows.getFirst().data().path("questionText").asText()).isEqualTo("Choose the correct form.");
+        assertThat(rows.getFirst().data().path("options")).hasSize(2);
+        assertThat(rows.getFirst().data().path("options").get(0).path("id").asText()).isEqualTo("A");
+        assertThat(rows.getFirst().data().path("correctAnswer").asText()).isEqualTo("A");
+        assertThat(rows.get(1).rowNumber()).isEqualTo(4);
+    }
+
+    @Test
+    void rejectsQuestionCsvWithoutHeaderAndRowsWithExcessColumns() {
+        var missingHeader = new MockMultipartFile("file", "missing.csv", "text/csv",
+                "question,answer\nPick one,A\n".getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        var excessColumns = new MockMultipartFile("file", "excess.csv", "text/csv",
+                "Part,Question\nPart 5,Pick one,unexpected\n".getBytes(java.nio.charset.StandardCharsets.UTF_8));
+
+        assertThatThrownBy(() -> parser.parse(missingHeader, ContentType.QUESTION))
+                .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> parser.parse(excessColumns, ContentType.QUESTION))
+                .isInstanceOf(IllegalArgumentException.class);
+    }
+
+    @Test
+    void parsesLegacyHtmlQuestionTableWithXlsExtension() {
+        var file = new MockMultipartFile("file", "legacy.xls", "application/vnd.ms-excel",
+                ("<html><body><table><tr><th>Part</th><th>Question</th><th>Option A</th><th>Answer</th></tr>"
+                        + "<tr><td>Part 1</td><td>Who is speaking?</td><td>A visitor</td><td>A</td></tr>"
+                        + "</table></body></html>")
+                                .getBytes(java.nio.charset.StandardCharsets.UTF_8));
+
+        var rows = parser.parse(file, ContentType.QUESTION);
+
+        assertThat(rows).hasSize(1);
+        assertThat(rows.getFirst().rowNumber()).isEqualTo(2);
+        assertThat(rows.getFirst().data().path("questionText").asText()).isEqualTo("Who is speaking?");
+        assertThat(rows.getFirst().data().path("options").get(0).path("text").asText()).isEqualTo("A visitor");
+    }
+
+    @Test
+    void normalizesListeningCsvAliasesAcrossQuestionVocabularyAndTheoryFields() {
+        var file = new MockMultipartFile("file", "lesson.csv", "text/csv",
+                ("Tiêu đề,Phần thi,Hình thức,Loại,Test số,Năm,Mục tiêu,Transcript,Dịch nghĩa,Link audio,Ảnh,Câu hỏi,Đáp án A,Đáp án B,Đáp án đúng,Giải thích,Lưu ý bẫy,Tóm tắt,Quy tắc,Thời lượng,Độ khó,Nguồn,Từ vựng\n"
+                        + "Office lesson,Part 2,UNIT,level,3,2026,450-600,Where is the meeting?,Cuộc họp ở đâu?,https://example.test/a.mp3,https://example.test/a.jpg,Where are they?,At work,At home,A,Listen for location,Preposition clue,Location questions,Listen to prepositions,45,MEDIUM,ETS," +
+                        "\"agenda: schedule; venue: meeting place\"\n")
+                                .getBytes(java.nio.charset.StandardCharsets.UTF_8));
+
+        var rows = parser.parse(file, ContentType.LISTENING);
+
+        assertThat(rows).hasSize(1);
+        var data = rows.getFirst().data();
+        assertThat(data.path("title").asText()).isEqualTo("Office lesson");
+        assertThat(data.path("recordType").asText()).isEqualTo("UNIT");
+        assertThat(data.path("unitType").asText()).isEqualTo("level");
+        assertThat(data.path("transcript").asText()).isEqualTo("Where is the meeting?");
+        assertThat(data.path("options").path("A").asText()).isEqualTo("At work");
+        assertThat(data.path("options").path("B").asText()).isEqualTo("At home");
+        assertThat(data.path("correctAnswer").asText()).isEqualTo("A");
+        assertThat(data.path("audioUrl").asText()).isEqualTo("https://example.test/a.mp3");
+        assertThat(data.path("vocabList")).hasSize(2);
+        assertThat(data.path("theorySummary").asText()).isEqualTo("Location questions");
+    }
+
+    @Test
+    void mapsReadingPassageAliasesAndNestedLearningContent() {
+        var file = new MockMultipartFile("file", "reading.json", "application/json",
+                """
+                {
+                  "testCode":"READING-01",
+                  "reading":{"passages":[{
+                    "id":"P7-01", "title":"Company notice", "body":"The office will close Friday.",
+                    "image":"https://example.test/notice.png", "part":"PART_7", "difficulty":"MEDIUM",
+                    "sampleQuestions":[{"question":"When will it close?"}],
+                    "theory":{"strategy":"Find the date"},
+                    "vocabulary":[{"word":"close","meaning":"đóng cửa"}]
+                  }]}
+                }
+                """.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+
+        var rows = parser.parse(file, ContentType.READING);
+
+        assertThat(rows).hasSize(1);
+        var data = rows.getFirst().data();
+        assertThat(data.path("title").asText()).isEqualTo("Company notice");
+        assertThat(data.path("content").asText()).isEqualTo("The office will close Friday.");
+        assertThat(data.path("imageUrl").asText()).isEqualTo("https://example.test/notice.png");
+        assertThat(data.path("questions")).hasSize(1);
+        assertThat(data.path("theory").path("strategy").asText()).isEqualTo("Find the date");
+        assertThat(data.path("vocabList")).hasSize(1);
     }
 }

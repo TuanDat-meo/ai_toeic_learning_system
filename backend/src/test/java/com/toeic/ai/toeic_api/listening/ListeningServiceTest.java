@@ -1,11 +1,13 @@
 package com.toeic.ai.toeic_api.listening;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 import java.util.List;
@@ -15,6 +17,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.Test;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.core.RowMapper;
+import org.springframework.web.server.ResponseStatusException;
 
 class ListeningServiceTest {
 
@@ -141,5 +144,88 @@ class ListeningServiceTest {
         assertThat(highMastery).isGreaterThan(75.0);
         assertThat(lowMastery).isLessThan(45.0);
         assertThat(ListeningService.estimateToeicListeningScore(85, 40)).isBetween(250, 495);
+    }
+
+    @Test
+    void rejectsInvalidPublishedCardFieldsAndMissingRequiredAudio() {
+        assertThatThrownBy(() -> listeningService.createCard(null)).isInstanceOf(ResponseStatusException.class);
+        assertThatThrownBy(() -> listeningService.createCard(new ListeningService.ListeningCardRequest(
+                "Title", 0, "Part 1", "2024", 1, "audio.mp3", "transcript", "translation")))
+                .isInstanceOf(ResponseStatusException.class);
+        assertThatThrownBy(() -> listeningService.createCard(new ListeningService.ListeningCardRequest(
+                "Title", 1, "Part 5", "2024", 1, "audio.mp3", "transcript", "translation")))
+                .isInstanceOf(ResponseStatusException.class);
+        assertThatThrownBy(() -> listeningService.createCard(new ListeningService.ListeningCardRequest(
+                "Title", 1, "Part 1", "2024", 1, "", "", "")))
+                .isInstanceOf(ResponseStatusException.class);
+        org.mockito.Mockito.verifyNoInteractions(jdbc);
+    }
+
+    @Test
+    void rejectsInvalidUnitFieldsBeforeDatabaseAccess() {
+        assertThatThrownBy(() -> listeningService.createUnit(null)).isInstanceOf(ResponseStatusException.class);
+        assertThatThrownBy(() -> listeningService.createUnit(new ListeningService.ListeningUnitRequest(
+                "Part 5", "level", "Title", "450", 1, "", List.of(), List.of(), List.of())))
+                .isInstanceOf(ResponseStatusException.class);
+        assertThatThrownBy(() -> listeningService.createUnit(new ListeningService.ListeningUnitRequest(
+                "Part 2", "unknown", "Title", "450", 1, "", List.of(), List.of(), List.of())))
+                .isInstanceOf(ResponseStatusException.class);
+        assertThatThrownBy(() -> listeningService.createUnit(new ListeningService.ListeningUnitRequest(
+                "Part 2", "level", "", "450", 1, "", List.of(), List.of(), List.of())))
+                .isInstanceOf(ResponseStatusException.class);
+        org.mockito.Mockito.verifyNoInteractions(jdbc);
+    }
+
+    @Test
+    void coversTranscriptSegmentFallbacksAndUnrecognizedPartLabels() {
+        assertThat(ListeningService.buildDefaultSegments(null, null)).isEmpty();
+        var segments = ListeningService.buildDefaultSegments("A single sentence.", "translation line one\nline two");
+        assertThat(segments).hasSize(1);
+        assertThat(segments.getFirst()).doesNotContainKey("speaker");
+        assertThat(segments.getFirst().get("translation")).isEqualTo("translation line one");
+        assertThat(ListeningService.canonicalPartLabel(null)).isEqualTo("Part 1");
+        assertThat(ListeningService.canonicalPartLabel("unknown")).isEqualTo("unknown");
+        assertThat(ListeningService.normalizePublicationStatus("pending")).isEqualTo("PUBLISHED");
+    }
+
+    @Test
+    void ignoresProgressUpdatesWithoutRequiredIdentityAndReturnsNoAttemptsForGuest() {
+        listeningService.saveProgress(null, null);
+        listeningService.saveProgress(UUID.randomUUID(), null);
+        listeningService.saveUnitProgress(null, null);
+        assertThat(listeningService.listAttempts(null, "unit-1", 10)).isEmpty();
+        verifyNoInteractions(jdbc);
+    }
+
+    @Test
+    void recordsAttemptWithNormalizedCountsDefaultsAndDerivedXp() {
+        UUID userId = UUID.randomUUID();
+        when(jdbc.queryForObject(anyString(), eq(Long.class), any(Object[].class))).thenReturn(7L);
+        var req = new ListeningService.SaveListeningAttemptRequest(
+                "unit", " unit-9 ", " Drill ", "2", null, 20, 0, 8, 2, -5, 0, null);
+
+        var result = listeningService.recordAttempt(userId, req);
+
+        assertThat(result.id()).isEqualTo(7L);
+        assertThat(result.targetType()).isEqualTo("UNIT");
+        assertThat(result.targetId()).isEqualTo("unit-9");
+        assertThat(result.targetTitle()).isEqualTo("Drill");
+        assertThat(result.part()).isEqualTo("Part 2");
+        assertThat(result.mode()).isEqualTo("PRACTICE");
+        assertThat(result.accuracyPercent()).isEqualTo(80);
+        assertThat(result.durationSeconds()).isZero();
+        assertThat(result.xpEarned()).isEqualTo(80);
+        verify(jdbc).queryForObject(anyString(), eq(Long.class), any(Object[].class));
+    }
+
+    @Test
+    void rejectsAttemptWithoutUserOrTarget() {
+        assertThatThrownBy(() -> listeningService.recordAttempt(null,
+                new ListeningService.SaveListeningAttemptRequest("UNIT", "x", "", "1", "PRACTICE", 1, 1, 1, 0, 1, 0, null)))
+                .isInstanceOf(ResponseStatusException.class);
+        assertThatThrownBy(() -> listeningService.recordAttempt(UUID.randomUUID(),
+                new ListeningService.SaveListeningAttemptRequest("UNIT", " ", "", "1", "PRACTICE", 1, 1, 1, 0, 1, 0, null)))
+                .isInstanceOf(ResponseStatusException.class);
+        verifyNoInteractions(jdbc);
     }
 }

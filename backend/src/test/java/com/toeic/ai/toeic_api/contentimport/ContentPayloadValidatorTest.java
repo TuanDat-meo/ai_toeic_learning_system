@@ -265,6 +265,31 @@ class ContentPayloadValidatorTest {
     }
 
     @Test
+    void validatesQuestionMediaRequirementsByToeicPart() throws Exception {
+        var mapper = new ObjectMapper();
+        var partOne = mapper.readTree("""
+                {"part":"PART_1","questionText":"A person is working.","correctAnswer":"A",
+                 "skill":"Listening","difficulty":"EASY","options":[{"id":"A","text":"At a desk."},{"id":"B","text":"Outside."}]}
+                """);
+        var partOneResult = validator.validate(ContentType.QUESTION, partOne);
+        assertThat(partOneResult.errors()).anyMatch(error -> error.contains("Part 1 cần có ảnh"));
+        assertThat(partOneResult.errors()).anyMatch(error -> error.contains("Part 1–4 cần có file âm thanh"));
+
+        var partTwo = mapper.readTree("""
+                {"part":"PART_2","questionText":"Where is the meeting?","correctAnswer":"A",
+                 "skill":"Listening","difficulty":"EASY","options":[{"id":"A","text":"At noon."},{"id":"B","text":"Tomorrow."}]}
+                """);
+        assertThat(validator.validate(ContentType.QUESTION, partTwo).errors())
+                .anyMatch(error -> error.contains("Part 1–4 cần có file âm thanh"));
+
+        var partFive = mapper.readTree("""
+                {"part":"PART_5","questionText":"She ___ to work.","correctAnswer":"A",
+                 "skill":"Grammar","difficulty":"EASY","options":[{"id":"A","text":"walks"},{"id":"B","text":"walk"}]}
+                """);
+        assertThat(validator.validate(ContentType.QUESTION, partFive).valid()).isTrue();
+    }
+
+    @Test
     void rejectsQuestionWhenCorrectAnswerDoesNotMatchOption() throws Exception {
         var raw = new ObjectMapper().readTree("""
                 {
@@ -273,6 +298,7 @@ class ContentPayloadValidatorTest {
                   "correctAnswer":"C",
                   "skill":"Listening",
                   "difficulty":"EASY",
+                  "audioUrl":"https://example.test/audio.mp3",
                   "explanation":"Reason",
                   "options":[{"id":"A","text":"First"},{"id":"B","text":"Second"}]
                 }

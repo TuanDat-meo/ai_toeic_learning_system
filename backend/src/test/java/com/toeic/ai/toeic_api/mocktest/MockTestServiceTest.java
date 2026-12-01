@@ -1,17 +1,22 @@
 package com.toeic.ai.toeic_api.mocktest;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.ArgumentMatchers.startsWith;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
+import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
 import java.util.List;
 import java.util.Map;
+import java.util.UUID;
+import java.sql.ResultSet;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -95,6 +100,84 @@ class MockTestServiceTest {
 
         assertThrows(ResponseStatusException.class, () -> service.createTest(invalid));
         verifyNoInteractions(jdbc);
+    }
+
+    @Test
+    void rejectsMissingFieldsUnsupportedDifficultyAndInvalidStatusWithoutWriting() {
+        assertThrows(ResponseStatusException.class, () -> service.createTest(null));
+        assertThrows(ResponseStatusException.class, () -> service.createTest(
+                new MockTestUpsertRequest(" ", "Title", "MEDIUM", null, 60, "DRAFT", List.of())));
+        assertThrows(ResponseStatusException.class, () -> service.createTest(
+                new MockTestUpsertRequest("vol1", "Title", "UNKNOWN", null, 60, "DRAFT", List.of())));
+        assertThrows(ResponseStatusException.class, () -> service.createTest(
+                new MockTestUpsertRequest("vol1", "Title", "EASY", null, 601, "DRAFT", List.of())));
+        assertThrows(ResponseStatusException.class, () -> service.createTest(
+                new MockTestUpsertRequest("vol1", "Title", "EASY", null, 60, "PENDING", List.of())));
+        verifyNoInteractions(jdbc);
+    }
+
+    @Test
+    void returnsNotFoundWhenUpdatingOrDeletingMissingTests() {
+        when(jdbc.update(startsWith("UPDATE mock_test_items"), anyString(), anyString(), anyString(),
+                any(), any(), anyString(), anyString(), eq(99))).thenReturn(0);
+        when(jdbc.update("DELETE FROM mock_test_items WHERE id = ?", 99)).thenReturn(0);
+
+        assertThrows(ResponseStatusException.class, () -> service.updateTest(99, request("DRAFT")));
+        assertThrows(ResponseStatusException.class, () -> service.deleteTest(99));
+    }
+
+    @Test
+    void persistsAttemptAndKeepsResultWhenStudyPlanRefreshFails() {
+        UUID userId = UUID.randomUUID();
+        SubmitMockTestRequest request = new SubmitMockTestRequest(42, 650, 330, 320, 130, 200, 7200);
+        org.mockito.Mockito.doThrow(new IllegalStateException("plan unavailable"))
+                .when(studyPlanService).generateOrRefreshStudyPlan(userId);
+
+        MockTestAttempt result = service.submitAttempt(userId, request);
+
+        assertEquals(42, result.testId());
+        assertEquals(650, result.score());
+        verify(jdbc).update(startsWith("INSERT INTO user_mock_test_attempts"), any(Object[].class));
+        verify(studyPlanService).generateOrRefreshStudyPlan(userId);
+    }
+
+    @Test
+    void appliesOptionalCatalogAndSubmissionFiltersAndReturnsEmptyGuestHistory() {
+        when(jdbc.query(startsWith("SELECT t.id"), ArgumentMatchers.<RowMapper<MockTestItem>>any(),
+                isNull(), eq("vol-2"))).thenReturn(List.of());
+        when(jdbc.query(startsWith("SELECT t.id"), ArgumentMatchers.<RowMapper<MockTestItem>>any(),
+                isNull())).thenReturn(List.of());
+        when(jdbc.query(startsWith("SELECT a.id"), ArgumentMatchers.<RowMapper<MockTestSubmissionDto>>any(),
+                eq(42))).thenReturn(List.of());
+
+        assertTrue(service.listTests("vol-2", null).isEmpty());
+        assertTrue(service.listTests("all", null).isEmpty());
+        assertTrue(service.listAllSubmissions(42).isEmpty());
+        assertTrue(service.getHistoryAttempts(42, null).isEmpty());
+        verify(jdbc).query(startsWith("SELECT t.id"), ArgumentMatchers.<RowMapper<MockTestItem>>any(),
+                isNull(), eq("vol-2"));
+    }
+
+    @Test
+    void parsesQuestionJsonAndFallsBackToEmptyCollectionsForMalformedValues() throws Exception {
+        when(jdbc.query(anyString(), ArgumentMatchers.<RowMapper<MockTestQuestion>>any(), eq(42)))
+                .thenAnswer(invocation -> {
+                    RowMapper<MockTestQuestion> mapper = invocation.getArgument(1);
+                    ResultSet valid = mock(ResultSet.class);
+                    org.mockito.Mockito.lenient().when(valid.getString("options_json")).thenReturn("{\"A\":\"one\"}");
+                    org.mockito.Mockito.lenient().when(valid.getString("vocab_json")).thenReturn("[{\"word\":\"test\"}]");
+                    ResultSet malformed = mock(ResultSet.class);
+                    org.mockito.Mockito.lenient().when(malformed.getString("options_json")).thenReturn("not-json");
+                    org.mockito.Mockito.lenient().when(malformed.getString("vocab_json")).thenReturn("not-json");
+                    return List.of(mapper.mapRow(valid, 0), mapper.mapRow(malformed, 1));
+                });
+
+        List<MockTestQuestion> questions = service.getTestQuestions(42);
+
+        assertEquals("one", questions.getFirst().options().get("A"));
+        assertEquals(1, questions.getFirst().vocabList().size());
+        assertTrue(questions.get(1).options().isEmpty());
+        assertTrue(questions.get(1).vocabList().isEmpty());
     }
 
     private MockTestUpsertRequest request(String status) {

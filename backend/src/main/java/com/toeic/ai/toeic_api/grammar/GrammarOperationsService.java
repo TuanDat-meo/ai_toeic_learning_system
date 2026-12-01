@@ -303,7 +303,7 @@ public class GrammarOperationsService {
                   AND (? IS NULL OR lower(title) LIKE '%' || ? || '%' OR lower(code) LIKE '%' || ? || '%')
                 ORDER BY %s DESC, id ASC
                 LIMIT ? OFFSET ?
-                """.formatted(sortField);
+                """.replace("%s", sortField);
         List<Map<String, Object>> items = jdbc.queryForList(sql,
                 statusFilter, statusFilter, searchFilter, searchFilter, searchFilter,
                 safeSize, safePage * safeSize);
