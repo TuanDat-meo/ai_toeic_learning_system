@@ -21,6 +21,9 @@ export interface GrammarQuestionItem {
   translation?: string;
   difficulty?: QuestionDifficulty | string;
   orderIndex?: number;
+  topicId?: string;
+  topicCode?: string;
+  topicTitle?: string;
 }
 
 /** Chuyên đề ngữ pháp (nội dung lý thuyết + metadata). DB: grammar_topics */

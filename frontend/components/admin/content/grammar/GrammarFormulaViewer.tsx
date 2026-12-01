@@ -77,7 +77,7 @@ export const FormattedText: React.FC<{ text: string; className?: string }> = ({
   );
 };
 
-const UnderlinedFormattedText: React.FC<{ text: string; underlinedPart?: string }> = ({
+export const UnderlinedFormattedText: React.FC<{ text: string; underlinedPart?: string }> = ({
   text,
   underlinedPart,
 }) => {
