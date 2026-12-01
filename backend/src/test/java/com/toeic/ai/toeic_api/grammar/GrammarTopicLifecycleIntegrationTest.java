@@ -26,6 +26,21 @@ class GrammarTopicLifecycleIntegrationTest {
 
     @AfterEach
     void cleanUpFixtures() {
+        jdbc.update("DELETE FROM grammar_topics WHERE code LIKE 'COV-IMPORT-%'");
+        jdbc.update("DELETE FROM grammar_categories WHERE code LIKE 'cov_category_%'");
+        jdbc.update("DELETE FROM grammar_attempt WHERE topic_id LIKE 'lifecycle-%'");
+        jdbc.update("DELETE FROM user_grammar_progress WHERE topic_id LIKE 'lifecycle-%'");
+        jdbc.update("DELETE FROM grammar_learning_event WHERE topic_id LIKE 'lifecycle-%'");
+        jdbc.update("""
+                DELETE FROM grammar_review_schedule
+                WHERE question_id IN (
+                    SELECT DISTINCT question.value->>'id'
+                    FROM grammar_topics topic
+                    CROSS JOIN LATERAL jsonb_array_elements(COALESCE(topic.questions, '[]'::jsonb)) question(value)
+                    WHERE topic.id LIKE 'lifecycle-%'
+                )
+                """);
+        jdbc.update("DELETE FROM grammar_learning_config WHERE topic_id LIKE 'lifecycle-%'");
         jdbc.update("DELETE FROM grammar_topics WHERE code LIKE 'FOPT-%'");
         jdbc.update("""
                 DELETE FROM grammar_topic_questions
@@ -344,6 +359,190 @@ class GrammarTopicLifecycleIntegrationTest {
         assertThat(foreignKeyDeleteAction("fk_user_grammar_progress_topic")).isEqualTo("r");
         assertThat(foreignKeyDeleteAction("fk_grammar_topic_questions_topic")).isEqualTo("r");
         assertThat(foreignKeyDeleteAction("fk_grammar_topic_vocabulary_words_topic")).isEqualTo("r");
+    }
+
+    @Test
+    void addsUpdatesAndDeletesQuestionWithValidationAndPublishedLastQuestionGuard() {
+        String topicId = createTopic("Question CRUD");
+        jdbc.update("UPDATE grammar_topics SET status = 'DRAFT' WHERE id = ?", topicId);
+        assertThatThrownBy(() -> grammarService.addQuestion(topicId, Map.of("questionText", "Incomplete")))
+                .isInstanceOf(ResponseStatusException.class);
+
+        Map<String, Object> question = validQuestion("new-question", "New question");
+        var added = grammarService.addQuestion(topicId, question);
+        assertThat(added.questions()).hasSize(2);
+        assertThat(added.questions().getLast()).containsEntry("id", "new-question");
+
+        var updated = grammarService.updateQuestion(topicId, "new-question", validQuestion("ignored", "Updated question"));
+        assertThat(updated.questions().getLast()).containsEntry("id", "new-question").containsEntry("questionText", "Updated question");
+        assertThatThrownBy(() -> grammarService.updateQuestion(topicId, "missing", validQuestion("x", "x")))
+                .isInstanceOf(ResponseStatusException.class);
+
+        var deleted = grammarService.deleteQuestion(topicId, "new-question");
+        assertThat(deleted.questions()).hasSize(1);
+        assertThatThrownBy(() -> grammarService.deleteQuestion(topicId, "missing"))
+                .isInstanceOf(ResponseStatusException.class);
+        jdbc.update("UPDATE grammar_topics SET status = 'PUBLISHED' WHERE id = ?", topicId);
+        assertThatThrownBy(() -> grammarService.deleteQuestion(topicId, "preserved-question"))
+                .isInstanceOf(ResponseStatusException.class);
+    }
+
+    @Test
+    void savesGrammarAttemptIdempotentlyAndReturnsResumePosition() {
+        String topicId = createTopic("Attempt and resume");
+        UUID userId = jdbc.queryForObject("""
+                INSERT INTO users (email, password_hash, full_name, role, status)
+                VALUES (?, 'unused', 'Grammar learner', 'STUDENT', 'ACTIVE') RETURNING id
+                """, UUID.class, UUID.randomUUID() + "@example.test");
+        var request = new GrammarService.SaveGrammarAttemptRequest(
+                topicId, "preserved-question", "A", "practice", 1200, "event-once");
+
+        var result = grammarService.saveAttempt(userId, request);
+        assertThat(result.isCorrect()).isTrue();
+        assertThat(result.totalQuestions()).isEqualTo(1);
+        grammarService.saveAttempt(userId, new GrammarService.SaveGrammarAttemptRequest(
+                topicId, "preserved-question", "B", "practice", 800, "event-once"));
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM grammar_attempt WHERE user_id = ? AND client_event_id = ?",
+                Integer.class, userId, "event-once")).isEqualTo(1);
+        assertThat(grammarService.getResumeIndex(userId, topicId))
+                .containsEntry("startIndex", 0).containsEntry("answeredQuestions", 1);
+    }
+
+    @Test
+    void savesAndReadsTopicLearningConfigurationAndRejectsMissingTopic() {
+        String topicId = createTopic("Learning config");
+        var config = new GrammarService.GrammarLearningConfig(75, 5, false, true, false, true,
+                8, 4, 3, 0.55, 5, 180);
+        assertThatThrownBy(() -> grammarService.putLearningConfig(topicId, null, null))
+                .isInstanceOf(ResponseStatusException.class);
+        assertThatThrownBy(() -> grammarService.putLearningConfig("missing-topic", config, null))
+                .isInstanceOf(ResponseStatusException.class);
+
+        assertThat(grammarService.putLearningConfig(topicId, config, null)).isEqualTo(config);
+        assertThat(grammarService.getLearningConfig(topicId)).isEqualTo(config);
+    }
+
+    @Test
+    void createsUpdatesListsAndDeletesCustomGrammarCategory() {
+        String code = "cov_category_" + UUID.randomUUID().toString().replace("-", "").substring(0, 8);
+        List<Map<String, Object>> fields = List.of(Map.of(
+                "key", "tenseHint", "label", "Tense hint", "options", List.of("past", "present")));
+        assertThatThrownBy(() -> grammarService.createCategory(new GrammarService.GrammarCategoryRequest(
+                "Invalid-Code", "Invalid", List.of())))
+                .isInstanceOf(ResponseStatusException.class);
+        assertThatThrownBy(() -> grammarService.createCategory(new GrammarService.GrammarCategoryRequest(
+                code, "Invalid duplicate fields", List.of(
+                        Map.of("key", "same", "label", "First"), Map.of("key", "same", "label", "Second")))))
+                .isInstanceOf(ResponseStatusException.class);
+
+        var created = grammarService.createCategory(new GrammarService.GrammarCategoryRequest(code, "Coverage category", fields));
+        assertThat(created.code()).isEqualTo(code);
+        assertThat(grammarService.listCategories()).extracting(GrammarService.GrammarCategory::code).contains(code);
+        var updated = grammarService.updateCategory(code,
+                new GrammarService.GrammarCategoryRequest(code, "Updated category", fields));
+        assertThat(updated.name()).isEqualTo("Updated category");
+        assertThatThrownBy(() -> grammarService.createCategory(new GrammarService.GrammarCategoryRequest(code, "Duplicate", List.of())))
+                .isInstanceOf(ResponseStatusException.class);
+
+        assertThatThrownBy(() -> grammarService.deleteCategory("missing-category"))
+                .isInstanceOf(ResponseStatusException.class);
+        assertThatThrownBy(() -> grammarService.deleteCategory("other"))
+                .isInstanceOf(ResponseStatusException.class);
+        grammarService.deleteCategory(code);
+        assertThat(grammarService.listCategories()).extracting(GrammarService.GrammarCategory::code).doesNotContain(code);
+    }
+
+    @Test
+    void updatesOnlySuppliedTopicFieldsAndRejectsEditingArchivedTopic() {
+        String topicId = createTopic("Partial update");
+        jdbc.update("""
+                UPDATE grammar_topics SET english_title = 'Original English title', summary = 'Original summary',
+                    target_score = 'ALL', grammar_group = 'other', difficulty = 'MEDIUM',
+                    examples = '[{"sentence":"The office opens early.","translation":"Văn phòng mở cửa sớm."}]'::jsonb
+                WHERE id = ?
+                """, topicId);
+        var before = grammarService.getTopic(topicId, null);
+        var updated = grammarService.updateTopic(topicId, new GrammarService.UpdateGrammarTopicRequest(
+                null, "Updated title", null, null, null, null, null, "DRAFT", null, null,
+                null, null, null, null, null, null, null, null, null, null, null, null, null, null));
+
+        assertThat(updated.title()).isEqualTo("Updated title");
+        assertThat(updated.code()).isEqualTo(before.code());
+        assertThat(updated.englishTitle()).isEqualTo("Original English title");
+        assertThat(updated.questions()).isEqualTo(before.questions());
+
+        grammarService.archiveTopic(topicId);
+        assertThatThrownBy(() -> grammarService.updateTopic(topicId, new GrammarService.UpdateGrammarTopicRequest(
+                null, "Cannot edit archived", null, null, null, null, null, null, null, null,
+                null, null, null, null, null, null, null, null, null, null, null, null, null, null)))
+                .isInstanceOf(ResponseStatusException.class)
+                .satisfies(error -> assertThat(((ResponseStatusException) error).getStatusCode())
+                        .isEqualTo(HttpStatus.NOT_FOUND));
+    }
+
+    @Test
+    void returnsNotFoundForMissingGrammarTopicReadsAndUpdates() {
+        String missingId = "lifecycle-missing-" + UUID.randomUUID();
+        assertThatThrownBy(() -> grammarService.getTopic(missingId, null))
+                .isInstanceOf(ResponseStatusException.class);
+        var request = new GrammarService.UpdateGrammarTopicRequest(
+                null, "Missing", null, null, null, null, null, null, null, null,
+                null, null, null, null, null, null, null, null, null, null, null, null, null, null);
+        assertThatThrownBy(() -> grammarService.updateTopic(missingId, request))
+                .isInstanceOf(ResponseStatusException.class)
+                .satisfies(error -> assertThat(((ResponseStatusException) error).getStatusCode())
+                        .isEqualTo(HttpStatus.NOT_FOUND));
+    }
+
+    @Test
+    void createsGrammarTopicHierarchyWithNewParent() {
+        String suffix = UUID.randomUUID().toString().replace("-", "").substring(0, 12);
+        var child = new GrammarService.CreateGrammarTopicRequest(
+                "COV-CHILD-" + suffix, "Child Vietnamese " + suffix, "Child English " + suffix,
+                null, null, "Part 5", "ALL", "DRAFT", "A valid summary for this topic.", "",
+                null, null, "other", null, List.of("Part 5"), "MEDIUM", Map.of(), Map.of(),
+                List.of(), List.of(), List.of(), List.of(), List.of(), null);
+
+        var hierarchy = grammarService.createTopicWithNewParent(new GrammarService.CreateGrammarTopicWithParentRequest(
+                "Parent Vietnamese " + suffix, "Parent English " + suffix, child));
+
+        assertThat(hierarchy.parent().id()).isNotBlank();
+        assertThat(hierarchy.child().parentTopicId()).isEqualTo(hierarchy.parent().id());
+        assertThat(hierarchy.child().title()).isEqualTo("Child Vietnamese " + suffix);
+        jdbc.update("DELETE FROM grammar_topics WHERE id = ?", hierarchy.child().id());
+        jdbc.update("DELETE FROM grammar_topics WHERE id = ?", hierarchy.parent().id());
+    }
+
+    @Test
+    void importsStructuredGrammarTopicAndUpdatesMatchingCode() throws Exception {
+        String code = "COV-IMPORT-" + UUID.randomUUID().toString().replace("-", "").substring(0, 10);
+        var mapper = new com.fasterxml.jackson.databind.ObjectMapper();
+        var first = mapper.readTree("""
+                {"code":"%s","title":"Imported grammar","englishTitle":"Imported Grammar",
+                 "part":"PART_5","targetScore":"ALL","status":"DRAFT","summary":"Summary",
+                 "grammarGroup":"other","difficulty":"MEDIUM","toeicParts":["Part 5"],
+                 "theory":{"rule":"Subject and verb agree"},"metadata":{},"examples":[],"wordFamilyWords":[]}
+                """.formatted(code));
+        grammarService.syncFromImportItem(first);
+        var second = mapper.readTree("""
+                {"code":"%s","title":"Updated imported grammar","englishTitle":"Updated Grammar",
+                 "part":"PART_6","targetScore":"ALL","status":"DRAFT","summary":"Updated summary",
+                 "grammarGroup":"other","difficulty":"MEDIUM","toeicParts":["Part 6"],
+                 "theory":{"rule":"Updated rule"},"metadata":{},"examples":[],"wordFamilyWords":[]}
+                """.formatted(code));
+        grammarService.syncFromImportItem(second);
+
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM grammar_topics WHERE code = ?", Integer.class, code)).isEqualTo(1);
+        assertThat(jdbc.queryForObject("SELECT title FROM grammar_topics WHERE code = ?", String.class, code))
+                .isEqualTo("Updated imported grammar");
+        assertThat(jdbc.queryForObject("SELECT part FROM grammar_topics WHERE code = ?", String.class, code))
+                .isEqualTo("Part 6");
+    }
+
+    private Map<String, Object> validQuestion(String id, String text) {
+        return Map.of("id", id, "questionText", text, "part", "Part 5",
+                "options", Map.of("A", "one", "B", "two", "C", "three", "D", "four"),
+                "correctAnswer", "A", "explanation", "Because A is correct.");
     }
 
     private String createTopic(String label) {

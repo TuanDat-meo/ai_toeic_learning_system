@@ -150,4 +150,46 @@ class AiReviewServiceTest {
                 .satisfies(exception -> assertThat(((ResponseStatusException) exception).getStatusCode().value())
                         .isEqualTo(404));
     }
+
+    @Test
+    void rejectsNullAndEmptyPayloadWithoutDatabaseOrAuditChanges() {
+        UUID contentId = UUID.randomUUID();
+        UUID adminId = UUID.randomUUID();
+
+        assertThatThrownBy(() -> aiReviewService.updatePayload(contentId, null, adminId, "127.0.0.1"))
+                .isInstanceOf(ResponseStatusException.class)
+                .satisfies(exception -> assertThat(((ResponseStatusException) exception).getStatusCode().value())
+                        .isEqualTo(400));
+        assertThatThrownBy(() -> aiReviewService.updatePayload(contentId, Map.of(), adminId, "127.0.0.1"))
+                .isInstanceOf(ResponseStatusException.class)
+                .satisfies(exception -> assertThat(((ResponseStatusException) exception).getStatusCode().value())
+                        .isEqualTo(400));
+
+        verify(jdbc, never()).update(anyString(), any(Object[].class));
+        verify(auditLogService, never()).record(any(), anyString(), anyString(), any(), anyString(), anyString());
+    }
+
+    @Test
+    void appliesQueueStatusFiltersAndClampsRequestedLimits() {
+        when(jdbc.query(anyString(), org.mockito.ArgumentMatchers.<RowMapper<AiReviewService.ReviewItem>>any(),
+                org.mockito.ArgumentMatchers.anyInt())).thenReturn(List.of());
+        when(jdbc.queryForObject(anyString(),
+                org.mockito.ArgumentMatchers.<RowMapper<AiReviewService.Counts>>any()))
+                        .thenReturn(new AiReviewService.Counts(2, 3, 4));
+
+        var pending = aiReviewService.getQueue(AiReviewStatus.PENDING, 0);
+        aiReviewService.getQueue(AiReviewStatus.APPROVED, 20);
+        aiReviewService.getQueue(AiReviewStatus.REJECTED, 200);
+        aiReviewService.getQueue(AiReviewStatus.ALL, 50);
+
+        assertThat(pending.counts()).isEqualTo(new AiReviewService.Counts(2, 3, 4));
+        verify(jdbc).query(contains("validation_status = 'PENDING'"),
+                org.mockito.ArgumentMatchers.<RowMapper<AiReviewService.ReviewItem>>any(), eq(1));
+        verify(jdbc).query(contains("validation_status = 'PASSED'"),
+                org.mockito.ArgumentMatchers.<RowMapper<AiReviewService.ReviewItem>>any(), eq(20));
+        verify(jdbc).query(contains("validation_status = 'REJECTED'"),
+                org.mockito.ArgumentMatchers.<RowMapper<AiReviewService.ReviewItem>>any(), eq(100));
+        verify(jdbc).query(contains("ORDER BY CASE"),
+                org.mockito.ArgumentMatchers.<RowMapper<AiReviewService.ReviewItem>>any(), eq(50));
+    }
 }
