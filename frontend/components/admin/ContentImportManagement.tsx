@@ -59,12 +59,29 @@ import { VocabularyPreviewList } from './import/VocabularyPreviewList';
 import { GrammarPreviewList } from './import/GrammarPreviewList';
 import { ReadingPreviewList } from './import/ReadingPreviewList';
 import { GenericPreviewTable } from './import/GenericPreviewTable';
+import { buildSampleExcelXlsxBlob } from '@/lib/api/listening';
 
-function downloadSample(type: ImportedContentType, format: 'json' | 'csv') {
+function downloadSample(type: ImportedContentType, format: 'json' | 'csv' | 'xlsx') {
   const config = CONTENT_TYPES.find((c) => c.id === type) ?? CONTENT_TYPES[0];
   const filename = `mau-import-${type.toLowerCase()}.${format}`;
-  let content = '';
 
+  if (format === 'xlsx') {
+    const keys = Object.keys(config.sample);
+    const values = keys.map((k) => {
+      const val = config.sample[k];
+      return typeof val === 'object' ? JSON.stringify(val) : String(val ?? '');
+    });
+    const blob = buildSampleExcelXlsxBlob(keys, values);
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = filename;
+    link.click();
+    URL.revokeObjectURL(url);
+    return;
+  }
+
+  let content = '';
   if (format === 'json') {
     content = JSON.stringify([config.sample], null, 2);
   } else {
@@ -870,6 +887,14 @@ export function ContentImportManagement() {
                 >
                   <FileSpreadsheet size={14} aria-hidden="true" />
                   Mẫu CSV
+                </button>
+                <button
+                  type="button"
+                  onClick={() => downloadSample(type, 'xlsx')}
+                  className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-emerald-200 bg-emerald-50/70 px-2.5 text-xs font-semibold text-emerald-800 hover:bg-emerald-100"
+                >
+                  <FileSpreadsheet size={14} aria-hidden="true" />
+                  Mẫu Excel (.xlsx)
                 </button>
                 <button
                   type="button"

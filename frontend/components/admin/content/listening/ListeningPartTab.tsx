@@ -23,6 +23,7 @@ interface ListeningPartTabProps {
 
 function AdminListeningCardItem({
   card,
+  categoryLabel,
   onEdit,
   onToggleStatus,
   onDelete,
@@ -31,6 +32,7 @@ function AdminListeningCardItem({
   onPractice,
 }: {
   card: LevelCategoryCardData;
+  categoryLabel: string;
   onEdit: (e: React.MouseEvent) => void;
   onToggleStatus?: (e: React.MouseEvent) => void;
   onDelete: () => void;
@@ -75,9 +77,13 @@ function AdminListeningCardItem({
             <span className="font-medium">Số câu luyện tập:</span>
             <strong className="text-blue-700 font-mono font-bold">{totalQ} câu</strong>
           </div>
-          <div className="flex justify-between items-center text-slate-600">
-            <span className="font-medium">Phân loại đề:</span>
-            <span className="font-semibold text-slate-800">{card.part}</span>
+          <div className="flex justify-between items-center text-slate-600 gap-2">
+            <span className="font-medium shrink-0">
+              {card.type === "level" ? "Cấp độ điểm:" : "Phân loại:"}
+            </span>
+            <span className="font-semibold text-slate-800 text-right truncate">
+              {card.type === "level" ? (card.targetLevel || "Theo cấp độ") : categoryLabel}
+            </span>
           </div>
           <div className="flex justify-between items-center text-slate-600">
             <span className="font-medium">Thao tác nhanh:</span>
@@ -212,6 +218,7 @@ export const ListeningPartTab: React.FC<ListeningPartTabProps> = ({
           <AdminListeningCardItem
             key={lvl.id}
             card={lvl}
+            categoryLabel={categorySectionTitle}
             onEdit={(e) => handleOpenEditLevel(lvl, e)}
             onToggleStatus={(e) => handleToggleLevelStatus?.(lvl, e)}
             onDelete={() => setDeleteLevelConfirm(lvl)}
@@ -261,6 +268,7 @@ export const ListeningPartTab: React.FC<ListeningPartTabProps> = ({
             <AdminListeningCardItem
               key={cat.id}
               card={cat}
+              categoryLabel={categorySectionTitle}
               onEdit={(e) => handleOpenEditLevel(cat, e)}
               onToggleStatus={(e) => handleToggleLevelStatus?.(cat, e)}
               onDelete={() => setDeleteLevelConfirm(cat)}

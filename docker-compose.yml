@@ -23,8 +23,6 @@ services:
     depends_on:
       postgres:
         condition: service_started
-      ollama-model-init:
-        condition: service_completed_successfully
     env_file:
       - .env
     environment:
@@ -46,6 +44,7 @@ services:
       - "${BACKEND_PORT_BIND:-8080:8080}"
 
   ollama:
+    profiles: [ "ollama" ]
     image: ollama/ollama:latest
     container_name: toeic-ollama
     restart: unless-stopped
@@ -54,13 +53,14 @@ services:
     volumes:
       - ollama-data:/root/.ollama
     healthcheck:
-      test: ["CMD", "ollama", "list"]
+      test: [ "CMD", "ollama", "list" ]
       interval: 5s
       timeout: 5s
       retries: 20
       start_period: 10s
 
   ollama-model-init:
+    profiles: [ "ollama" ]
     image: ollama/ollama:latest
     container_name: toeic-ollama-model-init
     restart: "no"
@@ -69,11 +69,11 @@ services:
         condition: service_healthy
     environment:
       OLLAMA_HOST: http://ollama:11434
-    entrypoint: ["ollama"]
-    command: ["pull", "${GRAMMAR_OLLAMA_MODEL:-qwen2.5:3b}"]
+    entrypoint: [ "ollama" ]
+    command: [ "pull", "${GRAMMAR_OLLAMA_MODEL:-qwen2.5:3b}" ]
 
   ocr:
-    profiles: ["ocr"]
+    profiles: [ "ocr" ]
     build:
       context: ./ocr-service
     image: ai_toeic_learning_system-ocr:latest

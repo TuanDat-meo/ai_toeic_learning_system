@@ -2,11 +2,12 @@
 
 import React from "react";
 import { Plus, Bookmark, Pencil, Trash2, Languages, FileText, Headphones, ChevronRight } from "lucide-react";
-import { DictationCardData } from "@/app/admin/content/listening/types";
+import { DictationCardData, formatListeningSourceLabel } from "@/app/admin/content/listening/types";
 
 interface ListeningDictationTabProps {
-  selectedYear: "2024" | "2023" | "2022";
-  setSelectedYear: (year: "2024" | "2023" | "2022") => void;
+  selectedYear: string;
+  setSelectedYear: (year: string) => void;
+  availableSources?: string[];
   statusFilter?: "ALL" | "PUBLISHED" | "DRAFT";
   setStatusFilter?: (status: "ALL" | "PUBLISHED" | "DRAFT") => void;
   flaggedReviewIds: number[];
@@ -140,8 +141,8 @@ function AdminDictationCardItem({
             <strong className="text-blue-700 font-mono font-bold">{card.totalQuestions} câu</strong>
           </div>
           <div className="flex justify-between items-center text-slate-600">
-            <span className="font-medium">Năm xuất bản:</span>
-            <span className="font-mono text-slate-800 font-semibold">ETS {card.year}</span>
+            <span className="font-medium">Nguồn / Bộ đề:</span>
+            <span className="font-mono text-slate-800 font-semibold">{formatListeningSourceLabel(card.year)}</span>
           </div>
         </div>
       </div>
@@ -173,6 +174,7 @@ function AdminDictationCardItem({
 export const ListeningDictationTab: React.FC<ListeningDictationTabProps> = ({
   selectedYear,
   setSelectedYear,
+  availableSources = ["2024", "2023", "2022"],
   statusFilter = "ALL",
   setStatusFilter,
   flaggedReviewIds,
@@ -188,22 +190,33 @@ export const ListeningDictationTab: React.FC<ListeningDictationTabProps> = ({
 }) => {
   return (
     <div className="space-y-6">
-      {/* Thanh lọc theo Năm & Trạng thái & Thêm bài */}
+      {/* Thanh lọc theo Nguồn / Bộ đề & Trạng thái & Thêm bài */}
       <div className="flex flex-wrap items-center justify-between gap-3">
-        {/* Lọc Năm & Trạng thái */}
+        {/* Lọc Nguồn / Bộ đề & Trạng thái */}
         <div className="flex flex-wrap items-center gap-2">
-          {(["2024", "2023", "2022"] as const).map((year) => (
+          <button
+            type="button"
+            onClick={() => setSelectedYear("ALL")}
+            className={`px-3.5 py-1.5 rounded-full text-xs font-bold transition cursor-pointer ${
+              selectedYear === "ALL"
+                ? "bg-blue-600 text-white shadow-sm shadow-blue-500/25"
+                : "bg-white border border-slate-200 text-slate-700 hover:bg-slate-50"
+            }`}
+          >
+            Tất cả bộ đề
+          </button>
+          {availableSources.map((src) => (
             <button
-              key={year}
+              key={src}
               type="button"
-              onClick={() => setSelectedYear(year)}
-              className={`px-4 py-1.5 rounded-full text-xs font-bold transition cursor-pointer ${
-                selectedYear === year
+              onClick={() => setSelectedYear(src)}
+              className={`px-3.5 py-1.5 rounded-full text-xs font-bold transition cursor-pointer ${
+                selectedYear === src
                   ? "bg-blue-600 text-white shadow-sm shadow-blue-500/25"
                   : "bg-white border border-slate-200 text-slate-700 hover:bg-slate-50"
               }`}
             >
-              ETS {year}
+              {formatListeningSourceLabel(src)}
             </button>
           ))}
 
@@ -238,7 +251,7 @@ export const ListeningDictationTab: React.FC<ListeningDictationTabProps> = ({
             className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold transition cursor-pointer shadow-xs"
           >
             <Plus className="w-3.5 h-3.5" />
-            Thêm bài nghe chép
+            Thêm bài luyện nghe
           </button>
 
           <button
@@ -252,10 +265,10 @@ export const ListeningDictationTab: React.FC<ListeningDictationTabProps> = ({
         </div>
       </div>
 
-      {/* Danh sách các phần Test: Test 1 đến Test 10 */}
+      {/* Danh sách các bài luyện nghe gom theo Test hoặc Chủ đề */}
       {Object.keys(testsGrouped).length === 0 ? (
         <p className="rounded-xl border border-dashed border-slate-300 px-4 py-8 text-center text-xs text-slate-500">
-          Chưa có bài nghe chép chính tả cho năm {selectedYear}.
+          Chưa có bài luyện nghe nào cho bộ đề {selectedYear === "ALL" ? "này" : formatListeningSourceLabel(selectedYear)}.
         </p>
       ) : Object.keys(testsGrouped).map(Number).sort((a, b) => a - b).map((testNum) => {
         const cardsInTest = testsGrouped[testNum] || [];
@@ -266,7 +279,7 @@ export const ListeningDictationTab: React.FC<ListeningDictationTabProps> = ({
             <div className="flex items-center gap-2">
               <span className="w-1 h-5 bg-blue-600 rounded-full" />
               <h3 className="text-base font-extrabold text-slate-900">
-                Test {testNum}
+                {testNum === 0 ? "Bài nghe chủ đề / Bổ trợ" : `Test ${testNum}`}
               </h3>
             </div>
 
