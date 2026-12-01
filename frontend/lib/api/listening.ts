@@ -1042,6 +1042,501 @@ export function buildSampleExcelXlsxBlob(headers: string[], rowValues: string[])
   });
 }
 
+function tryParseInlineOptionsFromText(text: string): Record<string, string> | undefined {
+  const clean = (text || '').replace(/\r?\n/g, ' ').trim();
+  const mA = clean.search(/\(\s*A\s*\)/i);
+  const mB = clean.search(/\(\s*B\s*\)/i);
+  const mC = clean.search(/\(\s*C\s*\)/i);
+  if (mA === -1 || mB === -1 || mC === -1 || !(mA < mB && mB < mC)) return undefined;
+  const mD = clean.search(/\(\s*D\s*\)/i);
+  const strip = (s: string) => s.replace(/^\(\s*[A-D]\s*\)\s*/i, '').trim();
+  const out: Record<string, string> = {
+    A: strip(clean.slice(mA, mB)),
+    B: strip(clean.slice(mB, mC)),
+    C: strip(mD > mC ? clean.slice(mC, mD) : clean.slice(mC)),
+  };
+  if (mD > mC) out.D = strip(clean.slice(mD));
+  return out;
+}
+
+function inferRelativeMediaUrlFromLocalPath(
+  localFileOrUnitId: string,
+  year: string,
+  testNum: number,
+  folderSlug?: string
+): { audioUrl?: string; imageUrl?: string } {
+  const cleanYear = /^\d{4}$/.test(year) ? year : '2024';
+  const basePrefix = folderSlug?.trim()
+    ? `/ets_2024_lc/${folderSlug.trim()}`
+    : `/ets_${cleanYear}_lc/test_${testNum}`;
+
+  const norm = (localFileOrUnitId || '').replace(/\\/g, '/').trim();
+  if (!norm) return {};
+
+  // Nếu đã là URL hợp lệ (/... hoặc http...)
+  if (/^https?:\/\//i.test(norm) || (norm.startsWith('/') && !norm.startsWith('//'))) {
+    return { audioUrl: norm };
+  }
+
+  // Nếu là đường dẫn local dạng "Audio_Cat_Tung_Cau/Test_01/q1.mp3" hoặc "q1.mp3"
+  const baseName = norm.split('/').pop() || '';
+  if (/\.(mp3|wav|ogg|m4a)$/i.test(baseName)) {
+    const q1Match = baseName.match(/^q([1-6])\./i);
+    return {
+      audioUrl: `${basePrefix}/${baseName}`,
+      imageUrl: q1Match ? `${basePrefix}/q${q1Match[1]}.jpg` : undefined,
+    };
+  }
+
+  // Suy từ mã unitId dạng ETS_2024_T01_P1_Q01, P2_Q07, P3_C01, P4_T01
+  const p12Match = norm.match(/P([12])[_-]Q0?(\d{1,2})/i);
+  if (p12Match) {
+    const pNum = Number(p12Match[1]);
+    const qNum = Number(p12Match[2]);
+    return {
+      audioUrl: `${basePrefix}/q${qNum}.mp3`,
+      imageUrl: pNum === 1 && qNum >= 1 && qNum <= 6 ? `${basePrefix}/q${qNum}.jpg` : undefined,
+    };
+  }
+  const p3Match = norm.match(/P3[_-]C0?(\d{1,2})/i);
+  if (p3Match) {
+    return { audioUrl: `${basePrefix}/c${Number(p3Match[1])}.mp3` };
+  }
+  const p4Match = norm.match(/P4[_-]T0?(\d{1,2})/i);
+  if (p4Match) {
+    return { audioUrl: `${basePrefix}/talk${Number(p4Match[1])}.mp3` };
+  }
+  return {};
+}
+
+function matchUploadedMediaForQuestion(
+  qGlobalNum1Based: number,
+  part: DictationQuestion['part'],
+  uploadedMedia: UploadedMediaItem[],
+  longAudioSliceUrl?: string
+): { audioUrl?: string; imageUrl?: string } {
+  const audios = uploadedMedia.filter((m) => m.mediaType === 'audio');
+  const images = uploadedMedia.filter((m) => m.mediaType === 'image');
+
+  let matchedAudio: string | undefined = longAudioSliceUrl;
+  let matchedImage: string | undefined;
+
+  const findByNumber = (items: UploadedMediaItem[], isAudioFile: boolean): string | undefined => {
+    for (const item of items) {
+      const base = item.fileName.replace(/\.[^.]+$/, '').toLowerCase();
+      // Range match: g62_64, q32_34, 32-34
+      const rangeM = base.match(/(?:q|g|c|cau|_|-|^)(\d{1,3})[_-](\d{1,3})$/i);
+      if (rangeM) {
+        const s = Number(rangeM[1]);
+        const e = Number(rangeM[2]);
+        if (qGlobalNum1Based >= s && qGlobalNum1Based <= e) return item.url;
+      }
+      // Part 3 conversation c1..c13 -> câu 32..70
+      if (isAudioFile && part === 'Part 3') {
+        const convM = base.match(/(?:^|[_-])(?:c|conv)(\d{1,2})$/i);
+        if (convM) {
+          const cNum = Number(convM[1]);
+          const expectedConv = qGlobalNum1Based >= 32 ? Math.floor((qGlobalNum1Based - 32) / 3) + 1 : Math.floor((qGlobalNum1Based - 1) / 3) + 1;
+          if (cNum === expectedConv) return item.url;
+        }
+      }
+      // Part 4 talk1..talk10 / p4_t1..10 -> câu 71..100
+      if (isAudioFile && part === 'Part 4') {
+        const talkM = base.match(/(?:^|[_-])(?:talk|p4_t)(\d{1,2})$/i);
+        if (talkM) {
+          const tNum = Number(talkM[1]);
+          const expectedTalk = qGlobalNum1Based >= 71 ? Math.floor((qGlobalNum1Based - 71) / 3) + 1 : Math.floor((qGlobalNum1Based - 1) / 3) + 1;
+          if (tNum === expectedTalk) return item.url;
+        }
+      }
+      // Direct question match: q1, cau1, test1_q1, 01
+      const singleM = base.match(/(?:q|cau|question|_)0*(\d{1,3})$/i) || base.match(/^0*(\d{1,3})$/);
+      if (singleM && Number(singleM[1]) === qGlobalNum1Based) {
+        return item.url;
+      }
+    }
+    return undefined;
+  };
+
+  if (!matchedAudio && audios.length > 0) {
+    matchedAudio = findByNumber(audios, true) || audios[Math.min(audios.length - 1, qGlobalNum1Based - 1)]?.url;
+  }
+  if (images.length > 0) {
+    matchedImage = findByNumber(images, false);
+  }
+  return { audioUrl: matchedAudio, imageUrl: matchedImage };
+}
+
+export interface BulkListeningPrepareResult {
+  preparedFile: File;
+  autoBoundAudioCount: number;
+  convertedRawFormat: boolean;
+}
+
+/**
+ * Tiền xử lý thông minh file JSON / XLSX tải trên mạng về (kể cả khi KHÔNG CÓ audioUrl hoặc là file OCR thô 54 cụm audioUnits):
+ * - Tự động ghép các file Audio/Ảnh người dùng chọn kèm (hoặc 1 file Audio dài cắt mốc #t=start,end)
+ * - Tự động chuyển đường dẫn cục bộ (audioFile / unitId) sang đường dẫn chuẩn /ets_2024_lc/...
+ * - Tự động gom nhóm thành 4 bài chuẩn Part 1, Part 2, Part 3, Part 4 thay vì 54 bài lẻ
+ */
+export async function prepareBulkListeningImportFile(
+  rawFile: File,
+  options?: {
+    uploadedMedia?: UploadedMediaItem[];
+    longAudioBaseUrl?: string;
+    longAudioFile?: File;
+    folderSlug?: string;
+  }
+): Promise<BulkListeningPrepareResult> {
+  const uploadedMedia = options?.uploadedMedia || [];
+  const folderSlug = options?.folderSlug?.trim() || '';
+  const ext = (rawFile.name.split('.').pop() || '').toLowerCase();
+
+  let autoBoundAudioCount = 0;
+  let convertedRawFormat = false;
+
+  // Nếu là file .xlsx và người dùng có đính kèm media / thư mục, đọc các dòng qua API import-package
+  if (ext === 'xlsx' && (uploadedMedia.length > 0 || options?.longAudioBaseUrl || folderSlug)) {
+    const pkg = await uploadListeningPackageOrExcel(rawFile, folderSlug || undefined);
+    if (pkg.structuredRows.length > 0) {
+      const mapped = mapStructuredRowsToQuestions(pkg.structuredRows, 'ALL', true);
+      const slices =
+        options?.longAudioFile && options?.longAudioBaseUrl
+          ? await detectAudioSlicesInBrowser(options.longAudioFile, mapped.length)
+          : [];
+      const enriched = mapped.map((q, idx) => {
+        const sliceUrl =
+          options?.longAudioBaseUrl && slices[idx]
+            ? `${options.longAudioBaseUrl}#t=${slices[idx].startTime},${slices[idx].endTime}`
+            : undefined;
+        const matched = matchUploadedMediaForQuestion(idx + 1, q.part, uploadedMedia, sliceUrl);
+        const inferred = !q.audioUrl && folderSlug
+          ? inferRelativeMediaUrlFromLocalPath(`q${idx + 1}.mp3`, '2024', 1, folderSlug)
+          : {};
+        const finalAudio = matched.audioUrl || q.audioUrl || inferred.audioUrl || '';
+        const finalImage = matched.imageUrl || q.imageUrl || inferred.imageUrl || '';
+        if (!q.audioUrl && finalAudio) autoBoundAudioCount++;
+        return { ...q, audioUrl: finalAudio, imageUrl: finalImage || undefined };
+      });
+
+      const partOrder: DictationQuestion['part'][] = ['Part 1', 'Part 2', 'Part 3', 'Part 4'];
+      const baseTitle = rawFile.name.replace(/\.[^.]+$/, '').replace(/[_-]+/g, ' ').trim();
+      const cards = partOrder
+        .map((p) => {
+          const qs = enriched.filter((q) => q.part === p).map((q, i) => ({ ...q, id: i + 1 }));
+          if (qs.length === 0) return null;
+          return {
+            recordType: 'DICTATION',
+            title: `${baseTitle} - ${p}`,
+            part: p,
+            testNumber: 1,
+            year: '2024',
+            totalQuestions: qs.length,
+            audioUrl: qs[0]?.audioUrl || '',
+            transcript: qs[0]?.fullTranscript || '',
+            vietnameseTranslation: qs[0]?.vietnameseTranslation || '',
+            questions: qs,
+          };
+        })
+        .filter(Boolean);
+
+      const jsonBlob = new File([JSON.stringify(cards, null, 2)], `${baseTitle}-prepared.json`, {
+        type: 'application/json',
+      });
+      return { preparedFile: jsonBlob, autoBoundAudioCount, convertedRawFormat: true };
+    }
+  }
+
+  if (ext !== 'json') {
+    return { preparedFile: rawFile, autoBoundAudioCount: 0, convertedRawFormat: false };
+  }
+
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(await rawFile.text());
+  } catch {
+    return { preparedFile: rawFile, autoBoundAudioCount: 0, convertedRawFormat: false };
+  }
+
+  if (!parsed || typeof parsed !== 'object') {
+    return { preparedFile: rawFile, autoBoundAudioCount: 0, convertedRawFormat: false };
+  }
+
+  const rootObj = parsed as Record<string, unknown>;
+
+  // TRƯỜNG HỢP 1: File JSON thô tải về dạng { audioUnits: [...] } hoặc { listening: { audioContentUnits / part1..4 } }
+  const listeningNode = (rootObj.listening || {}) as Record<string, unknown>;
+  let rawUnits: Array<Record<string, unknown>> | null = null;
+  if (Array.isArray(rootObj.audioUnits)) {
+    rawUnits = rootObj.audioUnits as Array<Record<string, unknown>>;
+  } else if (Array.isArray(listeningNode.audioContentUnits)) {
+    rawUnits = listeningNode.audioContentUnits as Array<Record<string, unknown>>;
+  } else if (
+    Array.isArray(listeningNode.part1) ||
+    Array.isArray(listeningNode.part2) ||
+    Array.isArray(listeningNode.part3) ||
+    Array.isArray(listeningNode.part4)
+  ) {
+    rawUnits = [
+      ...((listeningNode.part1 as Array<Record<string, unknown>>) || []),
+      ...((listeningNode.part2 as Array<Record<string, unknown>>) || []),
+      ...((listeningNode.part3 as Array<Record<string, unknown>>) || []),
+      ...((listeningNode.part4 as Array<Record<string, unknown>>) || []),
+    ];
+  }
+
+  if (rawUnits && rawUnits.length > 0) {
+    convertedRawFormat = true;
+    const rootTestCode = String(rootObj.testCode || rawUnits[0]?.testCode || rawFile.name.replace(/\.[^.]+$/, '')).trim();
+    const yearMatch = rootTestCode.match(/\b(202\d)\b/);
+    const year = yearMatch ? yearMatch[1] : '2024';
+    const testMatch = rootTestCode.match(/(?:test|t)[_\s-]*0?(\d+)/i);
+    const testNumber = testMatch ? Math.max(1, Number(testMatch[1])) : 1;
+
+    const slices =
+      options?.longAudioFile && options?.longAudioBaseUrl
+        ? await detectAudioSlicesInBrowser(options.longAudioFile, rawUnits.length)
+        : [];
+
+    const partBuckets: Record<DictationQuestion['part'], DictationQuestion[]> = {
+      'Part 1': [],
+      'Part 2': [],
+      'Part 3': [],
+      'Part 4': [],
+    };
+
+    rawUnits.forEach((u, uIdx) => {
+      const pRaw = String(u.partNumber ?? u.part ?? '');
+      const part = resolveQuestionPart(pRaw, uIdx, rawUnits!.length, 'ALL');
+      const unitId = String(u.unitId || u.questionNumber || '');
+      const qNumMatch = unitId.match(/Q0?(\d{1,3})/i);
+      const approxGlobalQ = qNumMatch
+        ? Number(qNumMatch[1])
+        : part === 'Part 3'
+        ? 32 + partBuckets['Part 3'].length
+        : part === 'Part 4'
+        ? 71 + partBuckets['Part 4'].length
+        : uIdx + 1;
+
+      const sliceUrl =
+        options?.longAudioBaseUrl && slices[uIdx]
+          ? `${options.longAudioBaseUrl}#t=${slices[uIdx].startTime},${slices[uIdx].endTime}`
+          : undefined;
+      const matchedUploaded = matchUploadedMediaForQuestion(approxGlobalQ, part, uploadedMedia, sliceUrl);
+      const rawAudioField = String(u.audioUrl || u.audioURL || '').trim();
+      const inferred = inferRelativeMediaUrlFromLocalPath(
+        rawAudioField || String(u.audioFile || '') || unitId,
+        year,
+        testNumber,
+        folderSlug || undefined
+      );
+
+      const finalAudioUrl = matchedUploaded.audioUrl || inferred.audioUrl || '';
+      const finalImageUrl = matchedUploaded.imageUrl || String(u.imageUrl || '').trim() || inferred.imageUrl || '';
+      if (!rawAudioField && finalAudioUrl) autoBoundAudioCount++;
+
+      const transcript = String(u.transcriptEn || u.transcript || u.fullTranscript || '').trim();
+      const translation = String(u.transcriptVi || u.vietnameseTranslation || u.translation || '').trim();
+      const inlineOpts = tryParseInlineOptionsFromText(transcript);
+
+      // Nếu unit chứa mảng câu hỏi con (Part 3 / Part 4)
+      if (Array.isArray(u.questions) && u.questions.length > 0) {
+        for (const subQ of u.questions as Array<Record<string, unknown>>) {
+          const subOpts = (subQ.options as Record<string, string>) || inlineOpts;
+          partBuckets[part].push({
+            id: partBuckets[part].length + 1,
+            part,
+            audioUrl: finalAudioUrl,
+            imageUrl: finalImageUrl || undefined,
+            question: String(subQ.questionEn || subQ.question || subQ.questionText || ''),
+            fullTranscript: transcript || String(subQ.questionEn || subQ.question || ''),
+            vietnameseTranslation: translation,
+            options: subOpts,
+            correctAnswer: (String(subQ.correctAnswer || 'A').toUpperCase() as 'A' | 'B' | 'C' | 'D'),
+            explanation: String(subQ.explanation || ''),
+          });
+        }
+      } else {
+        partBuckets[part].push({
+          id: partBuckets[part].length + 1,
+          part,
+          audioUrl: finalAudioUrl,
+          imageUrl: finalImageUrl || undefined,
+          fullTranscript: transcript,
+          vietnameseTranslation: translation,
+          options: inlineOpts,
+          correctAnswer: (String(u.correctAnswer || 'A').toUpperCase() as 'A' | 'B' | 'C' | 'D'),
+          explanation: String(u.explanation || ''),
+        });
+      }
+    });
+
+    const cleanBaseTitle = rootTestCode.replace(/_/g, ' ');
+    const cards = (['Part 1', 'Part 2', 'Part 3', 'Part 4'] as const)
+      .filter((p) => partBuckets[p].length > 0)
+      .map((p) => {
+        const qs = partBuckets[p];
+        return {
+          recordType: 'DICTATION',
+          title: `${cleanBaseTitle} - ${p}`,
+          part: p,
+          testNumber,
+          year,
+          totalQuestions: qs.length,
+          audioUrl: qs[0]?.audioUrl || '',
+          transcript: qs[0]?.fullTranscript || '',
+          vietnameseTranslation: qs[0]?.vietnameseTranslation || '',
+          questions: qs,
+        };
+      });
+
+    const outFile = new File(
+      [JSON.stringify(cards, null, 2)],
+      `${rawFile.name.replace(/\.[^.]+$/, '')}-normalized.json`,
+      { type: 'application/json' }
+    );
+    return { preparedFile: outFile, autoBoundAudioCount, convertedRawFormat };
+  }
+
+  // TRƯỜNG HỢP 2: Mảng các thẻ hoặc mảng câu hỏi phẳng trong JSON
+  const arr = Array.isArray(parsed)
+    ? (parsed as Array<Record<string, unknown>>)
+    : Array.isArray(rootObj.questions)
+    ? (rootObj.questions as Array<Record<string, unknown>>)
+    : null;
+
+  if (arr && arr.length > 0) {
+    const isCardArray = arr.some((item) => Array.isArray(item.questions));
+    if (isCardArray) {
+      let globalQCounter = 0;
+      const totalQs = arr.reduce(
+        (acc, c) => acc + (Array.isArray(c.questions) ? c.questions.length : 1),
+        0
+      );
+      const slices =
+        options?.longAudioFile && options?.longAudioBaseUrl
+          ? await detectAudioSlicesInBrowser(options.longAudioFile, Math.max(1, totalQs))
+          : [];
+
+      const updatedCards = arr.map((card) => {
+        const cardPart = resolveQuestionPart(String(card.part || ''), 0, 1, 'Part 1');
+        const year = String(card.year || '2024');
+        const testNum = Number(card.testNumber || 1) || 1;
+        const rawQs = (card.questions as Array<Record<string, unknown>>) || [];
+        const updatedQs = rawQs.map((q) => {
+          globalQCounter++;
+          const sliceUrl =
+            options?.longAudioBaseUrl && slices[globalQCounter - 1]
+              ? `${options.longAudioBaseUrl}#t=${slices[globalQCounter - 1].startTime},${slices[globalQCounter - 1].endTime}`
+              : undefined;
+          const matched = matchUploadedMediaForQuestion(globalQCounter, cardPart, uploadedMedia, sliceUrl);
+          const existingAudio = String(q.audioUrl || '').trim();
+          const inferred = !existingAudio
+            ? inferRelativeMediaUrlFromLocalPath(
+                String(q.audioFile || q.audio || `q${globalQCounter}.mp3`),
+                year,
+                testNum,
+                folderSlug || undefined
+              )
+            : {};
+          const nextAudio =
+            matched.audioUrl ||
+            existingAudio ||
+            (folderSlug ? inferred.audioUrl : '') ||
+            '';
+          const nextImage =
+            matched.imageUrl ||
+            String(q.imageUrl || '').trim() ||
+            (folderSlug ? inferred.imageUrl : '') ||
+            '';
+          if (!existingAudio && nextAudio) autoBoundAudioCount++;
+          return {
+            ...q,
+            audioUrl: nextAudio || q.audioUrl,
+            ...(nextImage ? { imageUrl: nextImage } : {}),
+          };
+        });
+        const cardAudio =
+          String(card.audioUrl || '').trim() ||
+          String(updatedQs[0]?.audioUrl || '').trim();
+        if (!card.audioUrl && cardAudio) autoBoundAudioCount++;
+        return {
+          ...card,
+          audioUrl: cardAudio,
+          questions: updatedQs,
+        };
+      });
+
+      if (autoBoundAudioCount > 0 || uploadedMedia.length > 0 || options?.longAudioBaseUrl) {
+        const outFile = new File(
+          [JSON.stringify(updatedCards, null, 2)],
+          `${rawFile.name.replace(/\.[^.]+$/, '')}-bound.json`,
+          { type: 'application/json' }
+        );
+        return { preparedFile: outFile, autoBoundAudioCount, convertedRawFormat: false };
+      }
+      return { preparedFile: rawFile, autoBoundAudioCount: 0, convertedRawFormat: false };
+    }
+
+    // Mảng câu hỏi phẳng không có thẻ cha (VD questions.json tải trên mạng về không có audioUrl)
+    convertedRawFormat = true;
+    const mapped = mapStructuredRowsToQuestions(arr, 'ALL', true);
+    const slices =
+      options?.longAudioFile && options?.longAudioBaseUrl
+        ? await detectAudioSlicesInBrowser(options.longAudioFile, mapped.length)
+        : [];
+    const enriched = mapped.map((q, idx) => {
+      const sliceUrl =
+        options?.longAudioBaseUrl && slices[idx]
+          ? `${options.longAudioBaseUrl}#t=${slices[idx].startTime},${slices[idx].endTime}`
+          : undefined;
+      const matched = matchUploadedMediaForQuestion(idx + 1, q.part, uploadedMedia, sliceUrl);
+      const rawRow = arr[idx] || {};
+      const localHint = String(rawRow.audioFile || rawRow.audio || (folderSlug ? `q${idx + 1}.mp3` : ''));
+      const inferred = !q.audioUrl && localHint
+        ? inferRelativeMediaUrlFromLocalPath(localHint, '2024', 1, folderSlug || undefined)
+        : {};
+      const finalAudio = matched.audioUrl || q.audioUrl || inferred.audioUrl || '';
+      const finalImage = matched.imageUrl || q.imageUrl || inferred.imageUrl || '';
+      if (!q.audioUrl && finalAudio) autoBoundAudioCount++;
+      return {
+        ...q,
+        audioUrl: finalAudio,
+        imageUrl: finalImage || undefined,
+      };
+    });
+
+    const baseTitle = String(rootObj.testCode || rootObj.title || rawFile.name.replace(/\.[^.]+$/, '')).replace(/[_-]+/g, ' ');
+    const cards = (['Part 1', 'Part 2', 'Part 3', 'Part 4'] as const)
+      .map((p) => {
+        const qs = enriched.filter((q) => q.part === p).map((q, i) => ({ ...q, id: i + 1 }));
+        if (qs.length === 0) return null;
+        return {
+          recordType: 'DICTATION',
+          title: `${baseTitle} - ${p}`,
+          part: p,
+          testNumber: 1,
+          year: '2024',
+          totalQuestions: qs.length,
+          audioUrl: qs[0]?.audioUrl || '',
+          transcript: qs[0]?.fullTranscript || '',
+          vietnameseTranslation: qs[0]?.vietnameseTranslation || '',
+          questions: qs,
+        };
+      })
+      .filter(Boolean);
+
+    const outFile = new File(
+      [JSON.stringify(cards, null, 2)],
+      `${rawFile.name.replace(/\.[^.]+$/, '')}-normalized.json`,
+      { type: 'application/json' }
+    );
+    return { preparedFile: outFile, autoBoundAudioCount, convertedRawFormat };
+  }
+
+  return { preparedFile: rawFile, autoBoundAudioCount: 0, convertedRawFormat: false };
+}
+
 export async function saveListeningProgress(req: {
   cardId: string;
   completedQuestions: number;
