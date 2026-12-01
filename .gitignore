@@ -2,6 +2,10 @@
 data/
 database/
 scripts/
+scratch/
+export_*.sql
+export_*.json
+*.sql.gz
 
 # Large learning media is stored outside Git and mounted into the frontend container.
 /frontend/public/audio/
@@ -28,9 +32,13 @@ build/
 dist/
 backend/target/
 *.tsbuildinfo
-
+import-data/
 # Logs
 *.log
 npm-debug.log*
 yarn-debug.log*
 yarn-error.log*
+
+export_*.rar
+*.rar
+*.zip

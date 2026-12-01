@@ -1,3 +1,9 @@
 package com.toeic.ai.toeic_api.chat;
 
-public record AiChatResponse(String reply) { }
+import java.util.UUID;
+
+public record AiChatResponse(String reply, UUID sessionId, String sessionTitle) {
+    public AiChatResponse(String reply) {
+        this(reply, null, null);
+    }
+}

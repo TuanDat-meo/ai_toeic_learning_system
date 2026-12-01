@@ -3,49 +3,188 @@
 import React, { useState } from "react";
 import {
   X,
-  Play,
-  Pause,
   RotateCcw,
   Sparkles,
   BookOpen,
-  HelpCircle,
-  Star,
   CheckCircle2,
   XCircle,
   Eye,
   EyeOff,
-  Flag,
-  Check,
-  Plus,
   Volume2,
-  Image as ImageIcon,
 } from "lucide-react";
 import { QuestionItem, VocabItem } from "@/app/admin/content/questions/types";
 import { AudioWaveformPlayer } from "@/components/common/AudioWaveformPlayer";
 import { QuestionErrorReportButton } from "@/components/support/QuestionErrorReportButton";
 import { getQuestionCorrection, type QuestionCorrection } from "@/lib/api/support";
+import { getEnrichedVocabDetail } from "@/lib/toeicVocabDetailEnricher";
+import { API_BASE_URL } from "@/lib/api/client";
+
+function toDisplayText(value: unknown): string {
+  if (typeof value === "string" || typeof value === "number") return String(value);
+  if (Array.isArray(value)) return value.map(toDisplayText).filter(Boolean).join(", ");
+  if (value && typeof value === "object") {
+    const record = value as Record<string, unknown>;
+    const preferred = record.meaning ?? record.text ?? record.word ?? record.pos;
+    if (preferred !== undefined && preferred !== value) return toDisplayText(preferred);
+    return JSON.stringify(value);
+  }
+  return "";
+}
+
+function toDisplayList(value: unknown, keys: string[] = ["word", "meaning", "text", "pos"]): string[] {
+  if (!Array.isArray(value)) return [];
+  return value.map((item) => {
+    if (item && typeof item === "object" && !Array.isArray(item)) {
+      const record = item as Record<string, unknown>;
+      for (const key of keys) {
+        if (record[key] !== undefined && record[key] !== null) return toDisplayText(record[key]);
+      }
+    }
+    return toDisplayText(item);
+  }).filter(Boolean);
+}
+
+function questionMediaUrl(sourcePath?: string): string | undefined {
+  if (!sourcePath?.trim()) return undefined;
+  const encodedPath = sourcePath.replace(/\\/g, "/").split("/").filter(Boolean).map(encodeURIComponent).join("/");
+  return `/api/question-media/${encodedPath}`;
+}
+
+function backendMediaUrl(url?: string, sourcePath?: string): string | undefined {
+  const value = url || questionMediaUrl(sourcePath);
+  if (!value) return undefined;
+  return /^https?:\/\//i.test(value) ? value : `${API_BASE_URL}${value.startsWith("/") ? value : `/${value}`}`;
+}
 
 interface QuestionPreviewModalProps {
   question: QuestionItem | null;
+  questions?: QuestionItem[];
   onClose: () => void;
   playSfx?: (sound: string) => void;
   playAudio?: (url: string) => void;
-  isPlayingAudio?: boolean;
-  audioSpeed?: string;
-  setAudioSpeed?: (speed: string) => void;
   showToast?: (msg: string) => void;
 }
 
+const GroupedReadingQuestions: React.FC<{
+  questions: QuestionItem[];
+  onClose: () => void;
+  playSfx: (sound: string) => void;
+}> = ({ questions, onClose, playSfx }) => {
+  const [answers, setAnswers] = useState<Record<string, string>>({});
+  const [checked, setChecked] = useState(false);
+  const passage = questions[0]?.passage || "";
+  const answeredCount = questions.filter((item) => answers[item.id]).length;
+
+  return (
+    <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-3 md:p-6">
+      <section className="flex h-[94vh] w-full max-w-5xl flex-col overflow-hidden rounded-3xl border border-slate-200 bg-slate-100 shadow-2xl">
+        <header className="flex shrink-0 items-center justify-between border-b border-slate-200 bg-white px-5 py-4 md:px-7">
+          <div>
+            <div className="flex items-center gap-2">
+              <span className="rounded-lg bg-blue-100 px-2.5 py-1 text-xs font-extrabold text-blue-700">{questions[0]?.part}</span>
+              <span className="text-sm font-bold text-slate-900">Bài đọc gồm {questions.length} câu hỏi</span>
+            </div>
+            <p className="mt-1 text-xs text-slate-500">Chọn một đáp án cho từng câu, sau đó kiểm tra cả bài.</p>
+          </div>
+          <button type="button" onClick={() => { playSfx("click"); onClose(); }} className="flex h-9 w-9 items-center justify-center rounded-xl bg-slate-100 text-slate-600 hover:bg-slate-200" aria-label="Đóng xem trước">
+            <X className="h-5 w-5" />
+          </button>
+        </header>
+
+        <div className="flex-1 space-y-5 overflow-y-auto p-4 md:p-7">
+          {passage && (
+            <article className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs md:p-6">
+              <h2 className="mb-3 text-xs font-extrabold uppercase tracking-wide text-blue-700">Bài đọc</h2>
+              <div className="whitespace-pre-line font-serif text-sm leading-7 text-slate-800">{passage}</div>
+            </article>
+          )}
+
+          {questions.map((item, index) => {
+            const selected = answers[item.id];
+            const isCorrect = selected === item.correctAnswer;
+            return (
+              <article key={item.id} className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs md:p-6">
+                <div className="mb-3 flex items-center justify-between gap-3">
+                  <span className="rounded-lg bg-slate-100 px-2.5 py-1 text-xs font-extrabold text-slate-700">
+                    Câu {item.code?.split("-").at(-1)?.replace(/^Q/i, "") || index + 1}
+                  </span>
+                  {checked && (
+                    <span className={`text-xs font-bold ${isCorrect ? "text-emerald-700" : "text-rose-700"}`}>
+                      {isCorrect ? "Chính xác" : `Đáp án đúng: ${item.correctAnswer}`}
+                    </span>
+                  )}
+                </div>
+                <p className="mb-4 whitespace-pre-line text-sm font-semibold leading-6 text-slate-900">{toDisplayText(item.questionText)}</p>
+                <div className="grid gap-2 md:grid-cols-2">
+                  {item.options.map((option) => {
+                    const active = selected === option.id;
+                    const correctOption = checked && option.id === item.correctAnswer;
+                    const wrongOption = checked && active && !isCorrect;
+                    const style = correctOption
+                      ? "border-emerald-500 bg-emerald-50 text-emerald-950"
+                      : wrongOption
+                        ? "border-rose-400 bg-rose-50 text-rose-950"
+                        : active
+                          ? "border-blue-500 bg-blue-50 text-blue-950"
+                          : "border-slate-200 bg-white text-slate-700 hover:border-blue-300 hover:bg-blue-50/50";
+                    return (
+                      <button
+                        key={option.id}
+                        type="button"
+                        disabled={checked}
+                        onClick={() => { playSfx("click"); setAnswers((current) => ({ ...current, [item.id]: option.id })); }}
+                        className={`rounded-xl border p-3 text-left text-sm transition ${style} disabled:cursor-default`}
+                      >
+                        <span className="mr-2 font-extrabold">{option.id}.</span>{toDisplayText(option.text)}
+                        {checked && item.optionTranslations?.[option.id] && (
+                          <span className="mt-1 block text-xs text-slate-500">{toDisplayText(item.optionTranslations[option.id])}</span>
+                        )}
+                      </button>
+                    );
+                  })}
+                </div>
+                {checked && item.questionTranslation && <p className="mt-3 rounded-lg bg-blue-50 p-3 text-xs leading-5 text-blue-800">{toDisplayText(item.questionTranslation)}</p>}
+                {checked && item.explanation && <p className="mt-3 border-l-2 border-emerald-300 pl-3 text-xs leading-5 text-slate-700">{toDisplayText(item.explanation)}</p>}
+              </article>
+            );
+          })}
+        </div>
+
+        <footer className="flex shrink-0 flex-col gap-3 border-t border-slate-200 bg-white px-5 py-4 sm:flex-row sm:items-center sm:justify-between md:px-7">
+          <span className="text-xs font-semibold text-slate-500">Đã chọn {answeredCount}/{questions.length} câu</span>
+          {!checked ? (
+            <button type="button" disabled={answeredCount !== questions.length} onClick={() => { playSfx("click"); setChecked(true); }} className="rounded-xl bg-blue-600 px-5 py-3 text-sm font-extrabold text-white hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-40">
+              Kiểm tra cả bài
+            </button>
+          ) : (
+            <button type="button" onClick={() => { playSfx("click"); setAnswers({}); setChecked(false); }} className="inline-flex items-center justify-center gap-2 rounded-xl bg-slate-100 px-5 py-3 text-sm font-extrabold text-slate-700 hover:bg-slate-200">
+              <RotateCcw className="h-4 w-4" /> Làm lại bài đọc
+            </button>
+          )}
+        </footer>
+      </section>
+    </div>
+  );
+};
+
 export const QuestionPreviewModal: React.FC<QuestionPreviewModalProps> = ({
-  question: baseQuestion,
+  question: initialQuestion,
+  questions: relatedQuestions = [],
   onClose,
   playSfx = () => {},
   playAudio = () => {},
-  isPlayingAudio = false,
-  audioSpeed = "1.0",
-  setAudioSpeed = () => {},
   showToast = () => {},
 }) => {
+  const groupQuestions = relatedQuestions.length > 0 ? relatedQuestions : initialQuestion ? [initialQuestion] : [];
+  const [activeQuestionIndex, setActiveQuestionIndex] = useState(() => {
+    const index = groupQuestions.findIndex((item) => item.id === initialQuestion?.id);
+    return index >= 0 ? index : 0;
+  });
+  React.useEffect(() => {
+    const index = groupQuestions.findIndex((item) => item.id === initialQuestion?.id);
+    setActiveQuestionIndex(index >= 0 ? index : 0);
+  }, [initialQuestion?.id, groupQuestions]);
+  const baseQuestion = groupQuestions[activeQuestionIndex] ?? initialQuestion;
   const [questionCorrectionState, setQuestionCorrectionState] = useState<{ ref: string; value: QuestionCorrection | null } | null>(null);
   React.useEffect(() => {
     let active = true;
@@ -60,7 +199,7 @@ export const QuestionPreviewModal: React.FC<QuestionPreviewModalProps> = ({
     ...baseQuestion,
     questionText: questionCorrection.questionText || baseQuestion.questionText,
     options: correctionOptions && !Array.isArray(correctionOptions)
-      ? Object.entries(correctionOptions).map(([id, text]) => ({ id, text, isCorrect: id === (questionCorrection.correctAnswer || baseQuestion.correctAnswer) }))
+      ? Object.entries(correctionOptions).map(([id, text]) => ({ id, text: toDisplayText(text), isCorrect: id === (questionCorrection.correctAnswer || baseQuestion.correctAnswer) }))
       : baseQuestion.options,
     correctAnswer: questionCorrection.correctAnswer || baseQuestion.correctAnswer,
     explanation: questionCorrection.explanation || baseQuestion.explanation,
@@ -68,12 +207,19 @@ export const QuestionPreviewModal: React.FC<QuestionPreviewModalProps> = ({
   } : baseQuestion;
   const [userSelectedOption, setUserSelectedOption] = useState<string | null>(null);
   const [showExplanation, setShowExplanation] = useState(false);
-  const [showScript, setShowScript] = useState(false);
   const [showExplanationDetails, setShowExplanationDetails] = useState(true);
   const [showVocabSection, setShowVocabSection] = useState(true);
   const [isVocabExpanded, setIsVocabExpanded] = useState(true);
-  const [addedVocabItems, setAddedVocabItems] = useState<string[]>([]);
   const [localIsPlayingAudio, setLocalIsPlayingAudio] = useState(false);
+
+  React.useEffect(() => {
+    setUserSelectedOption(null);
+    setShowExplanation(false);
+    setShowExplanationDetails(true);
+    setShowVocabSection(true);
+    setIsVocabExpanded(true);
+    setLocalIsPlayingAudio(false);
+  }, [baseQuestion?.id]);
 
   const [prevQuestionId, setPrevQuestionId] = React.useState(question?.id);
   if (question?.id !== prevQuestionId) {
@@ -83,184 +229,35 @@ export const QuestionPreviewModal: React.FC<QuestionPreviewModalProps> = ({
 
   if (!question) return null;
 
+  if (groupQuestions.length > 1 && (question.part === "Part 6" || question.part === "Part 7")) {
+    return <GroupedReadingQuestions questions={groupQuestions} onClose={onClose} playSfx={playSfx} />;
+  }
+
+  const goToQuestion = (index: number) => {
+    setActiveQuestionIndex(Math.max(0, Math.min(groupQuestions.length - 1, index)));
+  };
+
   const cleanQuestionText = question.questionText.replace(/^[0-9]+\.\s*/, "");
+  const audioUrl = backendMediaUrl(question.audioUrl, question.sourceAudioPath);
+  const imageUrl = backendMediaUrl(question.imageUrl, question.sourceImagePath);
 
-  const vocabList = question.vocabList || (
-    question.part === "Part 1"
-      ? [
-          {
-            word: "workstation",
-            pos: "n",
-            level: "B1",
-            ipa: "/ˈwɜːrksteɪʃn/",
-            meaning: "bàn làm việc máy tính",
-            exampleEn: "She is sitting focused at her computer workstation.",
-            exampleVi: "Cô ấy đang ngồi tập trung tại bàn máy tính làm việc của mình.",
-            collocations: ["computer workstation – trạm máy tính làm việc", "workstation setup – thiết lập bàn làm việc"],
-            synonyms: ["desk – bàn làm việc"],
-            antonyms: ["field – ngoài trời/công trường"],
-            wordFamily: ["work v – làm việc", "worker n – người lao động"],
-          },
-          {
-            word: "cabinet",
-            pos: "n",
-            level: "B1",
-            ipa: "/ˈkæbɪnət/",
-            meaning: "tủ tài liệu/hồ sơ",
-            exampleEn: "Important paper documents are organized into a metal cabinet.",
-            exampleVi: "Tài liệu giấy quan trọng được sắp xếp vào tủ hồ sơ kim loại.",
-            collocations: ["filing cabinet – tủ đựng hồ sơ", "cabinet drawer – ngăn kéo tủ"],
-            synonyms: ["cupboard – tủ đựng đồ"],
-            antonyms: [],
-            wordFamily: [],
-          },
-          {
-            word: "whiteboard",
-            pos: "n",
-            level: "A2",
-            ipa: "/ˈwaɪtbɔːrd/",
-            meaning: "bảng viết bút lông",
-            exampleEn: "She is hanging a new whiteboard on the wall.",
-            exampleVi: "Cô ấy đang treo một chiếc bảng trắng mới lên tường.",
-            collocations: ["whiteboard marker – bút viết bảng"],
-            synonyms: [],
-            antonyms: [],
-            wordFamily: [],
-          },
-        ]
-      : question.part === "Part 2"
-      ? [
-          {
-            word: "invoice",
-            pos: "n",
-            level: "B2",
-            ipa: "/ˈɪnvɔɪs/",
-            meaning: "hóa đơn thanh toán/giao hàng",
-            exampleEn: "Where should I file the newly approved shipment invoices?",
-            exampleVi: "Tôi nên cất giữ các hóa đơn lô hàng mới được phê duyệt ở đâu?",
-            collocations: ["tax invoice – hóa đơn thuế", "paid invoice – hóa đơn đã thanh toán"],
-            synonyms: ["bill – hóa đơn"],
-            antonyms: [],
-            wordFamily: ["invoicing n – việc lập hóa đơn"],
-          },
-          {
-            word: "shipment",
-            pos: "n",
-            level: "B2",
-            ipa: "/ˈʃɪpmənt/",
-            meaning: "lô hàng, việc vận chuyển",
-            exampleEn: "Yes, the shipment arrived yesterday afternoon.",
-            exampleVi: "Có, đơn giao lô hàng đã đến vào chiều qua.",
-            collocations: ["shipment tracking – theo dõi lô hàng"],
-            synonyms: ["delivery – giao hàng"],
-            antonyms: [],
-            wordFamily: ["ship v – vận chuyển"],
-          },
-          {
-            word: "approved",
-            pos: "adj",
-            level: "B1",
-            ipa: "/əˈpruːvd/",
-            meaning: "đã được phê duyệt",
-            exampleEn: "The newly approved plan will take effect tomorrow.",
-            exampleVi: "Kế hoạch mới được phê duyệt sẽ có hiệu lực vào ngày mai.",
-            collocations: ["approved budget – ngân sách đã phê duyệt"],
-            synonyms: ["authorized – được ủy quyền"],
-            antonyms: ["rejected – bị từ chối"],
-            wordFamily: ["approve v – phê duyệt", "approval n – sự phê duyệt"],
-          },
-        ]
-      : question.part === "Part 5"
-      ? [
-          {
-            word: "include",
-            pos: "v",
-            level: "B1",
-            ipa: "/ɪnˈkluːd/",
-            meaning: "bao gồm",
-            exampleEn: "The price does not include breakfast.",
-            exampleVi: "Giá này không bao gồm bữa sáng.",
-            collocations: ["include tax – bao gồm thuế", "include the details – bao gồm cả chi tiết"],
-            synonyms: ["contain – chứa"],
-            antonyms: ["exclude – loại trừ"],
-            wordFamily: ["including prep – bao gồm cả", "inclusion n – sự bao gồm", "inclusive adj – bao gồm tất cả"],
-          },
-          {
-            word: "reimbursement",
-            pos: "n",
-            level: "B2",
-            ipa: "/ˌriːɪmˈbɜːrsmənt/",
-            meaning: "khoản hoàn trả chi phí",
-            exampleEn: "Reimbursement for travel expenses will be included in your paycheck.",
-            exampleVi: "Khoản hoàn trả chi phí đi lại sẽ được bao gồm trong phiếu lương của bạn.",
-            collocations: ["expense reimbursement – hoàn trả chi phí", "reimbursement policy – chính sách hoàn trả"],
-            synonyms: ["refund – tiền hoàn lại"],
-            antonyms: [],
-            wordFamily: ["reimburse v – hoàn lại tiền"],
-          },
-          {
-            word: "paycheck",
-            pos: "n",
-            level: "B1",
-            ipa: "/ˈpeɪtʃek/",
-            meaning: "phiếu lương, tiền lương",
-            exampleEn: "Reimbursement will be included in your October 1 paycheck.",
-            exampleVi: "Khoản hoàn trả sẽ được bao gồm trong phiếu lương ngày 1 tháng 10 của bạn.",
-            collocations: ["monthly paycheck – phiếu lương hàng tháng"],
-            synonyms: ["salary – tiền lương"],
-            antonyms: [],
-            wordFamily: [],
-          },
-        ]
-      : [
-          {
-            word: "replacement",
-            pos: "n",
-            level: "B2",
-            ipa: "/rɪˈpleɪsmənt/",
-            meaning: "sự thay thế, vật thay thế",
-            exampleEn: "We will offer a free replacement cartridge.",
-            exampleVi: "Chúng tôi sẽ cung cấp hộp mực thay thế miễn phí.",
-            collocations: ["replacement part – linh kiện thay thế"],
-            synonyms: ["substitute – vật thay thế"],
-            antonyms: [],
-            wordFamily: ["replace v – thay thế"],
-          },
-          {
-            word: "supplier",
-            pos: "n",
-            level: "B2",
-            ipa: "/səˈplaɪər/",
-            meaning: "nhà cung cấp",
-            exampleEn: "The logistics supplier responded to our inquiry.",
-            exampleVi: "Nhà cung cấp hậu cần đã phản hồi yêu cầu của chúng tôi.",
-            collocations: ["equipment supplier – nhà cung cấp thiết bị"],
-            synonyms: ["vendor – nhà bán hàng"],
-            antonyms: [],
-            wordFamily: ["supply v/n – cung cấp/nguồn cung"],
-          },
-        ]
-  );
-
-  const steps = question.steps || (
-    question.part === "Part 1"
-      ? [
-          { title: "Bước 1: Quan sát bức ảnh", desc: "Xác định các chủ thể hành động và vật thể chính trong không gian phòng làm việc." },
-          { title: "Bước 2: Phân tích hành động", desc: question.explanation || "Bức ảnh thể hiện rõ người trong hình đang thao tác làm việc với thiết bị máy tính." },
-          { title: "Bước 3: Chọn đáp án", desc: "Phương án B mô tả chính xác nhất hành động làm việc tại bàn máy tính." },
-        ]
-      : question.part === "Part 2"
-      ? [
-          { title: "Bước 1: Xác định từ hỏi (Where)", desc: "Lắng nghe từ hỏi 'Where' chỉ vị trí/nơi chốn để loại trừ các đáp án trả lời Yes/No hay số lượng." },
-          { title: "Bước 2: Phân tích nội dung câu hỏi", desc: question.explanation || "Hỏi vị trí cất giữ tài liệu hóa đơn lô hàng mới được phê duyệt." },
-          { title: "Bước 3: Chọn đáp án", desc: "Phương án A chỉ rõ vị trí tủ hồ sơ cạnh bàn lễ tân." },
-        ]
-      : [
-          { title: "Bước 1: Xác định dạng câu hỏi & từ loại", desc: "Phân tích cấu trúc ngữ pháp và vị trí đại từ / tính từ sở hữu cần điền vào câu." },
-          { title: "Bước 2: Phân tích ngữ cảnh & nghĩa của câu", desc: question.explanation || "Chỗ trống nằm trước cụm danh từ 'October 1 paycheck' nên cần tính từ sở hữu 'your'." },
-          { title: "Bước 3: Chọn đáp án chính xác", desc: "Chọn tính từ sở hữu 'your' bổ nghĩa cho cụm danh từ phía sau." },
-        ]
-  );
+  const vocabList = (Array.isArray(question.vocabList) ? question.vocabList : []).map((item) => {
+    const raw = item && typeof item === "object" ? item as unknown as Record<string, unknown> : { word: item };
+    return {
+      ...raw,
+      word: toDisplayText(raw.word),
+      pos: toDisplayText(raw.pos ?? raw.partOfSpeech),
+      level: toDisplayText(raw.level),
+      ipa: toDisplayText(raw.ipa),
+      meaning: toDisplayText(raw.meaning),
+      synonyms: toDisplayList(raw.synonyms) as unknown as string[],
+      antonyms: toDisplayList(raw.antonyms) as unknown as string[],
+      wordFamily: toDisplayList(raw.wordFamily) as unknown as string[],
+      collocations: toDisplayList(raw.collocations, ["en", "word", "meaning", "text"]) as unknown as string[],
+    } as VocabItem;
+  });
+  const steps = question.steps ?? [];
+  const questionTranslation = toDisplayText(question.questionTranslation || question.translation);
 
   return (
     <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4 md:p-6 animate-in fade-in duration-200">
@@ -280,6 +277,26 @@ export const QuestionPreviewModal: React.FC<QuestionPreviewModalProps> = ({
             </div>
           </div>
 
+          {groupQuestions.length > 1 && (
+            <div className="flex items-center gap-1.5">
+              <span className="mr-1 text-xs font-semibold text-slate-500">Câu {activeQuestionIndex + 1}/{groupQuestions.length}</span>
+              {groupQuestions.map((item, index) => (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => goToQuestion(index)}
+                  aria-label={`Mở câu hỏi ${index + 1}`}
+                  aria-current={index === activeQuestionIndex ? "step" : undefined}
+                  className={`h-8 min-w-8 rounded-lg border px-2 text-xs font-bold transition ${index === activeQuestionIndex ? "border-blue-600 bg-blue-600 text-white" : "border-slate-200 bg-white text-slate-600 hover:bg-slate-50"}`}
+                >
+                  {item.code?.split("-").at(-1)?.replace(/^Q/i, "") || index + 1}
+                </button>
+              ))}
+              <button type="button" onClick={() => goToQuestion(activeQuestionIndex - 1)} disabled={activeQuestionIndex === 0} className="ml-1 rounded-lg border border-slate-200 px-2 py-1 text-xs font-bold text-slate-600 disabled:opacity-40">Trước</button>
+              <button type="button" onClick={() => goToQuestion(activeQuestionIndex + 1)} disabled={activeQuestionIndex === groupQuestions.length - 1} className="rounded-lg border border-slate-200 px-2 py-1 text-xs font-bold text-slate-600 disabled:opacity-40">Tiếp</button>
+            </div>
+          )}
+
           <button
             type="button"
             onClick={() => {
@@ -295,16 +312,16 @@ export const QuestionPreviewModal: React.FC<QuestionPreviewModalProps> = ({
         {/* Modal Body */}
         <div className="flex-1 flex flex-col md:flex-row overflow-hidden divide-y md:divide-y-0 md:divide-x divide-slate-200">
           {/* CỘT TRÁI (LEFT PANE): ẢNH, ĐOẠN VĂN, AUDIO */}
-          <div className="w-full md:w-1/2 p-6 overflow-y-auto bg-slate-50/50 space-y-6">
+          <div className="w-full md:w-1/2 p-6 overflow-y-auto custom-scrollbar bg-slate-50/50 space-y-6">
             {/* Ảnh minh họa nếu là Part 1 */}
-            {question.imageUrl && (
+            {imageUrl && (
               <div className="space-y-2">
                 <span className="text-[11px] font-extrabold text-slate-400 uppercase tracking-wider">
                   Hình ảnh câu hỏi (Part 1):
                 </span>
                 <div className="rounded-2xl overflow-hidden border border-slate-200 bg-slate-100/70 p-2 shadow-xs flex items-center justify-center">
                   <img
-                    src={question.imageUrl}
+                    src={imageUrl}
                     alt="Question visual"
                     className="w-auto max-w-full max-h-80 rounded-xl object-contain"
                   />
@@ -327,9 +344,9 @@ export const QuestionPreviewModal: React.FC<QuestionPreviewModalProps> = ({
             )}
 
             {/* Trình phát Audio nếu có (Part 1 - Part 4) */}
-            {question.audioUrl && (
+            {audioUrl && (
               <AudioWaveformPlayer
-                audioUrl={question.audioUrl}
+                audioUrl={audioUrl}
                 isPlaying={localIsPlayingAudio}
                 onPlayPauseChange={(playing) => setLocalIsPlayingAudio(playing)}
                 showSpeedControl={true}
@@ -340,36 +357,23 @@ export const QuestionPreviewModal: React.FC<QuestionPreviewModalProps> = ({
           </div>
 
           {/* CỘT PHẢI (RIGHT PANE): CÂU HỎI, CÁC ĐÁP ÁN & GIẢI THÍCH */}
-          <div className="w-full md:w-1/2 p-6 overflow-y-auto bg-white flex flex-col justify-between space-y-6">
+          <div className="w-full md:w-1/2 p-6 overflow-y-auto custom-scrollbar bg-white flex flex-col justify-between space-y-6">
             <div className="space-y-6">
               {/* Khung nội dung câu hỏi & Dịch câu hỏi */}
               <div className="space-y-3">
                 <div className="flex items-center justify-between">
                   <span className="px-2.5 py-0.5 rounded-full bg-blue-600 text-white text-[11px] font-extrabold shadow-2xs">
-                    {question.difficulty === "Easy"
-                      ? "Lv.1"
-                      : question.difficulty === "Hard"
-                      ? "Lv.3"
-                      : "Lv.2"}
+                    {question.difficulty}
                   </span>
-                  <div className="flex items-center gap-2">
-                    <button
-                      type="button"
-                      onClick={() => showToast("Đã gửi yêu cầu hỏi bài đến giảng viên/AI!")}
-                      className="px-3 py-1 rounded-full bg-blue-50 hover:bg-blue-100 border border-blue-200 text-blue-700 text-xs font-bold flex items-center gap-1.5 transition cursor-pointer"
-                    >
-                      <HelpCircle className="w-3.5 h-3.5 text-blue-600" />
-                      <span>Hỏi bài</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => showToast("Đã lưu câu hỏi vào danh sách yêu thích! ⭐")}
-                      className="p-1.5 rounded-xl border border-slate-200 text-amber-500 hover:bg-slate-50 transition cursor-pointer"
-                    >
-                      <Star className="w-4 h-4 fill-amber-400 text-amber-400" />
-                    </button>
-                  </div>
                 </div>
+                {question.sourceDifficulty && (
+                  <p className="text-[11px] text-slate-500">Phân loại gốc trong ETS: {question.sourceDifficulty}</p>
+                )}
+                {(question.sourceAudioPath || question.sourceImagePath) && (
+                  <p className="text-[11px] text-amber-700">
+                    Media nguồn: {[question.sourceAudioPath, question.sourceImagePath].filter(Boolean).join(" · ")}
+                  </p>
+                )}
 
                 {question.part === "Part 2" ? (
                   <div className="p-4 rounded-2xl bg-slate-50 border border-slate-200 space-y-1.5">
@@ -389,18 +393,9 @@ export const QuestionPreviewModal: React.FC<QuestionPreviewModalProps> = ({
                 ) : null}
 
                 {/* Dịch nghĩa câu hỏi tiếng Việt */}
-                {showExplanation && (
+                {showExplanation && questionTranslation && (
                   <div className="border-l-3 border-blue-500 pl-3 py-2.5 text-xs font-semibold text-blue-800 bg-blue-50/80 rounded-r-xl animate-in fade-in duration-200 leading-relaxed">
-                    {question.part === "Part 1" &&
-                      "Bức ảnh thể hiện rõ người phụ nữ đang tập trung gõ phím làm việc tại bàn máy tính ('She is working at a computer workstation')."}
-                    {question.part === "Part 2" &&
-                      "Tôi nên cất giữ các hóa đơn lô hàng mới được phê duyệt ở đâu?"}
-                    {(question.part === "Part 3" || question.part === "Part 4") &&
-                      "Người phụ nữ đề nghị làm gì để giải quyết vấn đề trước mắt?"}
-                    {question.part === "Part 5" &&
-                      "Khoản hoàn trả chi phí đi lại sẽ được bao gồm trong phiếu lương ngày 1 tháng 10 của bạn."}
-                    {(question.part === "Part 6" || question.part === "Part 7") &&
-                      "Đọc kỹ văn bản bên dưới để tìm thông tin trả lời câu hỏi."}
+                    {questionTranslation}
                   </div>
                 )}
               </div>
@@ -427,33 +422,6 @@ export const QuestionPreviewModal: React.FC<QuestionPreviewModalProps> = ({
                       const mainText = hideScriptBeforeCheck
                         ? ""
                         : cleanOptText || opt.text || "";
-
-                      let subtext = "";
-                      if (question.part === "Part 1") {
-                        if (opt.id === "A") subtext = "| Dịch: Cô ấy đang treo một chiếc bảng trắng lên tường";
-                        if (opt.id === "B") subtext = "| Dịch: Cô ấy đang làm việc tại bàn máy tính làm việc";
-                        if (opt.id === "C") subtext = "| Dịch: Cô ấy đang sắp xếp tài liệu giấy vào tủ kim loại";
-                        if (opt.id === "D") subtext = "| Dịch: Cô ấy đang trả lời một cuộc điện thoại gọi đến";
-                      } else if (question.part === "Part 2") {
-                        if (opt.id === "A") subtext = "| Dịch: Ở tủ hồ sơ ngay bên cạnh bàn lễ tân";
-                        if (opt.id === "B") subtext = "| Dịch: Có, đơn giao hàng đã đến vào chiều qua";
-                        if (opt.id === "C") subtext = "| Dịch: Khoảng 50 đô la cho mỗi hóa đơn";
-                      } else if (question.part === "Part 5") {
-                        if (opt.id === "A") subtext = "| (pron): bạn";
-                        if (opt.id === "B") subtext = "| (adj sở hữu): của bạn";
-                        if (opt.id === "C") subtext = "| (pron sở hữu): cái của bạn";
-                        if (opt.id === "D") subtext = "| (pron): chính bạn";
-                      } else if (question.part === "Part 3" || question.part === "Part 4") {
-                        if (opt.id === "A") subtext = "| Dịch: Cung cấp thiết bị thay thế";
-                        if (opt.id === "B") subtext = "| Dịch: Hoàn lại tiền cho khách hàng";
-                        if (opt.id === "C") subtext = "| Dịch: Sửa chữa linh kiện bị hỏng";
-                        if (opt.id === "D") subtext = "| Dịch: Hủy bỏ hợp đồng dịch vụ";
-                      } else {
-                        if (opt.id === "A") subtext = "| Dịch: Thông báo thay đổi chính sách công ty";
-                        if (opt.id === "B") subtext = "| Dịch: Yêu cầu xác nhận đơn đặt hàng";
-                        if (opt.id === "C") subtext = "| Dịch: Cung cấp lịch trình bảo trì thiết bị";
-                        if (opt.id === "D") subtext = "| Dịch: Gửi lời mời tham dự hội thảo";
-                      }
 
                       let cardStyle = "border-slate-200 bg-white text-slate-800 hover:bg-slate-50";
                       let iconNode = (
@@ -492,10 +460,10 @@ export const QuestionPreviewModal: React.FC<QuestionPreviewModalProps> = ({
                             <span className="text-sm font-semibold">
                               ({opt.id}){mainText ? ` ${mainText}` : ""}
                             </span>
-                            {showExplanation && subtext && (
-                              <div className="flex items-center gap-2 text-xs font-semibold text-blue-700 pt-0.5">
-                                <span>{subtext}</span>
-                              </div>
+                            {showExplanation && question.optionTranslations?.[opt.id] && (
+                              <span className="block text-xs font-normal text-slate-500">
+                            {toDisplayText(question.optionTranslations[opt.id])}
+                              </span>
                             )}
                           </div>
                         </div>
@@ -562,6 +530,9 @@ export const QuestionPreviewModal: React.FC<QuestionPreviewModalProps> = ({
 
                     {showExplanationDetails && (
                       <div className="mt-2 p-4 rounded-2xl bg-blue-50/60 border border-blue-100 text-xs text-slate-800 space-y-2.5 animate-in fade-in duration-150 shadow-2xs">
+                        {question.explanation && (
+                          <p className="text-slate-700 leading-relaxed">{question.explanation}</p>
+                        )}
                         {steps.map((st, i) => (
                           <div key={i} className="space-y-0.5">
                             <p className="font-bold text-blue-900">{st.title}</p>
@@ -575,6 +546,7 @@ export const QuestionPreviewModal: React.FC<QuestionPreviewModalProps> = ({
                   </div>
 
                   {/* TOGGLE 2: TỪ VỰNG NÊN HỌC */}
+                  {vocabList.length > 0 && (
                   <div className="bg-amber-50/70 border border-amber-200/90 rounded-2xl p-4 space-y-3 shadow-xs">
                     <div className="flex items-center justify-between">
                       <div className="flex items-center gap-2 font-extrabold text-amber-900 text-sm">
@@ -627,25 +599,11 @@ export const QuestionPreviewModal: React.FC<QuestionPreviewModalProps> = ({
                               )}
                             </button>
 
-                            <button
-                              type="button"
-                              onClick={() => {
-                                playSfx("click");
-                                setAddedVocabItems(vocabList.map((v: VocabItem) => v.word));
-                                showToast(`Đã thêm tất cả ${vocabList.length} từ vào sổ từ vựng! ✨`);
-                              }}
-                              className="px-3 py-1.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold transition shadow-xs cursor-pointer flex items-center gap-1"
-                            >
-                              <Plus className="w-3.5 h-3.5" />
-                              <span>Thêm tất cả ({vocabList.length})</span>
-                            </button>
                           </div>
                         </div>
 
-                        <div className="space-y-3 max-h-72 overflow-y-auto pr-1">
+                        <div className="space-y-3 max-h-72 overflow-y-auto custom-scrollbar pr-1">
                           {vocabList.map((v: VocabItem, idx: number) => {
-                            const isSaved = addedVocabItems.includes(v.word);
-
                             if (isVocabExpanded) {
                               return (
                                 <div
@@ -655,15 +613,15 @@ export const QuestionPreviewModal: React.FC<QuestionPreviewModalProps> = ({
                                   <div className="flex items-start justify-between gap-2">
                                     <div className="space-y-1">
                                       <div className="flex items-center gap-2">
-                                        <span className="font-extrabold text-slate-900 text-base">{v.word}</span>
-                                        <span className="italic font-serif text-slate-500 text-xs">{v.pos}</span>
+                                        <span className="font-extrabold text-slate-900 text-base">{toDisplayText(v.word)}</span>
+                                        <span className="italic font-serif text-slate-500 text-xs">{toDisplayText(v.pos)}</span>
                                         <span className="px-2 py-0.5 rounded-md bg-blue-100 text-blue-800 font-extrabold text-[10px]">
-                                          {v.level}
+                                          {toDisplayText(v.level)}
                                         </span>
                                       </div>
 
                                       <div className="flex items-center gap-2 text-xs text-slate-600 font-mono">
-                                        <span>{v.ipa}</span>
+                                        <span>{toDisplayText(v.ipa)}</span>
                                         <button
                                           type="button"
                                           onClick={() => {
@@ -678,65 +636,49 @@ export const QuestionPreviewModal: React.FC<QuestionPreviewModalProps> = ({
                                       </div>
                                     </div>
 
-                                    <div className="flex items-center gap-1.5 shrink-0">
-                                      <button
-                                        type="button"
-                                        onClick={() => showToast(`Đã ghim từ "${v.word}"!`)}
-                                        className="p-1.5 rounded-lg border border-slate-200 text-slate-400 hover:text-amber-500 hover:bg-slate-50 transition cursor-pointer"
-                                        title="Đánh dấu từ"
-                                      >
-                                        <Flag className="w-3.5 h-3.5" />
-                                      </button>
-
-                                      <button
-                                        type="button"
-                                        onClick={() => {
-                                          playSfx("click");
-                                          if (isSaved) {
-                                            setAddedVocabItems(addedVocabItems.filter((item) => item !== v.word));
-                                          } else {
-                                            setAddedVocabItems([...addedVocabItems, v.word]);
-                                            showToast(`Đã lưu từ "${v.word}" vào sổ từ vựng!`);
-                                          }
-                                        }}
-                                        className={`px-3 py-1.5 rounded-xl text-xs font-bold transition cursor-pointer flex items-center gap-1 ${
-                                          isSaved
-                                            ? "bg-emerald-100 text-emerald-800 border border-emerald-300"
-                                            : "bg-blue-50 hover:bg-blue-100 text-blue-700 border border-blue-200"
-                                        }`}
-                                      >
-                                        {isSaved ? (
-                                          <>
-                                            <Check className="w-3.5 h-3.5 text-emerald-600" /> Đã lưu
-                                          </>
-                                        ) : (
-                                          <>
-                                            <Plus className="w-3.5 h-3.5" /> Thêm
-                                          </>
-                                        )}
-                                      </button>
-                                    </div>
                                   </div>
 
-                                  <p className="text-sm font-bold text-slate-800 leading-snug">{v.meaning}</p>
+                                  <p className="text-sm font-bold text-slate-800 leading-snug">{toDisplayText(v.meaning)}</p>
 
-                                  {v.exampleEn && (
-                                    <div className="p-3 rounded-xl bg-slate-50 border border-slate-150/80 text-xs space-y-1">
-                                      <p className="text-slate-800 font-medium">{v.exampleEn}</p>
-                                      <p className="text-slate-500">{v.exampleVi}</p>
-                                    </div>
-                                  )}
+                                  {(() => {
+                                    const detail = getEnrichedVocabDetail(v, question?.questionText || question?.explanation || "");
+                                    return (
+                                      <>
+                                        {/* 💡 Lời giải thích chi tiết & ngữ cảnh */}
+                                        <div className="p-2.5 rounded-xl bg-amber-50/70 border border-amber-200 text-slate-800 leading-relaxed text-xs space-y-1">
+                                          <div className="font-bold text-amber-900 text-[10px] uppercase tracking-wider flex items-center gap-1">
+                                            <span>💡 Giải thích &amp; Ngữ cảnh:</span>
+                                          </div>
+                                          <p>{detail.explanation}</p>
+                                        </div>
 
-                                  {v.collocations && v.collocations.length > 0 && (
-                                    <div className="space-y-1 text-xs pt-1">
-                                      <span className="text-[10px] font-extrabold text-blue-600 uppercase tracking-wider">Cụm từ</span>
-                                      <div className="space-y-0.5 text-slate-700">
-                                        {v.collocations.map((c: string, cIdx: number) => (
-                                          <p key={cIdx} className="leading-tight">• {c}</p>
-                                        ))}
-                                      </div>
-                                    </div>
-                                  )}
+                                        {/* 📝 Ví dụ câu thực tế */}
+                                        {detail.example && (
+                                          <div className="p-3 rounded-xl bg-slate-50 border border-slate-150/80 text-xs space-y-1">
+                                            <div className="font-bold text-slate-700 text-[10px] uppercase tracking-wider">Ví dụ câu:</div>
+                                            <p className="text-slate-800 font-medium">&quot;{typeof detail.example === "string" ? detail.example : detail.example.en}&quot;</p>
+                                            {typeof detail.example === "object" && detail.example.vi && (
+                                              <p className="text-slate-500 italic">👉 {detail.example.vi}</p>
+                                            )}
+                                          </div>
+                                        )}
+
+                                        {/* 🔗 Cụm từ hay gặp */}
+                                        {detail.collocations && detail.collocations.length > 0 && (
+                                          <div className="space-y-1 text-xs pt-1">
+                                            <span className="text-[10px] font-extrabold text-blue-600 uppercase tracking-wider">Cụm từ hay gặp</span>
+                                            <div className="flex flex-wrap gap-1">
+                                              {detail.collocations.map((c: any, cIdx: number) => (
+                                                <span key={cIdx} className="px-2 py-0.5 rounded-md bg-blue-50 border border-blue-200 text-blue-800 text-[11px]">
+                                                  {typeof c === "string" ? c : `${c.en}: ${c.vi}`}
+                                                </span>
+                                              ))}
+                                            </div>
+                                          </div>
+                                        )}
+                                      </>
+                                    );
+                                  })()}
 
                                   {((v.synonyms && v.synonyms.length > 0) || (v.antonyms && v.antonyms.length > 0)) && (
                                     <div className="grid grid-cols-2 gap-2 text-xs pt-1 border-t border-slate-100">
@@ -776,14 +718,14 @@ export const QuestionPreviewModal: React.FC<QuestionPreviewModalProps> = ({
                               >
                                 <div className="space-y-1">
                                   <div className="flex items-center gap-2">
-                                    <span className="font-extrabold text-slate-900 text-sm">{v.word}</span>
-                                    <span className="italic text-slate-500 font-semibold">{v.pos}</span>
+                                    <span className="font-extrabold text-slate-900 text-sm">{toDisplayText(v.word)}</span>
+                                    <span className="italic text-slate-500 font-semibold">{toDisplayText(v.pos)}</span>
                                     <span className="px-2 py-0.5 rounded-md text-[10px] font-extrabold bg-blue-100 text-blue-800">
-                                      {v.level}
+                                      {toDisplayText(v.level)}
                                     </span>
                                   </div>
                                   <div className="flex items-center gap-2 text-slate-600 text-[11px]">
-                                    <span className="font-mono text-slate-500">{v.ipa}</span>
+                                    <span className="font-mono text-slate-500">{toDisplayText(v.ipa)}</span>
                                     <button
                                       type="button"
                                       onClick={() => {
@@ -796,37 +738,10 @@ export const QuestionPreviewModal: React.FC<QuestionPreviewModalProps> = ({
                                       <Volume2 className="w-3.5 h-3.5" />
                                     </button>
                                     <span className="text-slate-300">•</span>
-                                    <span className="font-medium text-slate-800">{v.meaning}</span>
+                                    <span className="font-medium text-slate-800">{toDisplayText(v.meaning)}</span>
                                   </div>
                                 </div>
 
-                                <button
-                                  type="button"
-                                  onClick={() => {
-                                    playSfx("click");
-                                    if (isSaved) {
-                                      setAddedVocabItems(addedVocabItems.filter((item) => item !== v.word));
-                                    } else {
-                                      setAddedVocabItems([...addedVocabItems, v.word]);
-                                      showToast(`Đã lưu từ "${v.word}" vào sổ từ vựng!`);
-                                    }
-                                  }}
-                                  className={`px-2.5 py-1 rounded-lg text-xs font-bold transition cursor-pointer flex items-center gap-1 ${
-                                    isSaved
-                                      ? "bg-emerald-100 text-emerald-800 border border-emerald-300"
-                                      : "bg-slate-100 hover:bg-slate-200 text-slate-700 border border-slate-200"
-                                  }`}
-                                >
-                                  {isSaved ? (
-                                    <>
-                                      <Check className="w-3 h-3 text-emerald-600" /> Đã lưu
-                                    </>
-                                  ) : (
-                                    <>
-                                      <Plus className="w-3 h-3" /> Lưu từ
-                                    </>
-                                  )}
-                                </button>
                               </div>
                             );
                           })}
@@ -834,6 +749,7 @@ export const QuestionPreviewModal: React.FC<QuestionPreviewModalProps> = ({
                       </div>
                     )}
                   </div>
+                  )}
                 </div>
               )}
             </div>
@@ -845,7 +761,7 @@ export const QuestionPreviewModal: React.FC<QuestionPreviewModalProps> = ({
           {question && <QuestionErrorReportButton source="QUESTION_BANK"
             questionRef={`QUESTION_BANK-${question.id}`}
             relatedContent={`${question.part} · ${question.code || question.id}`}
-            questionSnapshot={{ questionText: question.questionText, options: Object.fromEntries(question.options.map((option) => [option.id, option.text])), correctAnswer: question.correctAnswer, explanation: question.explanation, passage: question.passage, imageUrl: question.imageUrl, audioUrl: question.audioUrl, part: question.part }}
+            questionSnapshot={{ questionText: question.questionText, options: Object.fromEntries(question.options.map((option) => [option.id, option.text])), correctAnswer: question.correctAnswer, explanation: question.explanation, passage: question.passage, imageUrl, audioUrl, part: question.part }}
             onSubmitted={(ticket) => showToast(`Đã gửi báo cáo ${ticket} đến ban quản trị.`)} />}
 
           <div className="flex items-center gap-2">

@@ -1,26 +1,58 @@
 import { apiRequest, writeAuthRequest } from './client';
-import { TestItem, PracticeQuestion, HistoryAttempt } from '@/app/admin/content/mock-tests/types';
+import {
+  TestItem,
+  PracticeQuestion,
+  HistoryAttempt,
+  StudentSubmission,
+  normalizeToeicPart,
+} from '@/app/admin/content/mock-tests/types';
+import { enrichPracticeQuestion } from '../toeicQuestionEnricher';
+
+export interface MockTestInput {
+  volId: string;
+  title: string;
+  difficulty: string;
+  description: string;
+  durationMinutes: number;
+  status: 'DRAFT' | 'PUBLISHED' | 'ARCHIVED';
+  keyVocab?: Record<string, unknown>[];
+}
 
 export async function fetchMockTests(volId?: string): Promise<TestItem[]> {
-  try {
-    const query = volId && volId !== 'all' ? `?volId=${volId}` : '';
-    return await apiRequest<TestItem[]>(`/api/mock-tests${query}`);
-  } catch (error) {
-    console.warn('Fallback to local mock tests:', error);
-    return [];
-  }
+  const query = volId && volId !== 'all' ? `?volId=${encodeURIComponent(volId)}` : '';
+  const items = await apiRequest<TestItem[]>(`/api/mock-tests${query}`);
+  return Array.isArray(items) ? items : [];
+}
+
+export function createMockTest(input: MockTestInput): Promise<TestItem> {
+  return writeAuthRequest<TestItem>('POST', '/api/admin/mock-tests', input);
+}
+
+export function updateMockTest(testId: number, input: MockTestInput): Promise<TestItem> {
+  return writeAuthRequest<TestItem>('PUT', `/api/admin/mock-tests/${testId}`, input);
+}
+
+export function deleteMockTest(testId: number): Promise<void> {
+  return writeAuthRequest<void>('DELETE', `/api/admin/mock-tests/${testId}`);
 }
 
 export async function fetchMockTestQuestions(testId: number): Promise<PracticeQuestion[]> {
-  try {
-    return await apiRequest<PracticeQuestion[]>(`/api/mock-tests/${testId}/questions`);
-  } catch (error) {
-    console.warn(`Fallback to local mock questions for test ${testId}:`, error);
-    return [];
-  }
+  const list = await apiRequest<PracticeQuestion[]>(`/api/mock-tests/${testId}/questions`);
+  return (Array.isArray(list) ? list : []).map((question) =>
+    enrichPracticeQuestion({
+      ...question,
+      part: normalizeToeicPart(question.part),
+    })
+  );
 }
 
-export async function submitMockTestAttempt(req: {
+export async function fetchMockTestSubmissions(testId?: number): Promise<StudentSubmission[]> {
+  const query = testId && testId > 0 ? `?testId=${testId}` : '';
+  const submissions = await apiRequest<StudentSubmission[]>(`/api/admin/mock-tests/submissions${query}`);
+  return Array.isArray(submissions) ? submissions : [];
+}
+
+export function submitMockTestAttempt(req: {
   testId: number;
   score: number;
   listeningScore: number;
@@ -28,11 +60,6 @@ export async function submitMockTestAttempt(req: {
   correctCount: number;
   totalCount: number;
   durationSeconds: number;
-}): Promise<HistoryAttempt | null> {
-  try {
-    return await writeAuthRequest<HistoryAttempt>('POST', '/api/mock-tests/submit', req);
-  } catch (error) {
-    console.warn('Could not persist mock test attempt to backend:', error);
-    return null;
-  }
+}): Promise<HistoryAttempt> {
+  return writeAuthRequest<HistoryAttempt>('POST', '/api/mock-tests/submit', req);
 }

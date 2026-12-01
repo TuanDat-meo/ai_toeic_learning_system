@@ -67,23 +67,65 @@ export type ListeningYearFilter = 'ALL' | number;
 export type ListeningStatusFilter = 'ALL' | ContentStatus;
 
 // ============================================================
-// Legacy types (giữ backward compat với mockData.ts hiện tại)
-// Sẽ xóa sau khi API thực được kết nối.
+// Legacy dictation-card types used by the existing listening screens and API.
 // ============================================================
+
+/** Câu nhỏ kèm timestamp trong bài nghe chép chính tả */
+export interface TranscriptSegment {
+  id: number;
+  speaker?: string;
+  startTime: number;
+  endTime: number;
+  text: string;
+  translation?: string;
+}
+
+/** Danh sách nguồn / bộ đề chuẩn gợi ý cho phần Luyện nghe */
+export const LISTENING_SOURCE_PRESETS: { value: string; label: string }[] = [
+  { value: '2026', label: 'ETS 2026' },
+  { value: '2024', label: 'ETS 2024' },
+  { value: '2023', label: 'ETS 2023' },
+  { value: '2022', label: 'ETS 2022' },
+  { value: 'Hacker TOEIC', label: 'Hacker TOEIC' },
+  { value: 'Economy TOEIC', label: 'Economy TOEIC' },
+  { value: 'YBM', label: 'YBM TOEIC' },
+  { value: 'Chủ đề bổ trợ', label: 'Bài nghe chủ đề / Tự biên soạn' },
+];
+
+/** Định dạng hiển thị nhãn nguồn đề (VD: "2024" -> "ETS 2024", "Hacker TOEIC" -> "Hacker TOEIC") */
+export function formatListeningSourceLabel(source?: string): string {
+  const s = (source || '').trim();
+  if (!s) return 'Chưa phân loại';
+  if (/^\d{4}$/.test(s)) return `ETS ${s}`;
+  if (s === 'Chủ đề bổ trợ') return 'Chủ đề / Tự biên soạn';
+  return s;
+}
 
 /** @deprecated — dùng ListeningStimulus thay thế */
 export interface DictationCardData {
   id: string;
+  title?: string;
   testNumber: number;
   part: 'Part 1' | 'Part 2' | 'Part 3' | 'Part 4';
-  year: '2026' | '2024' | '2023' | '2022';
+  year: string;
   totalQuestions: number;
   completedQuestions: number;
+  correctCount?: number;
+  wrongCount?: number;
   /** @deprecated dùng ProgressStatus thay cho string tiếng Việt */
   status: 'Chưa bắt đầu' | 'Đang luyện tập' | 'Đã hoàn thành';
+  contentStatus?: 'DRAFT' | 'PUBLISHED';
+  answeredQuestionIds?: (number | string)[];
+  wrongQuestionIds?: (number | string)[];
+  flaggedQuestionIds?: (number | string)[];
+  userNotes?: Record<string, string>;
+  selfAssessments?: Record<string, string>;
+  lastQuestionIndex?: number;
   notesCount: number;
   vocabItems: { word: string; ipa: string; meaning: string; example?: string }[];
   questions: DictationQuestion[];
+  originalTotalQuestions?: number;
+  [key: string]: any;
 }
 
 /** @deprecated — dùng ListeningQuestion thay thế */
@@ -100,17 +142,20 @@ export interface DictationQuestion {
   correctAnswer?: string;
   explanation: string;
   trapNote?: string;
+  segments?: TranscriptSegment[];
   vocabList?: {
     word: string;
     pos: string;
     level: string;
     ipa: string;
     meaning: string;
+    explanation?: string;
     example?: { en: string; vi: string };
     collocations?: { en: string; vi: string }[];
     synonyms?: { en: string; vi: string }[];
     antonyms?: { en: string; vi: string }[];
     wordFamily?: { word: string; pos: string; meaning: string }[];
+    [key: string]: any;
   }[];
 }
 
@@ -127,8 +172,16 @@ export interface LevelCategoryCardData {
   wrongCount: number;
   /** @deprecated dùng ProgressStatus */
   status: 'Chưa luyện tập' | 'Đang học' | 'Đã hoàn thành';
+  contentStatus?: 'DRAFT' | 'PUBLISHED';
+  answeredQuestionIds?: (number | string)[];
+  wrongQuestionIds?: (number | string)[];
+  flaggedQuestionIds?: (number | string)[];
+  userNotes?: Record<string, string>;
+  lastQuestionIndex?: number;
   theorySummary: string;
   rules: string[];
   vocabBag: { word: string; ipa: string; meaning: string }[];
   questions: DictationQuestion[];
+  originalTotalQuestions?: number;
+  [key: string]: any;
 }

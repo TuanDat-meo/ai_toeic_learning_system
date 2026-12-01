@@ -1,8 +1,16 @@
 "use client";
 
-import React, { useState, useEffect, useMemo } from "react";
-import { TestItem, PracticeQuestion } from "./types";
-import { SAMPLE_EXAM_QUESTIONS, INITIAL_TESTS_VOL1, INITIAL_TESTS_VOL2 } from "./mockData";
+import React, { useState, useEffect, useMemo, useCallback } from "react";
+import { playUnifiedAnswerSound } from "@/lib/sound";
+import { TestItem, PracticeQuestion, normalizeToeicPart } from "./types";
+import {
+  createMockTest,
+  deleteMockTest,
+  fetchMockTests,
+  fetchMockTestQuestions,
+  MockTestInput,
+  updateMockTest,
+} from "@/lib/api/mockTests";
 
 import {
   MockTestHeader,
@@ -22,17 +30,59 @@ import { MockTestVocabModal } from "@/components/admin/content/mock-tests/MockTe
 import { MockTestDeleteModal } from "@/components/admin/content/mock-tests/MockTestDeleteModal";
 import { MockTestCreateModal } from "@/components/admin/content/mock-tests/MockTestCreateModal";
 
+function normalizeVolumeId(volId?: string): "vol1" | "vol2" | "vol3" {
+  if (volId === "vol2" || volId === "ets2023") return "vol2";
+  if (volId === "vol3" || volId === "ets2022") return "vol3";
+  return "vol1";
+}
+
 export default function AdminMockTestsPage() {
   // State quản lý tab & danh sách đề thi
   const [activeMainTab, setActiveMainTab] = useState<MockTestAdminTab>("tests");
-  const [selectedVol, setSelectedVol] = useState<"vol1" | "vol2">("vol1");
+  const [selectedVol, setSelectedVol] = useState<"all" | "vol1" | "vol2" | "vol3">("all");
   const [searchQuery, setSearchQuery] = useState("");
   const [filterDifficulty, setFilterDifficulty] = useState("ALL");
   const [viewMode, setViewMode] = useState<"table" | "grid">("table");
 
-  const [testsVol1, setTestsVol1] = useState<TestItem[]>(INITIAL_TESTS_VOL1);
-  const [testsVol2, setTestsVol2] = useState<TestItem[]>(INITIAL_TESTS_VOL2);
+  const [testsVol1, setTestsVol1] = useState<TestItem[]>([]);
+  const [testsVol2, setTestsVol2] = useState<TestItem[]>([]);
+  const [testsVol3, setTestsVol3] = useState<TestItem[]>([]);
+  const [activeExamQuestions, setActiveExamQuestions] = useState<PracticeQuestion[]>([]);
+  const [activePracticeQuestions, setActivePracticeQuestions] = useState<PracticeQuestion[]>([]);
+  const [activeTranscriptQuestions, setActiveTranscriptQuestions] = useState<PracticeQuestion[]>([]);
+  const [isLoadingTests, setIsLoadingTests] = useState(true);
+  const [testLoadError, setTestLoadError] = useState<string | null>(null);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
+
+  const refreshTests = useCallback(async () => {
+    setIsLoadingTests(true);
+    try {
+      const data = await fetchMockTests();
+      setTestsVol1(data.filter((test) => normalizeVolumeId(test.volId) === "vol1"));
+      setTestsVol2(data.filter((test) => normalizeVolumeId(test.volId) === "vol2"));
+      setTestsVol3(data.filter((test) => normalizeVolumeId(test.volId) === "vol3"));
+      setTestLoadError(null);
+    } catch (error) {
+      setTestLoadError(error instanceof Error ? error.message : "Không thể tải danh sách đề thi.");
+    } finally {
+      setIsLoadingTests(false);
+    }
+  }, []);
+
+  const loadQuestionsForTest = async (testId: number): Promise<PracticeQuestion[]> => {
+    try {
+      return await fetchMockTestQuestions(testId);
+    } catch (err) {
+      console.warn("Could not load questions for test:", testId, err);
+      triggerToast("Không thể tải câu hỏi từ máy chủ.");
+      return [];
+    }
+  };
+
+  useEffect(() => {
+    void refreshTests();
+  }, [refreshTests]);
+
 
   // Toast notification
   const triggerToast = (msg: string) => {
@@ -41,41 +91,8 @@ export default function AdminMockTestsPage() {
   };
 
   // Audio helper SFX
-  const playSfx = (type: "correct" | "wrong" | "incorrect" | "click") => {
-    try {
-      const AudioCtx =
-        window.AudioContext ||
-        (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
-      const ctx = new AudioCtx();
-      const osc = ctx.createOscillator();
-      const gain = ctx.createGain();
-      osc.connect(gain);
-      gain.connect(ctx.destination);
-
-      if (type === "correct") {
-        osc.frequency.setValueAtTime(523.25, ctx.currentTime);
-        osc.frequency.exponentialRampToValueAtTime(880, ctx.currentTime + 0.15);
-        gain.gain.setValueAtTime(0.1, ctx.currentTime);
-        gain.gain.exponentialRampToValueAtTime(0.01, ctx.currentTime + 0.2);
-        osc.start();
-        osc.stop(ctx.currentTime + 0.2);
-      } else if (type === "wrong") {
-        osc.frequency.setValueAtTime(220, ctx.currentTime);
-        osc.frequency.setValueAtTime(160, ctx.currentTime + 0.1);
-        gain.gain.setValueAtTime(0.12, ctx.currentTime);
-        gain.gain.exponentialRampToValueAtTime(0.01, ctx.currentTime + 0.25);
-        osc.start();
-        osc.stop(ctx.currentTime + 0.25);
-      } else {
-        osc.frequency.setValueAtTime(400, ctx.currentTime);
-        gain.gain.setValueAtTime(0.05, ctx.currentTime);
-        gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.05);
-        osc.start();
-        osc.stop(ctx.currentTime + 0.05);
-      }
-    } catch {
-      // AudioContext fallback
-    }
+  const playSfx = (_type?: string) => {
+    playUnifiedAnswerSound();
   };
 
   // State Thi thử (Exam Mode)
@@ -124,12 +141,20 @@ export default function AdminMockTestsPage() {
   const [showCreateTestModal, setShowCreateTestModal] = useState(false);
   const [editingTest, setEditingTest] = useState<TestItem | null>(null);
   const [testFormTitle, setTestFormTitle] = useState("");
-  const [testFormVolId, setTestFormVolId] = useState<"vol1" | "vol2">("vol1");
-  const [testFormDifficulty, setTestFormDifficulty] = useState<"Khó" | "Trung bình" | "Vừa sức">("Trung bình");
+  const [testFormVolId, setTestFormVolId] = useState<"vol1" | "vol2" | "vol3">("vol1");
+  const [testFormDifficulty, setTestFormDifficulty] = useState<"Dễ" | "Khó" | "Trung bình" | "Vừa sức">("Trung bình");
+  const [testFormDescription, setTestFormDescription] = useState("");
+  const [testFormDuration, setTestFormDuration] = useState<number>(120);
+  const [testFormStatus, setTestFormStatus] = useState<string>("PUBLISHED");
   const [deleteConfirmTest, setDeleteConfirmTest] = useState<TestItem | null>(null);
 
-  // Filtered Tests
-  const currentTests = selectedVol === "vol1" ? testsVol1 : testsVol2;
+  // Filtered Tests (hỗ trợ "all" hiển thị toàn bộ cả 3 bộ đề 2024, 2023, 2022)
+  const currentTests = useMemo(() => {
+    if (selectedVol === "vol1") return testsVol1;
+    if (selectedVol === "vol2") return testsVol2;
+    if (selectedVol === "vol3") return testsVol3;
+    return [...testsVol1, ...testsVol2, ...testsVol3];
+  }, [selectedVol, testsVol1, testsVol2, testsVol3]);
 
   const filteredCurrentTests = useMemo(() => {
     return currentTests.filter((t) => {
@@ -163,9 +188,12 @@ export default function AdminMockTestsPage() {
   // Handlers
   const handleOpenCreateTest = () => {
     setEditingTest(null);
-    setTestFormTitle(`Test ${(selectedVol === "vol1" ? testsVol1.length : testsVol2.length) + 1}`);
-    setTestFormVolId(selectedVol);
+    setTestFormTitle("");
+    setTestFormVolId(selectedVol === "all" ? "vol1" : selectedVol);
     setTestFormDifficulty("Trung bình");
+    setTestFormDescription("");
+    setTestFormDuration(120);
+    setTestFormStatus("PUBLISHED");
     setShowCreateTestModal(true);
   };
 
@@ -173,64 +201,89 @@ export default function AdminMockTestsPage() {
     if (e) e.stopPropagation();
     setEditingTest(test);
     setTestFormTitle(test.title);
-    setTestFormVolId(test.volId as "vol1" | "vol2");
-    setTestFormDifficulty((test.difficulty as "Khó" | "Trung bình" | "Vừa sức") || "Khó");
+    setTestFormVolId(normalizeVolumeId(test.volId));
+    setTestFormDifficulty((test.difficulty as "Dễ" | "Khó" | "Trung bình" | "Vừa sức") || "Trung bình");
+    setTestFormDescription(test.description || "");
+    setTestFormDuration(test.durationMinutes || 120);
+    setTestFormStatus(test.status === "DRAFT" || test.status === "Bản nháp" ? "DRAFT" : "PUBLISHED");
     setShowCreateTestModal(true);
   };
 
-  const handleSaveTest = (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!testFormTitle.trim()) return;
+  const toTestInput = (): MockTestInput => ({
+    volId: testFormVolId,
+    title: testFormTitle.trim(),
+    difficulty: testFormDifficulty,
+    description: testFormDescription.trim(),
+    durationMinutes: testFormDuration,
+    status: testFormStatus === "DRAFT" ? "DRAFT" : "PUBLISHED",
+  });
 
-    if (editingTest) {
-      const updateFn = (list: TestItem[]) =>
-        list.map((t) =>
-          t.id === editingTest.id
-            ? {
-              ...t,
-              title: testFormTitle.trim(),
-              volId: testFormVolId,
-              difficulty: testFormDifficulty,
-            }
-            : t
-        );
-      if (editingTest.volId === "vol1") setTestsVol1(updateFn);
-      else setTestsVol2(updateFn);
-      triggerToast(`Đã cập nhật thông tin đề thi "${testFormTitle}"! 💾`);
-    } else {
-      const targetList = testFormVolId === "vol1" ? testsVol1 : testsVol2;
-      const nextId = targetList.reduce((max, t) => Math.max(max, t.id), 0) + 1;
-      const newTest: TestItem = {
-        id: nextId,
-        volId: testFormVolId,
-        title: testFormTitle.trim(),
-        difficulty: testFormDifficulty,
-        score: null,
-        listeningScore: null,
-        readingScore: null,
-        status: "Mới tạo - Chưa thi",
-        completedAt: null,
-        historyAttempts: [],
-        keyVocab: [],
-      };
-      if (testFormVolId === "vol1") setTestsVol1((prev) => [...prev, newTest]);
-      else setTestsVol2((prev) => [...prev, newTest]);
-      triggerToast(`Đã thêm mới đề "${testFormTitle}" thành công! ✨`);
+  const handleToggleTestStatus = async (test: TestItem, e?: React.MouseEvent) => {
+    if (e) e.stopPropagation();
+    const isCurrentlyDraft = test.status === "DRAFT" || test.status === "Bản nháp";
+    const newStatus = isCurrentlyDraft ? "PUBLISHED" : "DRAFT";
+    try {
+      await updateMockTest(test.id, {
+        volId: normalizeVolumeId(test.volId),
+        title: test.title,
+        difficulty: test.difficulty || "Trung bình",
+        description: test.description || "",
+        durationMinutes: test.durationMinutes || 120,
+        status: newStatus,
+        keyVocab: test.keyVocab || [],
+      });
+      await refreshTests();
+      triggerToast(newStatus === "PUBLISHED"
+        ? `Đã xuất bản đề "${test.title}" cho học viên.`
+        : `Đã chuyển đề "${test.title}" về bản nháp.`);
+    } catch (error) {
+      triggerToast(error instanceof Error ? error.message : "Không thể cập nhật trạng thái đề thi.");
     }
-    setShowCreateTestModal(false);
   };
 
-  const handleConfirmDeleteTest = () => {
+  const handleSaveTest = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!testFormTitle.trim()) {
+      triggerToast("Vui lòng nhập tên đề thi thử.");
+      return;
+    }
+    if (!testFormDescription.trim()) {
+      triggerToast("Vui lòng nhập mô tả / hướng dẫn cho đề thi.");
+      return;
+    }
+    try {
+      const input = toTestInput();
+      if (editingTest) await updateMockTest(editingTest.id, input);
+      else await createMockTest(input);
+      await refreshTests();
+      triggerToast(editingTest ? "Đã cập nhật đề thi." : "Đã tạo đề thi.");
+      setShowCreateTestModal(false);
+    } catch (error) {
+      triggerToast(error instanceof Error ? error.message : "Không thể lưu đề thi.");
+    }
+  };
+
+  const handleConfirmDeleteTest = async () => {
     if (!deleteConfirmTest) return;
-    const deleteFn = (list: TestItem[]) => list.filter((t) => t.id !== deleteConfirmTest.id);
-    if (deleteConfirmTest.volId === "vol1") setTestsVol1(deleteFn);
-    else setTestsVol2(deleteFn);
-    triggerToast(`Đã xóa đề thi "${deleteConfirmTest.title}"`);
-    setDeleteConfirmTest(null);
+    try {
+      await deleteMockTest(deleteConfirmTest.id);
+      await refreshTests();
+      triggerToast(`Đã xóa đề thi "${deleteConfirmTest.title}".`);
+      setDeleteConfirmTest(null);
+    } catch (error) {
+      triggerToast(error instanceof Error ? error.message : "Không thể xóa đề thi.");
+    }
   };
 
-  const handleSelectMode = (test: TestItem, mode: "exam" | "practice") => {
+  const handleSelectMode = async (test: TestItem, mode: "exam" | "practice") => {
+    triggerToast(`Đang tải câu hỏi đề ${test.title}...`);
+    const qs = await loadQuestionsForTest(test.id);
+    if (qs.length === 0) {
+      triggerToast("Đề thi này hiện chưa có câu hỏi.");
+      return;
+    }
     if (mode === "exam") {
+      setActiveExamQuestions(qs);
       setExamModalTest(test);
       setExamStarted(false);
       setExamSubmitted(false);
@@ -239,6 +292,7 @@ export default function AdminMockTestsPage() {
       setExamResultScore(null);
       setExamTimeRemaining(120 * 60);
     } else {
+      setActivePracticeQuestions(qs);
       setPracticeModalTest(test);
       setPracticeCurrentQIndex(0);
       setPracticeAnswers({});
@@ -246,6 +300,17 @@ export default function AdminMockTestsPage() {
       setPracticeTimerSeconds(0);
       setIsTimerPaused(false);
     }
+  };
+
+  const handleOpenTranscript = async (test: TestItem) => {
+    triggerToast(`Đang tải lời giải chi tiết đề ${test.title}...`);
+    const qs = await loadQuestionsForTest(test.id);
+    if (qs.length === 0) {
+      triggerToast("Đề thi này hiện chưa có câu hỏi.");
+      return;
+    }
+    setActiveTranscriptQuestions(qs);
+    setTranscriptModalTest(test);
   };
 
   const handleStartExamNow = (_customParts?: string[], customMinutes?: number) => {
@@ -266,24 +331,28 @@ export default function AdminMockTestsPage() {
   };
 
   const handleSubmitExam = (effectiveQuestions?: PracticeQuestion[]) => {
+    const questionsToGrade = effectiveQuestions ?? activeExamQuestions;
+    if (questionsToGrade.length === 0) {
+      triggerToast("Đề thi chưa có câu hỏi để chấm.");
+      return;
+    }
     setExamSubmitted(true);
-    const questionsToGrade = effectiveQuestions && effectiveQuestions.length > 0 ? effectiveQuestions : SAMPLE_EXAM_QUESTIONS;
     let correct = 0;
     let correctLC = 0;
     let correctRC = 0;
     questionsToGrade.forEach((q) => {
       if (examAnswers[q.id] === q.correctAnswer) {
         correct++;
-        const isListening = ["Part 1", "Part 2", "Part 3", "Part 4"].includes(q.part);
+        const isListening = ["Part 1", "Part 2", "Part 3", "Part 4"].includes(normalizeToeicPart(q.part));
         if (isListening) correctLC++;
         else correctRC++;
       }
     });
 
-    const isFullScale = questionsToGrade.length >= 200;
-    const scaledListening = isFullScale ? Math.min(495, correctLC * 5) : correctLC * 5;
-    const scaledReading = isFullScale ? Math.min(495, correctRC * 5) : correctRC * 5;
-    const totalScore = isFullScale ? Math.min(990, scaledListening + scaledReading) : correct * 5;
+    // Mỗi câu làm đúng là 5 điểm
+    const scaledListening = correctLC * 5;
+    const scaledReading = correctRC * 5;
+    const totalScore = correct * 5;
 
     const result = {
       total: totalScore,
@@ -294,24 +363,6 @@ export default function AdminMockTestsPage() {
     setExamResultScore(result);
     playSfx("correct");
 
-    if (examModalTest) {
-      const maxTotal = isFullScale ? 990 : questionsToGrade.length * 5;
-      const updateFn = (list: TestItem[]) =>
-        list.map((t) =>
-          t.id === examModalTest.id
-            ? {
-              ...t,
-              score: totalScore,
-              listeningScore: scaledListening,
-              readingScore: scaledReading,
-              status: `Đã hoàn thành (${totalScore}/${maxTotal})`,
-              completedAt: "Vừa xong",
-            }
-            : t
-        );
-      if (examModalTest.volId === "vol1") setTestsVol1(updateFn);
-      else setTestsVol2(updateFn);
-    }
     triggerToast("Đã nộp bài và hoàn thành chấm điểm! 🎉");
   };
 
@@ -323,12 +374,12 @@ export default function AdminMockTestsPage() {
 
   const handleExportCsv = () => {
     const headers = ["ID", "Tên đề thi", "Bộ sưu tập", "Độ khó", "Điểm TB", "Trạng thái"];
-    const rows = [...testsVol1, ...testsVol2].map((t) => [
+    const rows = [...testsVol1, ...testsVol2, ...testsVol3].map((t) => [
       t.id,
       `"${t.title.replace(/"/g, '""')}"`,
       `"${t.volId}"`,
       `"${t.difficulty}"`,
-      t.score || 650,
+      t.avgScore ? Math.round(t.avgScore) : (t.score || 0),
       `"PUBLISHED"`,
     ]);
     const csvContent =
@@ -344,7 +395,7 @@ export default function AdminMockTestsPage() {
   };
 
   return (
-    <div className="p-6 max-w-7xl mx-auto space-y-6">
+    <div className="w-full min-w-0 space-y-6">
       {toastMessage && <div role="status" className="fixed right-6 top-6 z-[100] rounded-xl bg-slate-900 px-4 py-3 text-sm font-semibold text-white shadow-lg">{toastMessage}</div>}
       {/* Header and Filter Toolbar */}
       <MockTestHeader
@@ -360,25 +411,39 @@ export default function AdminMockTestsPage() {
         setViewMode={setViewMode}
         vol1Count={testsVol1.length}
         vol2Count={testsVol2.length}
+        vol3Count={testsVol3.length}
         onOpenCreateTest={handleOpenCreateTest}
         onExportCsv={handleExportCsv}
       />
 
       {/* Main Tab Content Switching */}
       {activeMainTab === "tests" && (
-        <MockTestCardGrid
-          tests={filteredCurrentTests}
-          viewMode={viewMode}
-          onEditTest={handleOpenEditTest}
-          onConfirmDeleteTest={setDeleteConfirmTest}
-          onOpenTranscript={setTranscriptModalTest}
-          onOpenVocab={setVocabModalTest}
-          onSelectMode={handleSelectMode}
-        />
+        <>
+          {testLoadError && (
+            <div role="alert" className="flex items-center justify-between gap-4 rounded-2xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-700">
+              <span>{testLoadError}</span>
+              <button type="button" onClick={() => void refreshTests()} className="font-bold underline">Thử lại</button>
+            </div>
+          )}
+          {isLoadingTests && currentTests.length === 0 ? (
+            <div className="rounded-3xl border border-slate-200 bg-white p-12 text-center text-sm text-slate-500">Đang tải danh sách đề thi...</div>
+          ) : (
+            <MockTestCardGrid
+              tests={filteredCurrentTests}
+              viewMode={viewMode}
+              onEditTest={handleOpenEditTest}
+              onConfirmDeleteTest={setDeleteConfirmTest}
+              onOpenTranscript={handleOpenTranscript}
+              onOpenVocab={setVocabModalTest}
+              onSelectMode={handleSelectMode}
+              onToggleStatus={handleToggleTestStatus}
+            />
+          )}
+        </>
       )}
 
       {activeMainTab === "submissions" && (
-        <MockTestSubmissionsView tests={[...testsVol1, ...testsVol2]} />
+        <MockTestSubmissionsView tests={[...testsVol1, ...testsVol2, ...testsVol3]} />
       )}
 
       {activeMainTab === "score_conversion" && (
@@ -389,6 +454,7 @@ export default function AdminMockTestsPage() {
         <MockTestCollectionsView
           vol1Count={testsVol1.length}
           vol2Count={testsVol2.length}
+          vol3Count={testsVol3.length}
           onNavigateToTests={(volId) => {
             setSelectedVol(volId);
             setActiveMainTab("tests");
@@ -400,7 +466,7 @@ export default function AdminMockTestsPage() {
       {examModalTest && (
         <MockTestExamModal
           test={examModalTest}
-          activeExamQuestions={SAMPLE_EXAM_QUESTIONS}
+          activeExamQuestions={activeExamQuestions}
           activeExamParts={[]}
           examDurationType={examDurationType}
           setExamDurationType={setExamDurationType}
@@ -429,7 +495,7 @@ export default function AdminMockTestsPage() {
       {practiceModalTest && (
         <MockTestPracticeModal
           test={practiceModalTest}
-          filteredPracticeQuestions={SAMPLE_EXAM_QUESTIONS}
+          filteredPracticeQuestions={activePracticeQuestions}
           practiceCurrentQIndex={practiceCurrentQIndex}
           setPracticeCurrentQIndex={setPracticeCurrentQIndex}
           practiceAnswers={practiceAnswers}
@@ -505,7 +571,7 @@ export default function AdminMockTestsPage() {
       {transcriptModalTest && (
         <MockTestTranscriptModal
           test={transcriptModalTest}
-          questions={SAMPLE_EXAM_QUESTIONS}
+          questions={activeTranscriptQuestions}
           onClose={() => setTranscriptModalTest(null)}
         />
       )}
@@ -544,6 +610,12 @@ export default function AdminMockTestsPage() {
           setTestFormVolId={setTestFormVolId}
           testFormDifficulty={testFormDifficulty}
           setTestFormDifficulty={setTestFormDifficulty}
+          testFormDescription={testFormDescription}
+          setTestFormDescription={setTestFormDescription}
+          testFormDuration={testFormDuration}
+          setTestFormDuration={setTestFormDuration}
+          testFormStatus={testFormStatus}
+          setTestFormStatus={setTestFormStatus}
           onSaveTest={handleSaveTest}
           onClose={() => setShowCreateTestModal(false)}
         />

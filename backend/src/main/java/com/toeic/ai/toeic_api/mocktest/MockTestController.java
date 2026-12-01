@@ -6,8 +6,10 @@ import java.util.UUID;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.core.Authentication;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.ResponseStatus;
@@ -37,11 +39,33 @@ public class MockTestController {
         return mockTestService.getTestQuestions(testId);
     }
 
+    @PostMapping("/api/admin/mock-tests")
+    @ResponseStatus(HttpStatus.CREATED)
+    public MockTestItem createTest(@RequestBody MockTestUpsertRequest request) {
+        return mockTestService.createTest(request);
+    }
+
+    @PutMapping("/api/admin/mock-tests/{testId}")
+    public MockTestItem updateTest(@PathVariable int testId, @RequestBody MockTestUpsertRequest request) {
+        return mockTestService.updateTest(testId, request);
+    }
+
+    @DeleteMapping("/api/admin/mock-tests/{testId}")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    public void deleteTest(@PathVariable int testId) {
+        mockTestService.deleteTest(testId);
+    }
+
     @PostMapping("/api/mock-tests/submit")
     @ResponseStatus(HttpStatus.CREATED)
     public MockTestAttempt submitAttempt(@RequestBody SubmitMockTestRequest request, Authentication authentication) {
         UUID userId = extractUserId(authentication);
         return mockTestService.submitAttempt(userId, request);
+    }
+
+    @GetMapping("/api/admin/mock-tests/submissions")
+    public List<MockTestSubmissionDto> listSubmissions(@RequestParam(required = false) Integer testId) {
+        return mockTestService.listAllSubmissions(testId);
     }
 
     private UUID extractUserId(Authentication authentication) {

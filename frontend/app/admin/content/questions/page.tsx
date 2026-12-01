@@ -1,42 +1,85 @@
-"use client";
+﻿"use client";
 
-import React, { useState, useMemo, useRef } from "react";
+import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { QuestionItem, QuestionPart, QuestionDifficulty } from "./types";
-import { INITIAL_QUESTIONS } from "./mockData";
+import { DEFAULT_SKILLS } from "./constants";
 import { QuestionFilterBar } from "@/components/admin/content/questions/QuestionFilterBar";
 import { QuestionTableView } from "@/components/admin/content/questions/QuestionTableView";
 import { QuestionCardGridView } from "@/components/admin/content/questions/QuestionCardGridView";
 import { QuestionPreviewModal } from "@/components/admin/content/questions/QuestionPreviewModal";
 import { QuestionEditModal } from "@/components/admin/content/questions/QuestionEditModal";
 import { QuestionDeleteModal } from "@/components/admin/content/questions/QuestionDeleteModal";
+import { ListeningBulkImportModal } from "@/components/admin/content/listening/ListeningBulkImportModal";
+import { ReadingBulkImportModal } from "@/components/admin/content/reading/ReadingBulkImportModal";
+import type { ExerciseCardData } from "@/app/admin/content/reading/types";
+import { exportToExcel } from "@/lib/exportExcel";
+import { playUnifiedAnswerSound } from "@/lib/sound";
+import { ChevronLeft, ChevronRight } from "lucide-react";
+import {
+  createQuestionBankQuestion,
+  deleteQuestionBankQuestion,
+  deleteQuestionBankQuestions,
+  getQuestionBankQuestions,
+  updateQuestionBankQuestion,
+  type QuestionBankWrite,
+} from "@/lib/api/questionBank";
 
+const QUESTIONS_PER_PAGE = 10;
 
 export default function QuestionsPage() {
-  const [questions, setQuestions] = useState<QuestionItem[]>(INITIAL_QUESTIONS);
+  const [questions, setQuestions] = useState<QuestionItem[]>([]);
+  const [isLoading, setIsLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [isSaving, setIsSaving] = useState(false);
 
   // Toast Notification
   const [toastMessage, setToastMessage] = useState<string | null>(null);
-  const showToast = (msg: string) => {
+  const showToast = useCallback((msg: string) => {
     setToastMessage(msg);
     setTimeout(() => setToastMessage(null), 2800);
-  };
+  }, []);
+
+  const loadQuestions = useCallback(async () => {
+    try {
+      setQuestions(await getQuestionBankQuestions());
+      setLoadError(null);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : "Không thể tải ngân hàng câu hỏi.";
+      setLoadError(message);
+      showToast(message);
+    } finally {
+      setIsLoading(false);
+    }
+  }, [showToast]);
+
+  useEffect(() => {
+    let active = true;
+    getQuestionBankQuestions()
+      .then((result) => {
+        if (active) {
+          setQuestions(result);
+          setLoadError(null);
+        }
+      })
+      .catch((error: unknown) => {
+        if (active) {
+          const message = error instanceof Error ? error.message : "Không thể tải ngân hàng câu hỏi.";
+          setLoadError(message);
+          showToast(message);
+        }
+      })
+      .finally(() => {
+        if (active) setIsLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [showToast]);
 
   // Web Audio SFX
-  const playSfx = (type?: "correct" | "wrong" | "click" | string) => {
-    try {
-      const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
-      if (!AudioCtx) return;
-      const ctx = new AudioCtx();
-      const osc = ctx.createOscillator();
-      const gain = ctx.createGain();
-      osc.connect(gain);
-      gain.connect(ctx.destination);
-      osc.frequency.setValueAtTime(type === "click" ? 440 : 520, ctx.currentTime);
-      gain.gain.setValueAtTime(0.08, ctx.currentTime);
-      gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.08);
-      osc.start(ctx.currentTime);
-      osc.stop(ctx.currentTime + 0.08);
-    } catch {}
+  const playSfx = (type?: string) => {
+    void type;
+    playUnifiedAnswerSound();
   };
 
   // Audio Speech Synthesis
@@ -56,7 +99,8 @@ export default function QuestionsPage() {
     }
   };
 
-  const fileInputRef = useRef<HTMLInputElement>(null);
+  const [listeningImportOpen, setListeningImportOpen] = useState(false);
+  const [readingImportOpen, setReadingImportOpen] = useState(false);
 
   // Filters & Views
   const [selectedPart, setSelectedPart] = useState<QuestionPart | "ALL">("ALL");
@@ -66,14 +110,28 @@ export default function QuestionsPage() {
   const [selectedStatus, setSelectedStatus] = useState<string>("");
   const [viewMode, setViewMode] = useState<"table" | "cards">("table");
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
+  const [currentPage, setCurrentPage] = useState(1);
 
   // Modals state
   const [previewQuestion, setPreviewQuestion] = useState<QuestionItem | null>(null);
+  const previewQuestions = useMemo(() => {
+    if (!previewQuestion) return [];
+    if ((previewQuestion.part !== "Part 6" && previewQuestion.part !== "Part 7") || !previewQuestion.passage?.trim()) {
+      return [previewQuestion];
+    }
+    const testKey = previewQuestion.code?.match(/^ETS\d{4}-T\d{2}/i)?.[0]?.toLowerCase();
+    return questions
+      .filter((candidate) => {
+        if (candidate.part !== previewQuestion.part || candidate.passage?.trim() !== previewQuestion.passage?.trim()) return false;
+        const candidateTestKey = candidate.code?.match(/^ETS\d{4}-T\d{2}/i)?.[0]?.toLowerCase();
+        return !testKey || candidateTestKey === testKey;
+      })
+      .sort((left, right) => Number(left.id) - Number(right.id));
+  }, [questions, previewQuestion]);
   const [editingQuestion, setEditingQuestion] = useState<QuestionItem | null>(null);
   const [editModalOpen, setEditModalOpen] = useState(false);
   const [deleteConfirmQuestion, setDeleteConfirmQuestion] = useState<QuestionItem | null>(null);
   const [bulkDeleteConfirm, setBulkDeleteConfirm] = useState(false);
-  const [aiGenerating, setAiGenerating] = useState(false);
 
   // Computed Filtered List
   const filteredQuestions = useMemo(() => {
@@ -92,6 +150,27 @@ export default function QuestionsPage() {
       return true;
     });
   }, [questions, selectedPart, selectedSkill, selectedDifficulty, selectedStatus, searchQuery]);
+  const availableSkills = useMemo(
+    () => Array.from(new Set([...DEFAULT_SKILLS, ...questions.map((question) => question.skill).filter(Boolean)])).sort(),
+    [questions],
+  );
+  const pageCount = Math.max(1, Math.ceil(filteredQuestions.length / QUESTIONS_PER_PAGE));
+  const visiblePage = Math.min(currentPage, pageCount);
+  const pageWindowSize = 11;
+  const pageWindowStart = Math.max(1, Math.min(visiblePage - 5, pageCount - pageWindowSize + 1));
+  const pageWindowEnd = Math.min(pageCount, pageWindowStart + pageWindowSize - 1);
+  const pageNumbers = Array.from(
+    { length: pageWindowEnd - pageWindowStart + 1 },
+    (_, index) => pageWindowStart + index,
+  );
+  const paginatedQuestions = useMemo(() => {
+    const start = (visiblePage - 1) * QUESTIONS_PER_PAGE;
+    return filteredQuestions.slice(start, start + QUESTIONS_PER_PAGE);
+  }, [filteredQuestions, visiblePage]);
+
+  useEffect(() => {
+    setCurrentPage(1);
+  }, [selectedPart, selectedSkill, selectedDifficulty, selectedStatus, searchQuery, viewMode]);
 
   // Selection handlers
   const handleSelectAll = (selectAll: boolean) => {
@@ -121,7 +200,7 @@ export default function QuestionsPage() {
     setPreviewQuestion(q);
   };
 
-  const handleSaveModal = (formData: {
+  const handleSaveModal = async (formData: {
     part: QuestionPart;
     skill: string;
     difficulty: QuestionDifficulty;
@@ -143,158 +222,164 @@ export default function QuestionsPage() {
       { id: "C", text: formData.optC, isCorrect: formData.correctAnswer === "C" },
       { id: "D", text: formData.optD, isCorrect: formData.correctAnswer === "D" },
     ].filter((o) => o.text.trim() !== "");
-
-    if (editingQuestion) {
-      setQuestions((prev) =>
-        prev.map((q) =>
-          q.id === editingQuestion.id
-            ? {
-                ...q,
-                part: formData.part,
-                skill: formData.skill,
-                difficulty: formData.difficulty,
-                questionText: formData.questionText,
-                passage: formData.passage || undefined,
-                imageUrl: formData.imageUrl || undefined,
-                audioUrl: formData.audioUrl || undefined,
-                options: newOptions,
-                correctAnswer: formData.correctAnswer,
-                explanation: formData.explanation,
-                status: formData.status,
-              }
-            : q
-        )
-      );
-    } else {
-      const newQuestion: QuestionItem = {
-        id: `q-${Date.now()}`,
-        code: `${formData.part.replace(" ", "")}-${Math.floor(100 + Math.random() * 900)}`,
-        part: formData.part,
-        questionText: formData.questionText,
-        passage: formData.passage || undefined,
-        imageUrl: formData.imageUrl || undefined,
-        audioUrl: formData.audioUrl || undefined,
-        options: newOptions,
-        correctAnswer: formData.correctAnswer,
-        skill: formData.skill,
-        difficulty: formData.difficulty,
-        explanation: formData.explanation,
-        status: formData.status,
-      };
-      setQuestions((prev) => [newQuestion, ...prev]);
+    const request: QuestionBankWrite = {
+      part: formData.part,
+      skill: formData.skill,
+      difficulty: formData.difficulty,
+      questionText: formData.questionText,
+      passage: formData.passage || undefined,
+      imageUrl: formData.imageUrl || undefined,
+      audioUrl: formData.audioUrl || undefined,
+      options: newOptions,
+      correctAnswer: formData.correctAnswer,
+      explanation: formData.explanation,
+      status: formData.status,
+    };
+    setIsSaving(true);
+    try {
+      if (editingQuestion) {
+        const updated = await updateQuestionBankQuestion(editingQuestion.id, request);
+        setQuestions((current) => current.map((question) => question.id === updated.id ? updated : question));
+        setLoadError(null);
+        showToast("Đã lưu thay đổi câu hỏi.");
+      } else {
+        const created = await createQuestionBankQuestion(request);
+        setQuestions((current) => [created, ...current]);
+        setLoadError(null);
+        showToast("Đã thêm câu hỏi vào ngân hàng.");
+      }
+      setEditModalOpen(false);
+    } catch (error) {
+      showToast(error instanceof Error ? error.message : "Không thể lưu câu hỏi.");
+    } finally {
+      setIsSaving(false);
     }
-    setEditModalOpen(false);
   };
 
-  const confirmDeleteSingle = () => {
+  const confirmDeleteSingle = async () => {
     if (!deleteConfirmQuestion) return;
-    setQuestions((prev) => prev.filter((q) => q.id !== deleteConfirmQuestion.id));
-    setSelectedIds((prev) => prev.filter((id) => id !== deleteConfirmQuestion.id));
-    setDeleteConfirmQuestion(null);
+    try {
+      await deleteQuestionBankQuestion(deleteConfirmQuestion.id);
+      setQuestions((prev) => prev.filter((q) => q.id !== deleteConfirmQuestion.id));
+      setSelectedIds((prev) => prev.filter((id) => id !== deleteConfirmQuestion.id));
+      setDeleteConfirmQuestion(null);
+      showToast("Đã xóa câu hỏi.");
+    } catch (error) {
+      showToast(error instanceof Error ? error.message : "Không thể xóa câu hỏi.");
+    }
   };
 
-  const handleBulkDeleteConfirm = () => {
-    setQuestions((prev) => prev.filter((q) => !selectedIds.includes(q.id)));
-    setSelectedIds([]);
-    setBulkDeleteConfirm(false);
-  };
-
-  const handleGenerateAiHelp = () => {
-    setAiGenerating(true);
-    setTimeout(() => {
-      setAiGenerating(false);
-    }, 1000);
+  const handleBulkDeleteConfirm = async () => {
+    try {
+      const result = await deleteQuestionBankQuestions(selectedIds);
+      setQuestions((prev) => prev.filter((q) => !selectedIds.includes(q.id)));
+      setSelectedIds([]);
+      setBulkDeleteConfirm(false);
+      showToast(`Đã xóa ${result.deletedCount} câu hỏi.`);
+    } catch (error) {
+      showToast(error instanceof Error ? error.message : "Không thể xóa các câu hỏi đã chọn.");
+    }
   };
 
   const handleExportCsv = () => {
-    const headers = ["Mã câu", "Phần thi", "Kỹ năng", "Độ khó", "Nội dung câu hỏi", "Đáp án đúng", "Trạng thái"];
-    const rows = questions.map((q) => [
-      `"${q.code || q.id}"`,
-      `"${q.part}"`,
-      `"${q.skill}"`,
-      `"${q.difficulty}"`,
-      `"${q.questionText.replace(/"/g, '""')}"`,
-      `"${q.correctAnswer}"`,
-      `"${q.status}"`,
-    ]);
-    const csvContent =
-      "data:text/csv;charset=utf-8,\uFEFF" +
-      [headers.join(","), ...rows.map((r) => r.join(","))].join("\n");
-    const encodedUri = encodeURI(csvContent);
-    const link = document.createElement("a");
-    link.setAttribute("href", encodedUri);
-    link.setAttribute("download", `toeic_question_bank_${new Date().toISOString().slice(0, 10)}.csv`);
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
-    showToast("Đã xuất danh sách câu hỏi ra tệp CSV thành công! 📊");
+    const dataToExport = questions.map((q, index) => {
+      const optA = q.options?.find(o => o.id === "A")?.text || "";
+      const optB = q.options?.find(o => o.id === "B")?.text || "";
+      const optC = q.options?.find(o => o.id === "C")?.text || "";
+      const optD = q.options?.find(o => o.id === "D")?.text || "";
+
+      return {
+        stt: index + 1,
+        code: q.code || `Q-${q.id}`,
+        part: q.part,
+        skill: q.skill,
+        difficulty: q.difficulty,
+        questionText: q.questionText,
+        optA,
+        optB,
+        optC,
+        optD,
+        correctAnswer: q.correctAnswer,
+        explanation: q.explanation || "",
+        status: q.status || "PUBLISHED",
+        passage: q.passage || "",
+        imageUrl: q.imageUrl || "",
+        audioUrl: q.audioUrl || "",
+      };
+    });
+
+    exportToExcel({
+      filename: `ngan_hang_cau_hoi_toeic_${new Date().toISOString().slice(0, 10)}`,
+      sheetName: "Ngân hàng câu hỏi",
+      title: "NGÂN HÀNG CÂU HỎI LUYỆN THI TOEIC CHUẨN ETS",
+      metadata: [
+        { label: "Ngày xuất báo cáo", value: new Date().toLocaleDateString("vi-VN") },
+        { label: "Tổng số câu hỏi", value: questions.length },
+      ],
+      columns: [
+        { header: "STT", key: "stt", width: 50, align: "center" },
+        { header: "Mã câu", key: "code", width: 90, align: "center" },
+        { header: "Phần thi", key: "part", width: 80, align: "center" },
+        { header: "Kỹ năng", key: "skill", width: 90, align: "center" },
+        { header: "Độ khó", key: "difficulty", width: 80, align: "center" },
+        { header: "Nội dung câu hỏi", key: "questionText", width: 280, align: "left" },
+        { header: "Đoạn văn", key: "passage", width: 280, align: "left" },
+        { header: "Lựa chọn A", key: "optA", width: 160, align: "left" },
+        { header: "Lựa chọn B", key: "optB", width: 160, align: "left" },
+        { header: "Lựa chọn C", key: "optC", width: 160, align: "left" },
+        { header: "Lựa chọn D", key: "optD", width: 160, align: "left" },
+        { header: "Đáp án đúng", key: "correctAnswer", width: 90, align: "center" },
+        { header: "Lời giải & Phân tích bẫy", key: "explanation", width: 280, align: "left" },
+        { header: "Trạng thái", key: "status", width: 100, align: "center" },
+        { header: "ImageURL", key: "imageUrl", width: 180, align: "left" },
+        { header: "AudioURL", key: "audioUrl", width: 180, align: "left" },
+      ],
+      data: dataToExport,
+    });
+    showToast("Đã xuất ngân hàng câu hỏi ra file Excel (.xls) có cấu trúc cột rõ ràng! 📊");
   };
 
-  const handleImportCsvClick = () => {
-    fileInputRef.current?.click();
-  };
-
-  const handleCsvFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-    const reader = new FileReader();
-    reader.onload = (event) => {
-      try {
-        const text = event.target?.result as string;
-        if (!text) return;
-        const lines = text.split(/\r?\n/).filter((l) => l.trim().length > 0);
-        if (lines.length <= 1) {
-          showToast("File CSV không có dữ liệu!");
-          return;
+  const saveReadingImportToQuestionBank = async (imported: ExerciseCardData | ExerciseCardData[]) => {
+    const cards = Array.isArray(imported) ? imported : [imported];
+    let savedCount = 0;
+    try {
+      for (const card of cards) {
+        const part: QuestionPart = card.category === "part6" ? "Part 6" : card.category === "part7" ? "Part 7" : card.category === "grammar" ? "Grammar" : "Part 5";
+        const status = card.status === "published" ? "PUBLISHED" : "DRAFT";
+        const sharedPassage = [card.passageText, ...(card.passages || []).map((passage) => passage.text)]
+          .filter((text): text is string => Boolean(text?.trim())).join("\n\n");
+        for (const [index, question] of card.sampleQuestions.entries()) {
+          const options = question.options
+            .map((text, optionIndex) => ({ id: String.fromCharCode(65 + optionIndex), text: text.trim(), isCorrect: optionIndex === question.correctIndex }))
+            .filter((option) => option.text);
+          if (!question.question.trim() || options.length < 2 || !options.some((option) => option.isCorrect)) continue;
+          const passage = question.passageText || question.passages?.map((item) => item.text).filter(Boolean).join("\n\n") || sharedPassage;
+          await createQuestionBankQuestion({
+            code: `${card.id}-${question.questionNum || index + 1}`.replace(/[^a-zA-Z0-9_-]/g, "-").slice(-120),
+            part,
+            questionText: question.question,
+            passage: passage || undefined,
+            options,
+            correctAnswer: options.find((option) => option.isCorrect)!.id,
+            skill: part === "Grammar" || part === "Part 5" ? "Grammar (Ngữ pháp)" : "Reading (Đọc hiểu)",
+            difficulty: "650-750",
+            explanation: question.explanation || "",
+            status,
+          });
+          savedCount += 1;
         }
-        let addedCount = 0;
-        const importedQuestions: QuestionItem[] = [];
-        for (let i = 1; i < lines.length; i++) {
-          const cols = lines[i].split(",").map((c) => c.replace(/^"|"$/g, "").trim());
-          if (cols.length >= 5) {
-            const code = cols[0] || `IMPORT-${Math.floor(100 + Math.random() * 900)}`;
-            const part = (cols[1] || "Part 5") as QuestionPart;
-            const skill = cols[2] || "Grammar";
-            const difficulty = (cols[3] || "Medium") as QuestionDifficulty;
-            const questionText = cols[4] || "";
-            const correctAnswer = cols[5] || "A";
-            const status = (cols[6] === "PUBLISHED" ? "PUBLISHED" : "DRAFT") as "PUBLISHED" | "DRAFT";
-
-            if (questionText) {
-              importedQuestions.push({
-                id: `q-csv-${Date.now()}-${i}`,
-                code,
-                part,
-                skill,
-                difficulty,
-                questionText,
-                options: [
-                  { id: "A", text: "Option A", isCorrect: correctAnswer === "A" },
-                  { id: "B", text: "Option B", isCorrect: correctAnswer === "B" },
-                  { id: "C", text: "Option C", isCorrect: correctAnswer === "C" },
-                  { id: "D", text: "Option D", isCorrect: correctAnswer === "D" },
-                ],
-                correctAnswer,
-                explanation: "Câu hỏi được nhập tự động từ tệp CSV.",
-                status,
-              });
-              addedCount++;
-            }
-          }
-        }
-        if (addedCount > 0) {
-          setQuestions((prev) => [...importedQuestions, ...prev]);
-          showToast(`Đã nhập thành công ${addedCount} câu hỏi từ CSV! 🎉`);
-        } else {
-          showToast("Không tìm thấy dòng dữ liệu hợp lệ trong file CSV!");
-        }
-      } catch {
-        showToast("Lỗi khi đọc file CSV, vui lòng kiểm tra định dạng!");
       }
-    };
-    reader.readAsText(file);
-    e.target.value = "";
+      await loadQuestions();
+      setReadingImportOpen(false);
+      showToast(`Đã nhập ${savedCount} câu Reading vào ngân hàng câu hỏi.`);
+    } catch (error) {
+      await loadQuestions();
+      showToast(error instanceof Error ? `Đã lưu ${savedCount} câu; import gặp lỗi: ${error.message}` : `Đã lưu ${savedCount} câu trước khi import gặp lỗi.`);
+    }
   };
+
+  const handleImportListeningClick = () => setListeningImportOpen(true);
+  const handleImportReadingClick = () => setReadingImportOpen(true);
 
   return (
     <div className="space-y-6">
@@ -305,15 +390,6 @@ export default function QuestionsPage() {
         </div>
       )}
 
-      {/* Hidden file input for CSV Import */}
-      <input
-        type="file"
-        ref={fileInputRef}
-        onChange={handleCsvFileChange}
-        accept=".csv"
-        className="hidden"
-      />
-
       {/* Header & Filter Bar */}
       <QuestionFilterBar
         selectedPartTab={selectedPart}
@@ -322,6 +398,7 @@ export default function QuestionsPage() {
         setKeyword={setSearchQuery}
         selectedSkill={selectedSkill}
         setSelectedSkill={setSelectedSkill}
+        availableSkills={availableSkills}
         selectedDifficulty={selectedDifficulty}
         setSelectedDifficulty={setSelectedDifficulty}
         selectedStatus={selectedStatus}
@@ -332,15 +409,26 @@ export default function QuestionsPage() {
         onBulkDelete={() => setBulkDeleteConfirm(true)}
         onOpenCreateModal={openAddModal}
         onExportCsv={handleExportCsv}
-        onImportCsvClick={handleImportCsvClick}
+        onImportListeningClick={handleImportListeningClick}
+        onImportReadingClick={handleImportReadingClick}
         playSfx={playSfx}
         showToast={showToast}
       />
 
-      {/* Main Content View */}
-      {viewMode === "table" ? (
+      {isLoading ? (
+        <div className="rounded-3xl border border-slate-200 bg-white p-12 text-center text-sm text-slate-500">
+          Đang tải ngân hàng câu hỏi...
+        </div>
+      ) : loadError ? (
+        <div role="alert" className="rounded-3xl border border-rose-200 bg-rose-50 p-8 text-center">
+          <p className="text-sm font-semibold text-rose-800">{loadError}</p>
+          <button type="button" onClick={() => { setIsLoading(true); void loadQuestions(); }} className="mt-4 rounded-xl bg-rose-600 px-4 py-2 text-sm font-semibold text-white">
+            Thử tải lại
+          </button>
+        </div>
+      ) : viewMode === "table" ? (
         <QuestionTableView
-          questions={filteredQuestions}
+          questions={paginatedQuestions}
           selectedIds={selectedIds}
           onToggleSelect={handleToggleSelect}
           onSelectAll={handleSelectAll}
@@ -351,7 +439,7 @@ export default function QuestionsPage() {
         />
       ) : (
         <QuestionCardGridView
-          questions={filteredQuestions}
+          questions={paginatedQuestions}
           selectedIds={selectedIds}
           onToggleSelect={handleToggleSelect}
           onPreview={openPreviewModal}
@@ -361,9 +449,51 @@ export default function QuestionsPage() {
         />
       )}
 
+      {!isLoading && !loadError && filteredQuestions.length > 0 && (
+        <nav aria-label="Phân trang ngân hàng câu hỏi" className="flex flex-col items-center gap-3 rounded-2xl border border-slate-200 bg-white px-4 py-3">
+          <p className="text-center text-xs text-slate-500">
+            {/* Hiển thị {(visiblePage - 1) * QUESTIONS_PER_PAGE + 1}–{Math.min(visiblePage * QUESTIONS_PER_PAGE, filteredQuestions.length)} trong {filteredQuestions.length} câu */}
+          </p>
+          <div className="flex items-center gap-1">
+            <button
+              type="button"
+              aria-label="Trang trước"
+              onClick={() => setCurrentPage((page) => Math.max(1, page - 1))}
+              disabled={visiblePage === 1}
+              className="flex h-9 min-w-9 items-center justify-center rounded-lg border border-slate-200 px-2 text-sm font-semibold text-slate-700 hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-40"
+            >
+              <ChevronLeft size={16} />
+            </button>
+            {pageWindowStart > 1 && <span aria-hidden="true" className="px-1 text-slate-400">…</span>}
+            {pageNumbers.map((page) => (
+              <button
+                key={page}
+                type="button"
+                aria-current={page === visiblePage ? "page" : undefined}
+                onClick={() => setCurrentPage(page)}
+                className={`h-9 min-w-9 rounded-lg px-2 text-sm font-semibold transition ${page === visiblePage ? "bg-blue-600 text-white shadow-sm" : "text-slate-600 hover:bg-slate-100"}`}
+              >
+                {page}
+              </button>
+            ))}
+            {pageWindowEnd < pageCount && <span aria-hidden="true" className="px-1 text-slate-400">…</span>}
+            <button
+              type="button"
+              aria-label="Trang sau"
+              onClick={() => setCurrentPage((page) => Math.min(pageCount, page + 1))}
+              disabled={visiblePage === pageCount}
+              className="flex h-9 min-w-9 items-center justify-center rounded-lg border border-slate-200 px-2 text-sm font-semibold text-slate-700 hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-40"
+            >
+              <ChevronRight size={16} />
+            </button>
+          </div>
+        </nav>
+      )}
+
       {/* Preview Fullscreen Quiz Modal */}
       <QuestionPreviewModal
         question={previewQuestion}
+        questions={previewQuestions}
         onClose={() => setPreviewQuestion(null)}
         playSfx={playSfx}
         playAudio={playAudio}
@@ -376,8 +506,8 @@ export default function QuestionsPage() {
         editingQuestion={editingQuestion}
         onClose={() => setEditModalOpen(false)}
         onSave={handleSaveModal}
-        aiGenerating={aiGenerating}
-        onGenerateAiHelp={handleGenerateAiHelp}
+        isSaving={isSaving}
+        availableSkills={availableSkills}
       />
 
       {/* Delete Single & Bulk Confirmation Modals */}
@@ -389,6 +519,19 @@ export default function QuestionsPage() {
         onConfirmSingle={confirmDeleteSingle}
         onCloseBulk={() => setBulkDeleteConfirm(false)}
         onConfirmBulk={handleBulkDeleteConfirm}
+      />
+      <ListeningBulkImportModal
+        isOpen={listeningImportOpen}
+        onClose={() => setListeningImportOpen(false)}
+        onImported={() => void loadQuestions()}
+        triggerToast={showToast}
+        alsoSyncQuestionsToQuestionBank
+      />
+      <ReadingBulkImportModal
+        isOpen={readingImportOpen}
+        onClose={() => setReadingImportOpen(false)}
+        existingCards={[]}
+        onImportSuccess={(imported) => { void saveReadingImportToQuestionBank(imported); }}
       />
     </div>
   );

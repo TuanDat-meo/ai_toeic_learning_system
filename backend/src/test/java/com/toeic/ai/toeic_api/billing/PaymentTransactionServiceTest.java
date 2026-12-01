@@ -1,12 +1,14 @@
 package com.toeic.ai.toeic_api.billing;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 import java.time.Instant;
@@ -14,9 +16,12 @@ import java.util.List;
 import java.util.UUID;
 
 import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentMatchers;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.core.RowMapper;
 import org.mockito.ArgumentCaptor;
+import org.springframework.dao.DuplicateKeyException;
+import org.springframework.web.server.ResponseStatusException;
 
 class PaymentTransactionServiceTest {
     @Test
@@ -26,7 +31,8 @@ class PaymentTransactionServiceTest {
         UUID transactionId = UUID.randomUUID();
         PaymentTransaction transaction = transaction(transactionId, "SUCCESS");
         when(jdbc.update(anyString(), any(Object[].class))).thenReturn(1);
-        when(jdbc.queryForObject(anyString(), any(RowMapper.class), any(Object[].class))).thenReturn(transaction);
+        when(jdbc.queryForObject(anyString(), ArgumentMatchers.<RowMapper<Object>>any(), any(Object[].class)))
+                .thenReturn(transaction);
         PaymentTransactionService service = new PaymentTransactionService(jdbc, subscriptions, mock(VietQrPaymentService.class));
 
         PaymentTransaction result = service.confirm(transactionId);
@@ -41,7 +47,7 @@ class PaymentTransactionServiceTest {
         SubscriptionService subscriptions = mock(SubscriptionService.class);
         UUID transactionId = UUID.randomUUID();
         when(jdbc.update(anyString(), any(Object[].class))).thenReturn(1);
-        when(jdbc.queryForObject(anyString(), any(RowMapper.class), any(Object[].class)))
+        when(jdbc.queryForObject(anyString(), ArgumentMatchers.<RowMapper<Object>>any(), any(Object[].class)))
                 .thenReturn(transaction(transactionId, "REFUNDED"));
         PaymentTransactionService service = new PaymentTransactionService(jdbc, subscriptions, mock(VietQrPaymentService.class));
 
@@ -57,7 +63,7 @@ class PaymentTransactionServiceTest {
         SubscriptionService subscriptions = mock(SubscriptionService.class);
         UUID transactionId = UUID.randomUUID();
         Instant createdAt = Instant.parse("2026-10-18T20:00:00Z");
-        when(jdbc.query(anyString(), any(RowMapper.class), eq("payment TOEICREFERENCE")))
+        when(jdbc.query(anyString(), ArgumentMatchers.<RowMapper<Object>>any(), eq("payment TOEICREFERENCE")))
                 .thenReturn(List.of(new PaymentTransactionService.SePayPaymentMatch(
                         transactionId, 75_000, "EXPIRED", createdAt)));
         when(jdbc.update(anyString(), any(Object[].class))).thenReturn(1);
@@ -77,7 +83,7 @@ class PaymentTransactionServiceTest {
         SubscriptionService subscriptions = mock(SubscriptionService.class);
         UUID transactionId = UUID.randomUUID();
         Instant createdAt = Instant.parse("2026-10-18T20:00:00Z");
-        when(jdbc.query(anyString(), any(RowMapper.class), eq("payment TOEICREFERENCE")))
+        when(jdbc.query(anyString(), ArgumentMatchers.<RowMapper<Object>>any(), eq("payment TOEICREFERENCE")))
                 .thenReturn(List.of(new PaymentTransactionService.SePayPaymentMatch(
                         transactionId, 75_000, "EXPIRED", createdAt)));
         when(jdbc.update(anyString(), any(Object[].class))).thenReturn(1);
@@ -99,7 +105,7 @@ class PaymentTransactionServiceTest {
         SubscriptionService subscriptions = mock(SubscriptionService.class);
         UUID transactionId = UUID.randomUUID();
         Instant createdAt = Instant.now();
-        when(jdbc.query(anyString(), any(RowMapper.class), eq("payment TOEICREFERENCE")))
+        when(jdbc.query(anyString(), ArgumentMatchers.<RowMapper<Object>>any(), eq("payment TOEICREFERENCE")))
                 .thenReturn(List.of(new PaymentTransactionService.SePayPaymentMatch(
                         transactionId, 75_000, "PENDING", createdAt)));
         when(jdbc.update(anyString(), any(Object[].class))).thenReturn(1);
@@ -120,7 +126,7 @@ class PaymentTransactionServiceTest {
         JdbcTemplate jdbc = mock(JdbcTemplate.class);
         UUID firstId = UUID.randomUUID();
         Instant createdAt = Instant.now();
-        when(jdbc.query(anyString(), any(RowMapper.class), eq("two references")))
+        when(jdbc.query(anyString(), ArgumentMatchers.<RowMapper<Object>>any(), eq("two references")))
                 .thenReturn(List.of(
                         new PaymentTransactionService.SePayPaymentMatch(firstId, 75_000, "PENDING", createdAt),
                         new PaymentTransactionService.SePayPaymentMatch(UUID.randomUUID(), 75_000, "PENDING", createdAt)));
@@ -149,6 +155,83 @@ class PaymentTransactionServiceTest {
                 .contains("payment_method = 'BANK_TRANSFER'")
                 .contains("INTERVAL '30 minutes'")
                 .contains("FROM payment_qr_sessions");
+    }
+
+    @Test
+    void validatesPaymentMethodAndStatusCombinationsBeforeDatabaseAccess() {
+        JdbcTemplate jdbc = mock(JdbcTemplate.class);
+        SubscriptionService subscriptions = mock(SubscriptionService.class);
+        PaymentTransactionService service = new PaymentTransactionService(jdbc, subscriptions, mock(VietQrPaymentService.class));
+
+        assertBadRequest(service, request("CASH", "PENDING", null));
+        assertBadRequest(service, request("MOMO", "UNKNOWN", null));
+        assertBadRequest(service, request("MOMO", "REFUNDED", Instant.now()));
+        assertBadRequest(service, request("MOMO", "SUCCESS", null));
+        verifyNoInteractions(jdbc, subscriptions);
+    }
+
+    @Test
+    void mapsDuplicateAndMissingTransactionInsertTargetsToHttpErrors() {
+        JdbcTemplate jdbc = mock(JdbcTemplate.class);
+        PaymentTransactionService service = new PaymentTransactionService(
+                jdbc, mock(SubscriptionService.class), mock(VietQrPaymentService.class));
+        when(jdbc.update(anyString(), any(Object[].class))).thenThrow(new DuplicateKeyException("duplicate"));
+        assertThatThrownBy(() -> service.create(request("MOMO", "PENDING", null)))
+                .isInstanceOf(ResponseStatusException.class).hasMessageContaining("409");
+
+        when(jdbc.update(anyString(), any(Object[].class))).thenReturn(0);
+        assertThatThrownBy(() -> service.create(request("MOMO", "PENDING", null)))
+                .isInstanceOf(ResponseStatusException.class).hasMessageContaining("404");
+    }
+
+    @Test
+    void validatesStudentAndPlanEligibilityBeforeCreatingCheckoutOrder() {
+        UUID userId = UUID.randomUUID();
+        UUID planId = UUID.randomUUID();
+        JdbcTemplate jdbc = mock(JdbcTemplate.class);
+        PaymentTransactionService service = new PaymentTransactionService(
+                jdbc, mock(SubscriptionService.class), mock(VietQrPaymentService.class));
+        when(jdbc.query(anyString(), ArgumentMatchers.<RowMapper<UUID>>any(), eq(userId))).thenReturn(List.of());
+        assertThatThrownBy(() -> service.createStudentOrder(userId, planId))
+                .isInstanceOf(ResponseStatusException.class).hasMessageContaining("404");
+
+        when(jdbc.query(anyString(), ArgumentMatchers.<RowMapper<UUID>>any(), eq(userId))).thenReturn(List.of(userId));
+        when(jdbc.queryForObject(org.mockito.ArgumentMatchers.contains("SELECT EXISTS"), eq(Boolean.class), eq(userId)))
+                .thenReturn(true, false, false);
+        assertThatThrownBy(() -> service.createStudentOrder(userId, planId))
+                .isInstanceOf(ResponseStatusException.class).hasMessageContaining("409");
+
+        when(jdbc.query(org.mockito.ArgumentMatchers.startsWith("SELECT promotional_price"),
+                ArgumentMatchers.<RowMapper<Long>>any(), eq(planId))).thenReturn(List.of());
+        assertThatThrownBy(() -> service.createStudentOrder(userId, planId))
+                .isInstanceOf(ResponseStatusException.class).hasMessageContaining("404");
+        when(jdbc.query(org.mockito.ArgumentMatchers.startsWith("SELECT promotional_price"),
+                ArgumentMatchers.<RowMapper<Long>>any(), eq(planId))).thenReturn(List.of(0L));
+        assertThatThrownBy(() -> service.createStudentOrder(userId, planId))
+                .isInstanceOf(ResponseStatusException.class).hasMessageContaining("400");
+    }
+
+    @Test
+    void rejectsPendingOrderLookupOutsideTheOwnerOrAfterProcessing() {
+        JdbcTemplate jdbc = mock(JdbcTemplate.class);
+        PaymentTransactionService service = new PaymentTransactionService(
+                jdbc, mock(SubscriptionService.class), mock(VietQrPaymentService.class));
+        UUID id = UUID.randomUUID();
+        when(jdbc.query(anyString(), ArgumentMatchers.<RowMapper<PaymentTransaction>>any(), any(Object[].class)))
+                .thenReturn(List.of());
+
+        assertThatThrownBy(() -> service.findPendingStudentOrder(id, UUID.randomUUID()))
+                .isInstanceOf(ResponseStatusException.class).hasMessageContaining("409");
+    }
+
+    private void assertBadRequest(PaymentTransactionService service, PaymentTransactionRequest request) {
+        assertThatThrownBy(() -> service.create(request))
+                .isInstanceOf(ResponseStatusException.class).hasMessageContaining("400");
+    }
+
+    private static PaymentTransactionRequest request(String method, String status, Instant paidAt) {
+        return new PaymentTransactionRequest("TX-1", "ORDER-1", UUID.randomUUID(), UUID.randomUUID(),
+                75000, method, status, paidAt, "note");
     }
 
     private static PaymentTransaction transaction(UUID id, String status) {

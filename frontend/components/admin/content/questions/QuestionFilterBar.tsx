@@ -1,6 +1,6 @@
 "use client";
 
-import React from "react";
+import React, { useState } from "react";
 import {
   Search,
   Plus,
@@ -10,8 +10,8 @@ import {
   Table as TableIcon,
   Trash2,
 } from "lucide-react";
-import { QuestionPart } from "@/app/admin/content/questions/types";
-import { DEFAULT_PARTS, DEFAULT_SKILLS } from "@/app/admin/content/questions/mockData";
+import { QuestionPart, QUESTION_DIFFICULTY_BANDS } from "@/app/admin/content/questions/types";
+import { DEFAULT_PARTS, DEFAULT_SKILLS } from "@/app/admin/content/questions/constants";
 
 interface QuestionFilterBarProps {
   selectedPartTab: QuestionPart | "ALL";
@@ -20,6 +20,7 @@ interface QuestionFilterBarProps {
   setKeyword: (kw: string) => void;
   selectedSkill: string;
   setSelectedSkill: (sk: string) => void;
+  availableSkills?: string[];
   selectedDifficulty: string;
   setSelectedDifficulty: (diff: string) => void;
   selectedStatus: string;
@@ -30,7 +31,8 @@ interface QuestionFilterBarProps {
   onBulkDelete: () => void;
   onOpenCreateModal: () => void;
   onExportCsv?: () => void;
-  onImportCsvClick?: () => void;
+  onImportListeningClick?: () => void;
+  onImportReadingClick?: () => void;
   playSfx?: (sound: string) => void;
   showToast?: (msg: string) => void;
 }
@@ -42,6 +44,7 @@ export const QuestionFilterBar: React.FC<QuestionFilterBarProps> = ({
   setKeyword,
   selectedSkill,
   setSelectedSkill,
+  availableSkills = DEFAULT_SKILLS,
   selectedDifficulty,
   setSelectedDifficulty,
   selectedStatus,
@@ -52,10 +55,13 @@ export const QuestionFilterBar: React.FC<QuestionFilterBarProps> = ({
   onBulkDelete,
   onOpenCreateModal,
   onExportCsv = () => {},
-  onImportCsvClick,
+  onImportListeningClick,
+  onImportReadingClick,
   playSfx = () => {},
   showToast = () => {},
 }) => {
+  const [importMenuOpen, setImportMenuOpen] = useState(false);
+
   return (
     <div className="space-y-6">
       {/* Header Banner - Image 1 Style */}
@@ -69,29 +75,58 @@ export const QuestionFilterBar: React.FC<QuestionFilterBarProps> = ({
             Ngân Hàng Câu Hỏi TOEIC
           </h1>
           <p className="mt-2 text-sm leading-6 text-slate-500 md:text-base">
-            Quản lý toàn bộ câu hỏi Part 1 - Part 7, lời giải thích chi tiết, bộ từ vựng và xem trước tương tác.
+            Quản lý câu hỏi ETS theo Part, kỹ năng và band điểm 450–900+. Band mới được ánh xạ theo thứ tự từ 4 Level gốc (hai thang không tương đương); giáo viên và quản trị viên có thể chỉnh từng câu.
           </p>
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          <span className="mr-2 rounded-full border border-blue-200 bg-blue-50 px-3 py-2 text-sm font-semibold text-blue-700">
-            ETS Standard
-          </span>
-          <button
-            type="button"
-            onClick={() => {
-              playSfx("click");
-              if (onImportCsvClick) {
-                onImportCsvClick();
-              } else {
-                showToast("Vui lòng chọn tệp CSV để nhập dữ liệu câu hỏi!");
-              }
-            }}
-            className="inline-flex h-11 items-center gap-2 rounded-xl border border-slate-200 bg-white px-4 text-sm font-medium text-slate-700 hover:bg-slate-50 cursor-pointer shadow-xs"
-          >
-            <FileUp size={16} className="text-slate-500" aria-hidden="true" />
-            Nhập CSV
-          </button>
+          <div className="relative">
+            <button
+              type="button"
+              aria-expanded={importMenuOpen}
+              aria-haspopup="true"
+              onClick={() => {
+                playSfx("click");
+                setImportMenuOpen((open) => !open);
+              }}
+              className="inline-flex h-11 items-center gap-2 rounded-xl border border-slate-200 bg-white px-4 text-sm font-medium text-slate-700 hover:bg-slate-50 cursor-pointer shadow-xs"
+            >
+              <FileUp size={16} className="text-slate-500" aria-hidden="true" />
+              Nhập file
+            </button>
+            {importMenuOpen && (
+              <div className="absolute right-0 top-full z-30 mt-2 w-72 rounded-2xl border border-slate-200 bg-white p-2 shadow-xl">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setImportMenuOpen(false);
+                    onImportListeningClick?.();
+                  }}
+                  className="flex w-full items-center gap-2 rounded-xl px-3 py-2.5 text-left text-sm font-semibold text-slate-700 hover:bg-slate-50"
+                >
+                  <FileUp size={16} className="text-slate-500" aria-hidden="true" />
+                  Import Listening <span className="ml-auto text-xs text-slate-400">Part 1–4</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setImportMenuOpen(false);
+                    onImportReadingClick?.();
+                  }}
+                  className="flex w-full items-center gap-2 rounded-xl px-3 py-2.5 text-left text-sm font-semibold text-slate-700 hover:bg-slate-50"
+                >
+                  <FileDown size={16} aria-hidden="true" />
+                  Import Reading <span className="ml-auto text-xs text-slate-400">Part 5–7</span>
+                </button>
+                <p className="px-3 pb-2 pt-1 text-[11px] leading-4 text-slate-500">
+                  Mỗi luồng có mẫu file và bước xem trước riêng như trang Listening/Reading.
+                </p>
+                <p className="px-3 pb-2 text-[11px] leading-4 text-amber-700">
+                  CSV không đính kèm được ảnh/audio; cột ImageURL và AudioURL chỉ nhận đường dẫn media đã có.
+                </p>
+              </div>
+            )}
+          </div>
 
           <button
             type="button"
@@ -167,7 +202,7 @@ export const QuestionFilterBar: React.FC<QuestionFilterBarProps> = ({
               className="shrink-0 px-3 py-2 rounded-2xl border border-slate-200 text-xs font-bold text-slate-700 bg-slate-50 focus:bg-white outline-none cursor-pointer"
             >
               <option value="">Tất cả kỹ năng</option>
-              {DEFAULT_SKILLS.map((sk) => (
+              {availableSkills.map((sk) => (
                 <option key={sk} value={sk}>
                   {sk}
                 </option>
@@ -180,10 +215,10 @@ export const QuestionFilterBar: React.FC<QuestionFilterBarProps> = ({
               onChange={(e) => setSelectedDifficulty(e.target.value)}
               className="shrink-0 px-3 py-2 rounded-2xl border border-slate-200 text-xs font-bold text-slate-700 bg-slate-50 focus:bg-white outline-none cursor-pointer"
             >
-              <option value="">Tất cả độ khó</option>
-              <option value="Easy">Lv.1 Dễ (Easy)</option>
-              <option value="Medium">Lv.2 Trung bình (Medium)</option>
-              <option value="Hard">Lv.3 Khó (Hard)</option>
+              <option value="">Tất cả band điểm</option>
+              {QUESTION_DIFFICULTY_BANDS.map((band) => (
+                <option key={band} value={band}>{band}</option>
+              ))}
             </select>
 
             {/* Status Select */}
