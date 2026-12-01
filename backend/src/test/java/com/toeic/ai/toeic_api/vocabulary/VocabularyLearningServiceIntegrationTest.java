@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import java.util.UUID;
+import java.util.List;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -38,7 +39,7 @@ class VocabularyLearningServiceIntegrationTest {
                 """, setId);
         jdbc.update("""
                 INSERT INTO vocabulary_items (id, set_id, word, part_of_speech, meaning, order_index)
-                VALUES (?, ?, 'invoice', 'Noun', 'hóa đơn', 0)
+                VALUES (?, ?, 'invoice', 'Noun', 'hÃ³a Ä‘Æ¡n', 0)
                 """, wordId, setId);
     }
 
@@ -109,12 +110,12 @@ class VocabularyLearningServiceIntegrationTest {
         String secondWordId = "test-word-" + UUID.randomUUID();
         jdbc.update("""
                 INSERT INTO vocabulary_items (id, set_id, word, part_of_speech, meaning, order_index)
-                VALUES (?, ?, 'receipt', 'Noun', 'biên nhận', 1)
+                VALUES (?, ?, 'receipt', 'Noun', 'biÃªn nháº­n', 1)
                 """, secondWordId, setId);
         String thirdWordId = "test-word-" + UUID.randomUUID();
         jdbc.update("""
                 INSERT INTO vocabulary_items (id, set_id, word, part_of_speech, meaning, order_index)
-                VALUES (?, ?, 'refund', 'Noun', 'hoàn tiền', 2)
+                VALUES (?, ?, 'refund', 'Noun', 'hoÃ n tiá»n', 2)
                 """, thirdWordId, setId);
         var session = vocabularyService.startGameSession(studentId,
                 new VocabularyService.StartVocabularyGameRequest(setId, "battle"));
@@ -394,8 +395,8 @@ class VocabularyLearningServiceIntegrationTest {
     void matchingConsecutiveCorrectAttempts_completesWithThreeStars() {
         String wordId2 = "test-word2-" + UUID.randomUUID();
         String wordId3 = "test-word3-" + UUID.randomUUID();
-        jdbc.update("INSERT INTO vocabulary_items (id, set_id, word, part_of_speech, meaning, order_index) VALUES (?, ?, 'contract', 'Noun', 'hợp đồng', 1)", wordId2, setId);
-        jdbc.update("INSERT INTO vocabulary_items (id, set_id, word, part_of_speech, meaning, order_index) VALUES (?, ?, 'payment', 'Noun', 'thanh toán', 2)", wordId3, setId);
+        jdbc.update("INSERT INTO vocabulary_items (id, set_id, word, part_of_speech, meaning, order_index) VALUES (?, ?, 'contract', 'Noun', 'há»£p Ä‘á»“ng', 1)", wordId2, setId);
+        jdbc.update("INSERT INTO vocabulary_items (id, set_id, word, part_of_speech, meaning, order_index) VALUES (?, ?, 'payment', 'Noun', 'thanh toÃ¡n', 2)", wordId3, setId);
 
         var session = vocabularyService.startGameSession(studentId,
                 new VocabularyService.StartVocabularyGameRequest(setId, "matching"));
@@ -421,7 +422,7 @@ class VocabularyLearningServiceIntegrationTest {
     @Test
     void matchingWrongAttempt_recordsExactlyOneEventWithoutIndexDrift() {
         String wordId2 = "test-word2-" + UUID.randomUUID();
-        jdbc.update("INSERT INTO vocabulary_items (id, set_id, word, part_of_speech, meaning, order_index) VALUES (?, ?, 'contract', 'Noun', 'hợp đồng', 1)", wordId2, setId);
+        jdbc.update("INSERT INTO vocabulary_items (id, set_id, word, part_of_speech, meaning, order_index) VALUES (?, ?, 'contract', 'Noun', 'há»£p Ä‘á»“ng', 1)", wordId2, setId);
 
         var session = vocabularyService.startGameSession(studentId,
                 new VocabularyService.StartVocabularyGameRequest(setId, "matching"));
@@ -453,7 +454,7 @@ class VocabularyLearningServiceIntegrationTest {
     @Test
     void matchingNearAnswer_isScoredAsWrongWithoutLevenshtein() {
         String wordId2 = "test-word2-" + UUID.randomUUID();
-        jdbc.update("INSERT INTO vocabulary_items (id, set_id, word, part_of_speech, meaning, order_index) VALUES (?, ?, 'invoices', 'Noun', 'các hóa đơn', 1)", wordId2, setId);
+        jdbc.update("INSERT INTO vocabulary_items (id, set_id, word, part_of_speech, meaning, order_index) VALUES (?, ?, 'invoices', 'Noun', 'cÃ¡c hÃ³a Ä‘Æ¡n', 1)", wordId2, setId);
 
         var session = vocabularyService.startGameSession(studentId,
                 new VocabularyService.StartVocabularyGameRequest(setId, "matching"));
@@ -469,7 +470,7 @@ class VocabularyLearningServiceIntegrationTest {
     @Test
     void matchingIdempotency_sameRequestIdReturnsDuplicate_differentPayloadThrowsConflict() {
         String wordId2 = "test-word2-" + UUID.randomUUID();
-        jdbc.update("INSERT INTO vocabulary_items (id, set_id, word, part_of_speech, meaning, order_index) VALUES (?, ?, 'contract', 'Noun', 'hợp đồng', 1)", wordId2, setId);
+        jdbc.update("INSERT INTO vocabulary_items (id, set_id, word, part_of_speech, meaning, order_index) VALUES (?, ?, 'contract', 'Noun', 'há»£p Ä‘á»“ng', 1)", wordId2, setId);
 
         var session = vocabularyService.startGameSession(studentId,
                 new VocabularyService.StartVocabularyGameRequest(setId, "matching"));
@@ -497,7 +498,7 @@ class VocabularyLearningServiceIntegrationTest {
     @Test
     void matchingSessionCompletion_withZeroCorrect_returnsIncompleteTierAndWrongWords() {
         String wordId2 = "test-word2-" + UUID.randomUUID();
-        jdbc.update("INSERT INTO vocabulary_items (id, set_id, word, part_of_speech, meaning, order_index) VALUES (?, ?, 'invoice', 'Noun', 'hóa đơn', 2)", wordId2, setId);
+        jdbc.update("INSERT INTO vocabulary_items (id, set_id, word, part_of_speech, meaning, order_index) VALUES (?, ?, 'invoice', 'Noun', 'hÃ³a Ä‘Æ¡n', 2)", wordId2, setId);
 
         var session = vocabularyService.startGameSession(studentId,
                 new VocabularyService.StartVocabularyGameRequest(setId, "matching", null, "CLASSIC", null, 2, "MEDIUM"));
@@ -516,5 +517,63 @@ class VocabularyLearningServiceIntegrationTest {
         assertThat(completed.wrongCount()).isEqualTo(1);
         assertThat(completed.wrongWords()).isNotEmpty();
         assertThat(completed.wrongWords()).anyMatch(w -> w.vocabularyId().equals(wordId) && !w.matched());
+    }
+
+    @Test
+    void createsAndUpdatesDailyGoalsWithBoundsAndDashboardDefaultStudyMinutes() {
+        var initial = vocabularyService.getDailyGoal(studentId);
+        assertThat(initial.newWordsGoal()).isEqualTo(10);
+        assertThat(initial.reviewGoal()).isEqualTo(20);
+        assertThatThrownBy(() -> vocabularyService.upsertDailyGoal(studentId, 501, 10))
+                .isInstanceOf(ResponseStatusException.class);
+
+        var updated = vocabularyService.upsertDailyGoal(studentId, 0, 500);
+        assertThat(updated.newWordsGoal()).isZero();
+        assertThat(updated.reviewGoal()).isEqualTo(500);
+        assertThat(updated.reachedNewGoal()).isTrue();
+        assertThat(updated.reachedReviewGoal()).isFalse();
+        var dashboard = vocabularyService.getStudentDashboard(studentId);
+        assertThat(dashboard.totalWords()).isGreaterThanOrEqualTo(1);
+        assertThat(dashboard.dailyStudyMinutesGoal()).isEqualTo(30);
+        assertThat(dashboard.streakDays()).isZero();
+    }
+
+    @Test
+    void managesSetAndWordLifecycleIncludingDuplicateMergeAndAdminDraftVisibility() {
+        String draftSetId = "test-vocabulary-draft-" + UUID.randomUUID();
+        var createdSet = vocabularyService.createSet(new VocabularyService.CreateSetRequest(
+                draftSetId, "  Admin set  ", "2026", "  Business ", "DRAFT", null));
+        assertThat(createdSet.title()).isEqualTo("Admin set");
+        assertThat(vocabularyService.listSets(null, studentId)).noneMatch(set -> set.id().equals(draftSetId));
+        assertThat(vocabularyService.listAdminSetSummaries(null)).anyMatch(set -> set.id().equals(draftSetId));
+        assertThatThrownBy(() -> vocabularyService.updateSet("missing-set", new VocabularyService.UpdateSetRequest(
+                "x", "2026", "Business", "DRAFT", null))).isInstanceOf(ResponseStatusException.class);
+
+        var word = vocabularyService.addWord(draftSetId, new VocabularyService.CreateWordRequest(
+                null, "  invoice ", "", "Noun", "bill", "EDITOR", true,
+                "The invoice is due.", "HÃ³a Ä‘Æ¡n Ä‘áº¿n háº¡n.", "B1", "", "US", "Finance", "billing",
+                List.of(), List.of(),
+                "WORD", "https://en.wiktionary.org/wiki/invoice"));
+        assertThat(word.word()).isEqualTo("invoice");
+        assertThat(word.audioUrl()).contains("invoice");
+        var merged = vocabularyService.addWord(draftSetId, new VocabularyService.CreateWordRequest(
+                null, "INVOICE", "/ËˆÉªn.vÉ”Éªs/", "Noun", "a bill", "EDITOR", null,
+                null, null, "B1", "", null, null, null, List.of(), List.of(), "WORD", null));
+        assertThat(merged.id()).isEqualTo(word.id());
+        assertThat(vocabularyService.getWordsForSet(draftSetId, null)).hasSize(1);
+
+        assertThatThrownBy(() -> vocabularyService.deleteSet("missing-set")).isInstanceOf(ResponseStatusException.class);
+        vocabularyService.deleteSet(draftSetId);
+        assertThatThrownBy(() -> vocabularyService.deleteWord("missing-word")).isInstanceOf(ResponseStatusException.class);
+    }
+
+    @Test
+    void validatesVocabularyPracticeIdentityAndReturnsEmptySetsForNoData() {
+        assertThatThrownBy(() -> vocabularyService.getStudentDashboard(null)).isInstanceOf(ResponseStatusException.class);
+        assertThatThrownBy(() -> vocabularyService.getDueReviewWords(null, null, 10)).isInstanceOf(ResponseStatusException.class);
+        assertThatThrownBy(() -> vocabularyService.getLearningHistory(null, 10, null)).isInstanceOf(ResponseStatusException.class);
+        assertThat(vocabularyService.getDueReviewWords(studentId, setId, 0)).isEmpty();
+        assertThat(vocabularyService.getLearningHistory(studentId, 0, " ")).isEmpty();
+        assertThat(vocabularyService.getGameScores(studentId, "unknown-set")).isEmpty();
     }
 }

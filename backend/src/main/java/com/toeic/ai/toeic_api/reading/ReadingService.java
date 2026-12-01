@@ -119,11 +119,11 @@ public class ReadingService {
                     studied_questions = EXCLUDED.studied_questions,
                     correct_answers = EXCLUDED.correct_answers,
                     wrong_answers = EXCLUDED.wrong_answers,
-                    bookmarked = COALESCE(EXCLUDED.bookmarked, user_reading_progress.bookmarked),
+                    bookmarked = COALESCE(?, user_reading_progress.bookmarked),
                     updated_at = now()
                 """;
 
-        jdbc.update(upsert, userId, exerciseId, studied, correct, wrong, bookmarked);
+        jdbc.update(upsert, userId, exerciseId, studied, correct, wrong, bookmarked, bookmarked);
     }
 
     @EventListener(ApplicationReadyEvent.class)
