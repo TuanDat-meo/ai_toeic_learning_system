@@ -17,7 +17,7 @@ import { getItemProgress, getRedoWrongQuestions, saveItemProgress } from "@/lib/
 
 export default function StudentListeningPage() {
   const [activeTab, setActiveTab] = useState<"dictation" | "part1" | "part2" | "part3" | "part4">("dictation");
-  const [selectedYear, setSelectedYear] = useState<"2024" | "2023" | "2022">("2024");
+  const [selectedYear, setSelectedYear] = useState<string>("ALL");
   const [quotaMessage, setQuotaMessage] = useState<string | null>(null);
   const [dataLoadError, setDataLoadError] = useState<string | null>(null);
   const [unlockedActivityKeys, setUnlockedActivityKeys] = useState<Set<string>>(() => new Set());
@@ -308,12 +308,20 @@ export default function StudentListeningPage() {
     );
   };
 
-  // Gom nhóm Dictation theo Test
+  const availableSources = useMemo(() => {
+    const base = ["2024", "2023", "2022"];
+    const dynamic = dictationCards
+      .map((c) => (c.year || "").trim())
+      .filter((y) => Boolean(y) && !base.includes(y));
+    return Array.from(new Set([...base, ...dynamic]));
+  }, [dictationCards]);
+
+  // Gom nhóm Dictation theo Test / Chủ đề
   const testsGrouped = useMemo(() => {
-    const filtered = dictationCards.filter((c) => c.year === selectedYear);
+    const filtered = selectedYear === "ALL" ? dictationCards : dictationCards.filter((c) => c.year === selectedYear);
     const groups: { [testNum: number]: DictationCardData[] } = {};
     filtered.forEach((card) => {
-      const tNum = card.testNumber || 1;
+      const tNum = Number.isFinite(card.testNumber) ? card.testNumber : 0;
       if (!groups[tNum]) groups[tNum] = [];
       groups[tNum].push(card);
     });
@@ -670,6 +678,7 @@ export default function StudentListeningPage() {
         <StudentListeningDictationTab
           selectedYear={selectedYear}
           setSelectedYear={setSelectedYear}
+          availableSources={availableSources}
           testsGrouped={testsGrouped}
           setVocabBagModalData={setVocabBagModalData}
           setTheoryModalData={setTheoryModalData}

@@ -118,7 +118,7 @@ export function normalizeSampleQuestion(
 
   return {
     questionNum: String(q.questionNum ?? q.questionNumber ?? q.id ?? idx + 1),
-    passageText: typeof q.passageText === 'string' ? q.passageText : fallbackPassageText,
+    passageText: typeof q.passageText === 'string' ? q.passageText : (typeof q.passageTextEn === 'string' ? q.passageTextEn : fallbackPassageText),
     passageTitle: typeof q.passageTitle === 'string' ? q.passageTitle : undefined,
     passageTextVi: typeof q.passageTextVi === 'string' ? q.passageTextVi : fallbackPassageTextVi,
     passages: Array.isArray(q.passages) ? (q.passages as ReadingSubPassage[]) : undefined,

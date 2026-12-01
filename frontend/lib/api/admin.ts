@@ -19,9 +19,16 @@ export type AdminDashboard = {
     publishedVocabularies: number;
     totalReadingPassages: number;
     publishedReadingPassages: number;
+    totalMockTests?: number;
+    publishedMockTests?: number;
     pendingReviews: number;
     importsLast7Days: number;
     failedImportBatchesLast7Days: number;
+    totalTestAttempts?: number;
+    testAttemptsLast7Days?: number;
+    testAttemptsLast30Days?: number;
+    weeklyTestAttempts?: { date: string; count: number }[];
+    monthlyTestAttempts?: { date: string; count: number }[];
     weeklyRegistrations: { date: string; count: number }[];
     recentImports: {
       fileName: string;

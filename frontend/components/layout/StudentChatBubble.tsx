@@ -1,19 +1,23 @@
 'use client';
 
-import { FormEvent, useCallback, useEffect, useRef, useState } from 'react';
+import { FormEvent, Fragment, ReactNode, useCallback, useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
-import { ArrowLeft, MessageCircle, RefreshCw, Reply, Send, Sparkles, X } from 'lucide-react';
+import { ArrowLeft, History, MessageCircle, MessageSquarePlus, Reply, Send, Sparkles, Trash2, X } from 'lucide-react';
 import { getCurrentUser, type AuthUser } from '@/lib/api/auth';
 import {
   askAiChat,
   chatHeartbeat,
+  deleteAiChatSession,
+  getAiChatSessionMessages,
+  getAiChatSessions,
   getDiscussion,
   getOrCreateSupportThread,
   getSupportMessages,
   getSupportThreads,
   sendDiscussionMessage,
   sendSupportMessage,
+  type AiChatSession,
   type AiChatTurn,
   type ChatMessage,
   type SupportThread
@@ -29,7 +33,7 @@ const formatTime = (value: string) =>
     minute: '2-digit'
   });
 
-const QUICK_STARTERS = [
+const STUDENT_QUICK_STARTERS = [
   '🎧 Hướng dẫn luyện nghe chép chính tả',
   '📖 Cách luyện đọc Part 5-7 & tra từ nhanh',
   '🎯 Hướng dẫn thi thử Full Test 120 phút',
@@ -38,6 +42,66 @@ const QUICK_STARTERS = [
   '💰 Quy tắc quản lý tài chính 50/30/20'
 ];
 
+const ADMIN_QUICK_STARTERS = [
+  '🛠️ Các chức năng bên trong Admin gồm những gì?',
+  '📊 Bảng điều khiển Admin dùng để làm gì?',
+  '📖 Quy trình Import & quản lý Reading trong Admin',
+  '👤 Các chức năng bên Học viên có gì?',
+  '⚙️ Hướng dẫn Ngân hàng câu hỏi & Đề thi thử'
+];
+
+function renderInlineMarkdown(text: string): ReactNode[] {
+  const tokens = text.split(/(\*\*[^*]+\*\*|`[^`]+`|\*[^*\n]+\*)/g);
+  return tokens.map((part, idx) => {
+    if (part.startsWith('**') && part.endsWith('**') && part.length > 4) {
+      return <strong key={idx} className="font-semibold text-slate-900 dark:text-white">{part.slice(2, -2)}</strong>;
+    }
+    if (part.startsWith('`') && part.endsWith('`') && part.length > 2) {
+      return (
+        <code key={idx} className="rounded bg-slate-100 px-1 py-0.5 font-mono text-[11px] text-blue-700 dark:bg-slate-800 dark:text-blue-300">
+          {part.slice(1, -1)}
+        </code>
+      );
+    }
+    if (part.startsWith('*') && part.endsWith('*') && part.length > 2) {
+      return <em key={idx} className="italic">{part.slice(1, -1)}</em>;
+    }
+    return <Fragment key={idx}>{part}</Fragment>;
+  });
+}
+
+function FormattedAiContent({ content }: { content: string }) {
+  const lines = content.split(/\r?\n/);
+  return (
+    <div className="space-y-1.5 break-words leading-relaxed text-[13px]">
+      {lines.map((rawLine, idx) => {
+        const trimmed = rawLine.trim();
+        if (!trimmed) {
+          return <div key={idx} className="h-1" />;
+        }
+        const headingMatch = trimmed.match(/^#{1,3}\s+(.+)$/);
+        if (headingMatch) {
+          return (
+            <p key={idx} className="font-bold text-slate-900 dark:text-white">
+              {renderInlineMarkdown(headingMatch[1])}
+            </p>
+          );
+        }
+        const bulletMatch = trimmed.match(/^[-*+•]\s+(.+)$/);
+        if (bulletMatch) {
+          return (
+            <div key={idx} className="flex items-start gap-1.5 pl-1">
+              <span className="mt-1.5 size-1.5 shrink-0 rounded-full bg-blue-500/80" />
+              <span className="min-w-0 flex-1">{renderInlineMarkdown(bulletMatch[1])}</span>
+            </div>
+          );
+        }
+        return <p key={idx}>{renderInlineMarkdown(trimmed)}</p>;
+      })}
+    </div>
+  );
+}
+
 export function StudentChatBubble() {
   const pathname = usePathname();
   const [open, setOpen] = useState(false);
@@ -45,6 +109,10 @@ export function StudentChatBubble() {
   const [user, setUser] = useState<AuthUser | null>(null);
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [aiMessages, setAiMessages] = useState<AiMessage[]>([]);
+  const [aiSessions, setAiSessions] = useState<AiChatSession[]>([]);
+  const [activeSessionId, setActiveSessionId] = useState<string | null>(null);
+  const [showAiHistory, setShowAiHistory] = useState(false);
+  const [loadingHistory, setLoadingHistory] = useState(false);
   const [onlineCount, setOnlineCount] = useState(0);
   const [threadId, setThreadId] = useState<string | null>(null);
   const [supportThreads, setSupportThreads] = useState<SupportThread[]>([]);
@@ -57,6 +125,22 @@ export function StudentChatBubble() {
   const [aiLimit, setAiLimit] = useState(30);
   const [aiUsedToday, setAiUsedToday] = useState(0);
   const listRef = useRef<HTMLDivElement>(null);
+
+  const isAdminUser = user?.role === 'ADMIN';
+  const activeQuickStarters = isAdminUser ? ADMIN_QUICK_STARTERS : STUDENT_QUICK_STARTERS;
+
+  const loadAiSessions = useCallback(async () => {
+    if (!user) {
+      setAiSessions([]);
+      return;
+    }
+    try {
+      const sessions = await getAiChatSessions();
+      setAiSessions(sessions);
+    } catch {
+      // Ignore transient errors loading session list
+    }
+  }, [user]);
 
   const openSupport = useCallback(async () => {
     try {
@@ -76,38 +160,9 @@ export function StudentChatBubble() {
 
   useEffect(() => {
     try {
-      // Tự động làm sạch dữ liệu chat cũ và bản nháp bài đọc trên trình duyệt
-      const resetKey = 'toeic_clean_data_20261125';
-      if (!localStorage.getItem(resetKey)) {
-        localStorage.removeItem('toeic_ai_chat_history');
-        Object.keys(localStorage).forEach((key) => {
-          if (key.startsWith('toeic_reading_answers_') || key.startsWith('toeic_reading_notes_')) {
-            localStorage.removeItem(key);
-          }
-        });
-        localStorage.setItem(resetKey, '1');
-      }
-
       const today = new Date().toISOString().slice(0, 10);
       const used = Number(localStorage.getItem(`toeic_ai_chat_count_${today}`) || 0);
       setAiUsedToday(used);
-
-      const savedAiChat = localStorage.getItem('toeic_ai_chat_history');
-      if (savedAiChat) {
-        const parsed = JSON.parse(savedAiChat);
-        if (Array.isArray(parsed) && parsed.length > 0) {
-          const validated: AiMessage[] = parsed.filter(
-            (item): item is AiMessage =>
-              Boolean(item) &&
-              typeof item.id === 'string' &&
-              (item.role === 'user' || item.role === 'model') &&
-              typeof item.content === 'string'
-          );
-          if (validated.length > 0) {
-            setAiMessages(validated);
-          }
-        }
-      }
 
       const raw = localStorage.getItem('toeic_system_extended_settings');
       if (raw) {
@@ -126,6 +181,7 @@ export function StudentChatBubble() {
     };
     const handleClearAiChat = () => {
       setAiMessages([]);
+      setActiveSessionId(null);
       try {
         localStorage.removeItem('toeic_ai_chat_history');
       } catch {}
@@ -157,7 +213,24 @@ export function StudentChatBubble() {
       window.removeEventListener('toeic:open-chat', openChat);
       window.removeEventListener('toeic:mock-exam-state', handleMockExamState);
     };
-  }, []);
+  }, [pathname]);
+
+  const prevUserIdRef = useRef<string | null | undefined>(undefined);
+  useEffect(() => {
+    const currentId = user?.id ?? null;
+    if (prevUserIdRef.current !== undefined && prevUserIdRef.current !== currentId) {
+      setAiMessages([]);
+      setActiveSessionId(null);
+      setShowAiHistory(false);
+    }
+    prevUserIdRef.current = currentId;
+  }, [user]);
+
+  useEffect(() => {
+    if (open && tab === 'ai' && user) {
+      void loadAiSessions();
+    }
+  }, [open, tab, user, loadAiSessions]);
 
   useEffect(() => {
     if (tab !== 'support' || !user || (user.role === 'ADMIN' ? supportLoaded : Boolean(threadId))) return;
@@ -200,16 +273,19 @@ export function StudentChatBubble() {
   }, [open, refresh, user]);
 
   useEffect(() => {
-    if (listRef.current) listRef.current.scrollTop = listRef.current.scrollHeight;
-  }, [messages, aiMessages, sending, tab]);
+    if (listRef.current && !showAiHistory) {
+      listRef.current.scrollTop = listRef.current.scrollHeight;
+    }
+  }, [messages, aiMessages, sending, tab, showAiHistory]);
 
   const sendAiQuestion = async (content: string) => {
     if (!content.trim() || sending) return;
     setSending(true);
     setError('');
+    setShowAiHistory(false);
     const today = new Date().toISOString().slice(0, 10);
     const used = Number(localStorage.getItem(`toeic_ai_chat_count_${today}`) || 0);
-    if (aiLimit > 0 && used >= aiLimit) {
+    if (!isAdminUser && aiLimit > 0 && used >= aiLimit) {
       setError(`Bạn đã dùng hết ${aiLimit} lượt hỏi Trợ lý AI hôm nay. Vui lòng quay lại vào ngày mai!`);
       setSending(false);
       return;
@@ -223,11 +299,14 @@ export function StudentChatBubble() {
     setDraft('');
 
     try {
-      const history = nextMessages.slice(-12).map(({ role, content: text }) => ({
+      const history = nextMessages.slice(-24).map(({ role, content: text }) => ({
         role,
-        content: role === 'model' && text.length > 2000 ? text.slice(0, 2000) + '...' : text
+        content: role === 'model' && text.length > 2500 ? text.slice(0, 2500) + '...' : text
       }));
-      const response = await askAiChat(history);
+      const response = await askAiChat(history, activeSessionId);
+      if (response.sessionId) {
+        setActiveSessionId(response.sessionId);
+      }
       const updatedMessages: AiMessage[] = [
         ...nextMessages,
         { id: crypto.randomUUID(), role: 'model' as const, content: response.reply }
@@ -235,10 +314,15 @@ export function StudentChatBubble() {
       setAiMessages(updatedMessages);
 
       try {
-        localStorage.setItem('toeic_ai_chat_history', JSON.stringify(updatedMessages.slice(-20)));
-        localStorage.setItem(`toeic_ai_chat_count_${today}`, String(used + 1));
+        if (!isAdminUser) {
+          localStorage.setItem(`toeic_ai_chat_count_${today}`, String(used + 1));
+          setAiUsedToday(used + 1);
+        }
       } catch {}
-      setAiUsedToday(used + 1);
+
+      if (user) {
+        void loadAiSessions();
+      }
     } catch (e) {
       const errorMsg = e instanceof Error ? e.message : 'Chưa nhận được phản hồi từ Trợ lý AI. Vui lòng thử lại!';
       setError(errorMsg);
@@ -250,6 +334,34 @@ export function StudentChatBubble() {
       setAiMessages([...nextMessages, errorResponse]);
     } finally {
       setSending(false);
+    }
+  };
+
+  const handleOpenHistorySession = async (session: AiChatSession) => {
+    setLoadingHistory(true);
+    setError('');
+    try {
+      const rows = await getAiChatSessionMessages(session.id);
+      setAiMessages(rows.map((m) => ({ id: m.id, role: m.role, content: m.content })));
+      setActiveSessionId(session.id);
+      setShowAiHistory(false);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Không tải được lịch sử cuộc trò chuyện.');
+    } finally {
+      setLoadingHistory(false);
+    }
+  };
+
+  const handleDeleteHistorySession = async (sessionId: string) => {
+    try {
+      await deleteAiChatSession(sessionId);
+      setAiSessions((prev) => prev.filter((s) => s.id !== sessionId));
+      if (activeSessionId === sessionId) {
+        setActiveSessionId(null);
+        setAiMessages([]);
+      }
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Không xóa được cuộc trò chuyện.');
     }
   };
 
@@ -281,15 +393,16 @@ export function StudentChatBubble() {
     }
   }
 
-  const clearAiChat = () => {
+  const startNewAiChat = () => {
     setAiMessages([]);
-    try {
-      localStorage.removeItem('toeic_ai_chat_history');
-    } catch {}
+    setActiveSessionId(null);
+    setShowAiHistory(false);
+    setError('');
   };
 
   const selectTab = (next: Tab) => {
     setTab(next);
+    if (next !== 'ai') setShowAiHistory(false);
     setError('');
     setReplyTo(null);
   };
@@ -311,31 +424,52 @@ export function StudentChatBubble() {
           <header className="flex items-center justify-between border-b border-slate-200 bg-white px-4 py-3 dark:border-slate-800 dark:bg-slate-900">
             <div className="min-w-0 flex-1">
               <h2 id="student-chat-title" className="flex items-center gap-2 text-sm font-bold text-slate-900 dark:text-white">
-                <span>{tab === 'ai' ? '✨ Trợ lý AI Toàn Năng' : tab === 'discussion' ? '💬 Thảo luận Học viên' : '🎧 Hỗ trợ Admin'}</span>
+                <span className="truncate">{tab === 'ai' ? (isAdminUser ? '✨ Trợ lý AI (Admin)' : '✨ Trợ lý AI Toàn Năng') : tab === 'discussion' ? '💬 Thảo luận Học viên' : '🎧 Hỗ trợ Admin'}</span>
                 {tab === 'discussion' && <span className="font-normal text-emerald-600 text-xs">• {onlineCount} online</span>}
                 {tab === 'ai' && (
-                  <span className="rounded-full bg-blue-50 px-2 py-0.5 text-[10px] font-semibold text-blue-700 border border-blue-200 dark:bg-blue-950/60 dark:text-blue-300 dark:border-blue-800">
-                    Lượt hôm nay: {aiUsedToday}/{aiLimit === 0 ? '∞' : aiLimit}
+                  <span className="shrink-0 rounded-full bg-blue-50 px-2 py-0.5 text-[10px] font-semibold text-blue-700 border border-blue-200 dark:bg-blue-950/60 dark:text-blue-300 dark:border-blue-800">
+                    Lượt hôm nay: {isAdminUser || aiLimit === 0 ? '∞' : `${aiUsedToday}/${aiLimit}`}
                   </span>
                 )}
               </h2>
               <p className="truncate text-xs text-slate-500 dark:text-slate-400">
                 {tab === 'ai'
-                  ? 'Hỏi cách vận hành tính năng & kiến thức tổng hợp 24/7'
+                  ? isAdminUser
+                    ? 'Hướng dẫn khung Admin, trải nghiệm Học viên & kiến thức 24/7'
+                    : 'Hỏi cách vận hành tính năng & kiến thức tổng hợp 24/7'
                   : tab === 'discussion'
                   ? 'Phòng chat giao lưu và chia sẻ kinh nghiệm học tập'
                   : 'Nhắn tin riêng giải quyết sự cố cùng Quản trị viên'}
               </p>
             </div>
             <div className="flex items-center gap-1">
-              {tab === 'ai' && aiMessages.length > 0 && (
+              {tab === 'ai' && user && (
                 <button
                   type="button"
-                  onClick={clearAiChat}
-                  title="Xóa lịch sử đoạn chat"
-                  className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 hover:text-slate-600 dark:hover:bg-slate-800 dark:hover:text-slate-300 cursor-pointer"
+                  onClick={() => {
+                    const next = !showAiHistory;
+                    setShowAiHistory(next);
+                    if (next) void loadAiSessions();
+                  }}
+                  title="Xem lịch sử trò chuyện"
+                  className={`inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-semibold transition cursor-pointer ${
+                    showAiHistory
+                      ? 'bg-blue-100 text-blue-700 dark:bg-blue-900/60 dark:text-blue-200'
+                      : 'text-slate-500 hover:bg-slate-100 hover:text-slate-700 dark:text-slate-300 dark:hover:bg-slate-800'
+                  }`}
                 >
-                  <RefreshCw className="size-3.5" />
+                  <History className="size-3.5" />
+                  <span>Lịch sử{aiSessions.length > 0 ? ` (${aiSessions.length})` : ''}</span>
+                </button>
+              )}
+              {tab === 'ai' && (aiMessages.length > 0 || showAiHistory) && (
+                <button
+                  type="button"
+                  onClick={startNewAiChat}
+                  title="Cuộc trò chuyện mới"
+                  className="rounded-lg p-1.5 text-slate-500 hover:bg-slate-100 hover:text-blue-600 dark:text-slate-300 dark:hover:bg-slate-800 cursor-pointer"
+                >
+                  <MessageSquarePlus className="size-4" />
                 </button>
               )}
               <button
@@ -438,7 +572,85 @@ export function StudentChatBubble() {
           {/* Message List Body */}
           <div ref={listRef} className="flex-1 space-y-3 overflow-y-auto bg-slate-50/50 p-3 dark:bg-slate-950">
             {tab === 'ai' ? (
-              aiMessages.length > 0 ? (
+              showAiHistory ? (
+                <div className="space-y-2.5">
+                  <div className="flex items-center justify-between gap-2 px-1">
+                    <div className="flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => setShowAiHistory(false)}
+                        className="rounded-lg p-1 text-slate-500 hover:bg-slate-200/70 dark:text-slate-300 dark:hover:bg-slate-800 cursor-pointer"
+                        title="Quay lại khung chat"
+                      >
+                        <ArrowLeft className="size-4" />
+                      </button>
+                      <span className="text-xs font-bold text-slate-800 dark:text-slate-100">
+                        Lịch sử trò chuyện ({aiSessions.length})
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={startNewAiChat}
+                      className="inline-flex items-center gap-1 rounded-lg bg-blue-600 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-blue-700 cursor-pointer"
+                    >
+                      <MessageSquarePlus className="size-3.5" />
+                      <span>Cuộc trò chuyện mới</span>
+                    </button>
+                  </div>
+
+                  {loadingHistory ? (
+                    <p className="py-8 text-center text-xs text-slate-500">Đang tải hội thoại...</p>
+                  ) : aiSessions.length > 0 ? (
+                    <div className="space-y-2">
+                      {aiSessions.map((session) => (
+                        <div
+                          key={session.id}
+                          className={`group flex items-start gap-2 rounded-xl border p-2.5 transition ${
+                            activeSessionId === session.id
+                              ? 'border-blue-300 bg-blue-50/70 dark:border-blue-800 dark:bg-blue-950/40'
+                              : 'border-slate-200 bg-white hover:border-blue-200 dark:border-slate-800 dark:bg-slate-900'
+                          }`}
+                        >
+                          <button
+                            type="button"
+                            onClick={() => void handleOpenHistorySession(session)}
+                            className="min-w-0 flex-1 text-left cursor-pointer"
+                          >
+                            <p className="truncate text-xs font-bold text-slate-800 dark:text-slate-100">
+                              {session.title}
+                            </p>
+                            {session.lastMessage && (
+                              <p className="mt-0.5 line-clamp-1 text-[11px] text-slate-500 dark:text-slate-400">
+                                {session.lastMessage.replace(/[*`#]/g, '')}
+                              </p>
+                            )}
+                            <p className="mt-1 text-[10px] text-slate-400">
+                              {session.messageCount} tin nhắn • {formatTime(session.updatedAt)}
+                            </p>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => void handleDeleteHistorySession(session.id)}
+                            title="Xóa cuộc trò chuyện"
+                            className="rounded-lg p-1 text-slate-400 hover:bg-rose-50 hover:text-rose-600 dark:hover:bg-rose-950/50 cursor-pointer"
+                          >
+                            <Trash2 className="size-3.5" />
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+                  ) : (
+                    <div className="rounded-xl border border-dashed border-slate-200 bg-white p-6 text-center dark:border-slate-800 dark:bg-slate-900">
+                      <p className="text-xs font-medium text-slate-500 dark:text-slate-400">
+                        Chưa có cuộc trò chuyện nào được lưu.
+                      </p>
+                      <p className="mt-1 text-[11px] text-slate-400">
+                        Mỗi lần bạn hỏi Trợ lý AI, toàn bộ lịch sử sẽ tự động lưu tại đây để xem lại bất cứ lúc nào.
+                      </p>
+                    </div>
+                  )}
+                </div>
+              ) : aiMessages.length > 0 ? (
                 <>
                   {aiMessages.map((message) => (
                     <article key={message.id} className={`flex ${message.role === 'user' ? 'justify-end' : 'justify-start'}`}>
@@ -452,9 +664,13 @@ export function StudentChatBubble() {
                         <p className="mb-1 text-[10px] font-bold opacity-75">
                           {message.role === 'user' ? 'Bạn' : '✨ Trợ lý TOEIC AI'}
                         </p>
-                        <div className="whitespace-pre-wrap break-words leading-relaxed text-[13px]">
-                          {message.content}
-                        </div>
+                        {message.role === 'user' ? (
+                          <div className="whitespace-pre-wrap break-words leading-relaxed text-[13px]">
+                            {message.content}
+                          </div>
+                        ) : (
+                          <FormattedAiContent content={message.content} />
+                        )}
                       </div>
                     </article>
                   ))}
@@ -473,9 +689,13 @@ export function StudentChatBubble() {
                     <div className="mx-auto mb-2 flex size-12 items-center justify-center rounded-2xl bg-blue-50 text-blue-600 dark:bg-blue-950/60 dark:text-blue-400 shadow-sm border border-blue-100 dark:border-blue-900">
                       <Sparkles className="size-6" />
                     </div>
-                    <p className="text-sm font-bold text-slate-800 dark:text-white">Xin chào! Tôi có thể giúp gì cho bạn?</p>
-                    <p className="mx-auto mt-1 max-w-[280px] text-xs text-slate-500 dark:text-slate-400 leading-relaxed">
-                      Tôi nắm rõ mọi tính năng trên web (Luyện nghe, đọc, thi thử, SRS, tra từ...) và sẵn sàng giải đáp kiến thức đa lĩnh vực (sức khỏe, học tập, thể thao, tài chính).
+                    <p className="text-sm font-bold text-slate-800 dark:text-white">
+                      {isAdminUser ? 'Xin chào Quản trị viên!' : 'Xin chào! Tôi có thể giúp gì cho bạn?'}
+                    </p>
+                    <p className="mx-auto mt-1 max-w-[300px] text-xs text-slate-500 dark:text-slate-400 leading-relaxed">
+                      {isAdminUser
+                        ? 'Tôi hướng dẫn chi tiết từng khung chức năng trong Admin Workspace, kiểm tra trải nghiệm bên Học viên và giải đáp đa lĩnh vực. Hội thoại được lưu tự động trong mục Lịch sử.'
+                        : 'Tôi hướng dẫn mọi tính năng học tập trên web và giải đáp thắc mắc đa lĩnh vực. Bạn có thể hỏi nhiều lượt liên tiếp và xem lại trong mục Lịch sử.'}
                     </p>
                   </div>
 
@@ -484,7 +704,7 @@ export function StudentChatBubble() {
                       💡 Gợi ý câu hỏi nhanh:
                     </p>
                     <div className="flex flex-col gap-1.5">
-                      {QUICK_STARTERS.map((starter, index) => (
+                      {activeQuickStarters.map((starter, index) => (
                         <button
                           key={index}
                           type="button"
@@ -608,7 +828,9 @@ export function StudentChatBubble() {
                   maxLength={2000}
                   placeholder={
                     tab === 'ai'
-                      ? 'Hỏi cách dùng web, đề TOEIC, sức khỏe, bóng đá...'
+                      ? isAdminUser
+                        ? 'Hỏi chức năng Admin, bên Học viên, TOEIC...'
+                        : 'Hỏi cách dùng web, đề TOEIC, sức khỏe, bóng đá...'
                       : tab === 'discussion'
                       ? 'Gửi tin nhắn thảo luận...'
                       : user.role === 'ADMIN'

@@ -984,6 +984,8 @@ export const ReadingPracticeWorkspace: React.FC<ReadingPracticeWorkspaceProps> =
               checkedGroups: nextChecked,
               correctCount,
               wrongCount,
+              timeSpentSeconds: timerSeconds,
+              lastPracticedAt: new Date().toISOString(),
             })
           );
         } catch {}
@@ -1030,6 +1032,8 @@ export const ReadingPracticeWorkspace: React.FC<ReadingPracticeWorkspaceProps> =
           answers: updatedAnswers,
           correctCount: recalculatedCorrect,
           wrongCount: recalculatedWrong,
+          timeSpentSeconds: timerSeconds,
+          lastPracticedAt: new Date().toISOString(),
         })
       );
       const updatedProg = getItemProgress(`reading-${card.id}`, card.totalQuestions || fullQuestions.length);
@@ -1111,6 +1115,8 @@ export const ReadingPracticeWorkspace: React.FC<ReadingPracticeWorkspaceProps> =
               checkedGroups: nextChecked,
               correctCount: sessionCorrectCount,
               wrongCount: sessionWrongCount,
+              timeSpentSeconds: timerSeconds,
+              lastPracticedAt: new Date().toISOString(),
             })
           );
         } catch {}

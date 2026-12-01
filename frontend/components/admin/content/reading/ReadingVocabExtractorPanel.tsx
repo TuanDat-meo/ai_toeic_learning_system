@@ -22,12 +22,14 @@ import {
   BookOpen,
   FileQuestion,
   CheckCircle2,
+  CheckSquare,
   RefreshCw,
 } from "lucide-react";
 
 export interface AppliedVocabEntry {
   item: VocabItem;
   targetQuestionIndex: number | null;
+  targetQuestionNum?: string | null;
 }
 
 export interface ReadingVocabExtractorPanelProps {
@@ -47,6 +49,7 @@ interface DraftVocabEntry {
   word: string;
   loading: boolean;
   targetQuestionIndex: number | null;
+  targetQuestionNum: string | null;
   sources: string[];
   item: VocabItem;
 }
@@ -134,12 +137,17 @@ export const ReadingVocabExtractorPanel: React.FC<ReadingVocabExtractorPanelProp
       cand.suggestedQuestionIndex !== null && cand.suggestedQuestionIndex < questions.length
         ? cand.suggestedQuestionIndex
         : resolvedDefaultTarget;
+    const targetNum =
+      targetIdx !== null && questions[targetIdx]?.questionNum
+        ? String(questions[targetIdx].questionNum)
+        : null;
 
     const placeholder: DraftVocabEntry = {
       id: idKey,
       word: cand.word,
       loading: true,
       targetQuestionIndex: targetIdx,
+      targetQuestionNum: targetNum,
       sources: cand.sources,
       item: {
         word: cand.word,
@@ -184,41 +192,50 @@ export const ReadingVocabExtractorPanel: React.FC<ReadingVocabExtractorPanelProp
     }
   };
 
-  const handleSelectTopRecommended = async () => {
-    const toSelect = filteredCandidates
-      .filter((c) => !c.alreadyAdded && !selectedWordKeys.has(c.word.toLowerCase()))
-      .slice(0, 6);
+  const handleSelectCandidates = async (limit?: number) => {
+    const remaining = filteredCandidates.filter(
+      (c) => !c.alreadyAdded && !selectedWordKeys.has(c.word.toLowerCase())
+    );
+    const toSelect = typeof limit === "number" ? remaining.slice(0, limit) : remaining;
 
     if (toSelect.length === 0) return;
 
     setApplyFeedback(null);
     setBatchEnriching(true);
 
-    const placeholders: DraftVocabEntry[] = toSelect.map((cand) => ({
-      id: cand.word.toLowerCase(),
-      word: cand.word,
-      loading: true,
-      targetQuestionIndex:
+    const placeholders: DraftVocabEntry[] = toSelect.map((cand) => {
+      const targetIdx =
         cand.suggestedQuestionIndex !== null && cand.suggestedQuestionIndex < questions.length
           ? cand.suggestedQuestionIndex
-          : resolvedDefaultTarget,
-      sources: cand.sources,
-      item: {
+          : resolvedDefaultTarget;
+      const targetNum =
+        targetIdx !== null && questions[targetIdx]?.questionNum
+          ? String(questions[targetIdx].questionNum)
+          : null;
+      return {
+        id: cand.word.toLowerCase(),
         word: cand.word,
-        pos: cand.previewPos || "n",
-        level: "B1",
-        ipa: cand.previewIpa || "",
-        meaning: cand.previewMeaning || "Đang hoàn thiện...",
-        example: cand.contextSentence ? { en: cand.contextSentence, vi: "" } : undefined,
-      },
-    }));
+        loading: true,
+        targetQuestionIndex: targetIdx,
+        targetQuestionNum: targetNum,
+        sources: cand.sources,
+        item: {
+          word: cand.word,
+          pos: cand.previewPos || "n",
+          level: "B1",
+          ipa: cand.previewIpa || "",
+          meaning: cand.previewMeaning || "Đang hoàn thiện...",
+          example: cand.contextSentence ? { en: cand.contextSentence, vi: "" } : undefined,
+        },
+      };
+    });
 
     setDrafts((prev) => [...prev, ...placeholders]);
 
     try {
       const enrichedMap = await enrichReadingVocabBatch(
         toSelect.map((c) => ({ word: c.word, contextSentence: c.contextSentence })),
-        4
+        typeof limit === "number" ? 4 : 6
       );
       setDrafts((prev) =>
         prev.map((d) => {
@@ -242,11 +259,22 @@ export const ReadingVocabExtractorPanel: React.FC<ReadingVocabExtractorPanelProp
     if (selectedWordKeys.has(idKey)) return;
 
     const contextCandidate = candidates.find((c) => c.word.toLowerCase() === idKey);
+    const customTargetIdx =
+      contextCandidate?.suggestedQuestionIndex !== null &&
+      contextCandidate?.suggestedQuestionIndex !== undefined &&
+      contextCandidate.suggestedQuestionIndex < questions.length
+        ? contextCandidate.suggestedQuestionIndex
+        : resolvedDefaultTarget;
+    const customTargetNum =
+      customTargetIdx !== null && questions[customTargetIdx]?.questionNum
+        ? String(questions[customTargetIdx].questionNum)
+        : null;
     const placeholder: DraftVocabEntry = {
       id: idKey,
       word: clean,
       loading: true,
-      targetQuestionIndex: resolvedDefaultTarget,
+      targetQuestionIndex: customTargetIdx,
+      targetQuestionNum: customTargetNum,
       sources: ["Thêm thủ công"],
       item: {
         word: clean,
@@ -276,8 +304,14 @@ export const ReadingVocabExtractorPanel: React.FC<ReadingVocabExtractorPanelProp
   };
 
   const handleUpdateDraftTarget = (id: string, targetIdx: number | null) => {
+    const targetNum =
+      targetIdx !== null && questions[targetIdx]?.questionNum
+        ? String(questions[targetIdx].questionNum)
+        : null;
     setDrafts((prev) =>
-      prev.map((d) => (d.id === id ? { ...d, targetQuestionIndex: targetIdx } : d))
+      prev.map((d) =>
+        d.id === id ? { ...d, targetQuestionIndex: targetIdx, targetQuestionNum: targetNum } : d
+      )
     );
   };
 
@@ -290,6 +324,7 @@ export const ReadingVocabExtractorPanel: React.FC<ReadingVocabExtractorPanelProp
         meaning: d.item.meaning.trim() || "Từ vựng trọng tâm TOEIC",
       },
       targetQuestionIndex: d.targetQuestionIndex,
+      targetQuestionNum: d.targetQuestionNum,
     }));
 
     onApplyVocab(readyEntries);
@@ -330,19 +365,38 @@ export const ReadingVocabExtractorPanel: React.FC<ReadingVocabExtractorPanelProp
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          <button
-            type="button"
-            disabled={filteredCandidates.filter((c) => !c.alreadyAdded && !selectedWordKeys.has(c.word.toLowerCase())).length === 0 || batchEnriching}
-            onClick={handleSelectTopRecommended}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 disabled:bg-slate-200 disabled:text-slate-400 text-white text-xs font-bold transition cursor-pointer shadow-2xs"
-          >
-            {batchEnriching ? (
-              <Loader2 className="w-3.5 h-3.5 animate-spin" />
-            ) : (
-              <Sparkles className="w-3.5 h-3.5 text-amber-300" />
-            )}
-            <span>Chọn nhanh 6 từ gợi ý</span>
-          </button>
+          {(() => {
+            const remainingCount = filteredCandidates.filter(
+              (c) => !c.alreadyAdded && !selectedWordKeys.has(c.word.toLowerCase())
+            ).length;
+            return (
+              <>
+                <button
+                  type="button"
+                  disabled={remainingCount === 0 || batchEnriching}
+                  onClick={() => void handleSelectCandidates(6)}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 disabled:bg-slate-200 disabled:text-slate-400 text-white text-xs font-bold transition cursor-pointer shadow-2xs"
+                >
+                  {batchEnriching ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  ) : (
+                    <Sparkles className="w-3.5 h-3.5 text-amber-300" />
+                  )}
+                  <span>Chọn nhanh 6 từ gợi ý</span>
+                </button>
+                <button
+                  type="button"
+                  disabled={remainingCount === 0 || batchEnriching}
+                  onClick={() => void handleSelectCandidates()}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-indigo-200 bg-white hover:bg-indigo-50 disabled:bg-slate-100 disabled:text-slate-400 disabled:border-slate-200 text-indigo-700 text-xs font-bold transition cursor-pointer shadow-2xs"
+                  title="Chọn toàn bộ các từ gợi ý còn lại vào bản xem trước"
+                >
+                  <CheckSquare className="w-3.5 h-3.5" />
+                  <span>Thêm tất cả ({remainingCount})</span>
+                </button>
+              </>
+            );
+          })()}
 
           {drafts.length > 0 && (
             <button

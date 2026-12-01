@@ -19,6 +19,7 @@ interface ReadingCardGridProps {
   cards: ExerciseCardData[];
   viewMode: "table" | "grid";
   highlightedCardId?: string | null;
+  highlightedCardIds?: string[];
   onStartPractice: (card: ExerciseCardData) => void;
   onOpenTheory: (card: ExerciseCardData) => void;
   onOpenEditCard: (card: ExerciseCardData, e?: React.MouseEvent) => void;
@@ -283,6 +284,7 @@ export const ReadingCardGrid: React.FC<ReadingCardGridProps> = ({
   cards,
   viewMode,
   highlightedCardId,
+  highlightedCardIds = [],
   onStartPractice,
   onOpenTheory,
   onOpenEditCard,
@@ -291,6 +293,8 @@ export const ReadingCardGrid: React.FC<ReadingCardGridProps> = ({
   onDeleteAllDrafts,
   onPublishAllDrafts,
 }) => {
+  const isCardHighlighted = (cardId: string) =>
+    cardId === highlightedCardId || highlightedCardIds.includes(cardId);
   if (cards.length === 0) {
     return (
       <div className="p-12 text-center text-slate-400 bg-white rounded-3xl border border-slate-200/80 text-xs">
@@ -321,7 +325,7 @@ export const ReadingCardGrid: React.FC<ReadingCardGridProps> = ({
   );
 
   const draftAndCustomCards = cards.filter(
-    (c) => c.status === "draft" || c.id === highlightedCardId
+    (c) => c.status === "draft" || isCardHighlighted(c.id)
   );
 
   const renderCardGrid = (items: ExerciseCardData[]) => {
@@ -354,7 +358,7 @@ export const ReadingCardGrid: React.FC<ReadingCardGridProps> = ({
                   <ReadingTableRow
                     key={card.id}
                     card={card}
-                    isHighlighted={card.id === highlightedCardId}
+                    isHighlighted={isCardHighlighted(card.id)}
                     onStartPractice={onStartPractice}
                     onOpenTheory={onOpenTheory}
                     onOpenEditCard={onOpenEditCard}
@@ -375,7 +379,7 @@ export const ReadingCardGrid: React.FC<ReadingCardGridProps> = ({
           <ReadingGridItem
             key={card.id}
             card={card}
-            isHighlighted={card.id === highlightedCardId}
+            isHighlighted={isCardHighlighted(card.id)}
             onStartPractice={onStartPractice}
             onOpenTheory={onOpenTheory}
             onOpenEditCard={onOpenEditCard}
