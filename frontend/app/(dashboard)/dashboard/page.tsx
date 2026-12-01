@@ -44,6 +44,7 @@ import {
 import {
   getStudyTrackerData,
   saveStudyTrackerData,
+  setStudyTrackerUser,
   computeRealStreaks,
   getCurrentWeekDaysStatus,
   getTodayDateString,
@@ -69,7 +70,7 @@ import {
 import { fetchListeningCards, fetchListeningUnits } from "@/lib/api/listening";
 import { fetchReadingCards } from "@/lib/api/reading";
 import { fetchMockTests } from "@/lib/api/mockTests";
-import { type ItemProgress } from "@/lib/practiceProgress";
+import { readPracticeProgressMap, setPracticeProgressUser, type ItemProgress } from "@/lib/practiceProgress";
 
 interface LatestScoreData {
   lc: number;
@@ -115,8 +116,6 @@ interface ResumeItem {
   updatedAt?: string;
 }
 
-const PRACTICE_PROGRESS_KEY = "toeic_practice_progress_map";
-
 function getVietnameseGreeting(): string {
   const hour = new Date().getHours();
   if (hour < 12) return "Chào buổi sáng";
@@ -154,13 +153,106 @@ function formatMinutesCompact(totalMins: number): string {
   return m > 0 ? `${h}g ${m}p` : `${h} giờ`;
 }
 
-function readPracticeProgressMap(): Record<string, ItemProgress> {
-  if (typeof window === "undefined") return {};
+function toItemProgress(
+  completed: number,
+  total: number,
+  wrong: number,
+  correct?: number
+): ItemProgress {
+  const percent = total > 0 ? Math.min(100, Math.round((completed / total) * 100)) : 0;
+  return {
+    completedQuestions: completed,
+    totalQuestions: total,
+    percent,
+    status: percent >= 100 ? "completed" : "in_progress",
+    correctAnswers: correct ?? Math.max(0, completed - wrong),
+    wrongAnswers: wrong,
+  };
+}
+
+function buildBackendProgressMap(
+  grammarTopics: Array<{ id: string; status: string; totalQuestions?: number; questions?: unknown[]; completedQuestions?: number; wrongCount?: number }>,
+  listeningCards: Array<{ id: string | number; completedQuestions?: number; wrongCount?: number; totalQuestions?: number; correctCount?: number }>,
+  listeningUnits: Array<{ id: string | number; questions?: unknown[]; totalQuestions?: number; completedQuestions?: number; wrongCount?: number; correctCount?: number }>,
+  publishedReading: Array<{ id: string; status?: string; studiedQuestions?: number; wrongAnswers?: number; totalQuestions?: number; correctAnswers?: number }>
+): Record<string, ItemProgress> {
+  const map: Record<string, ItemProgress> = {};
+  grammarTopics
+    .filter((t) => t.status === "PUBLISHED")
+    .forEach((t) => {
+      const completed = t.completedQuestions ?? 0;
+      const wrong = t.wrongCount ?? 0;
+      if (completed > 0 || wrong > 0) {
+        map[`grammar-${t.id}`] = toItemProgress(completed, t.totalQuestions ?? t.questions?.length ?? 0, wrong);
+      }
+    });
+  listeningCards.forEach((c) => {
+    const completed = c.completedQuestions ?? 0;
+    const wrong = c.wrongCount ?? 0;
+    if (completed > 0 || wrong > 0) {
+      map[`listening-dictation-${c.id}`] = toItemProgress(completed, c.totalQuestions ?? 0, wrong, c.correctCount);
+    }
+  });
+  listeningUnits.forEach((u) => {
+    const completed = u.completedQuestions ?? 0;
+    const wrong = u.wrongCount ?? 0;
+    if (completed > 0 || wrong > 0) {
+      map[`listening-quiz-${u.id}`] = toItemProgress(completed, u.questions?.length || u.totalQuestions || 0, wrong, u.correctCount);
+    }
+  });
+  publishedReading
+    .filter((c) => c.status !== "draft")
+    .forEach((c) => {
+      const studied = c.studiedQuestions ?? 0;
+      const wrong = c.wrongAnswers ?? 0;
+      if (studied > 0 || wrong > 0) {
+        map[`reading-${c.id}`] = toItemProgress(studied, c.totalQuestions ?? 0, wrong, c.correctAnswers);
+      }
+    });
+  return map;
+}
+
+function getActiveDashboardUserId(): string | null {
+  if (typeof window === "undefined") return null;
   try {
-    const raw = localStorage.getItem(PRACTICE_PROGRESS_KEY);
-    return raw ? (JSON.parse(raw) as Record<string, ItemProgress>) : {};
+    return sessionStorage.getItem("toeic_active_user_id") || localStorage.getItem("toeic_active_user_id") || null;
   } catch {
-    return {};
+    return null;
+  }
+}
+
+function getScopedDashboardKey(baseKey: string, userId?: string | null): string | null {
+  const uid = userId ?? getActiveDashboardUserId();
+  return uid ? `${baseKey}_${uid}` : null;
+}
+
+function readScopedLatestScore(userId?: string | null): LatestScoreData | null {
+  if (typeof window === "undefined") return null;
+  try {
+    localStorage.removeItem("toeic_dashboard_latest_score");
+    const key = getScopedDashboardKey("toeic_dashboard_latest_score", userId);
+    if (!key) return null;
+    const savedScore = localStorage.getItem(key);
+    if (!savedScore) return null;
+    const parsed = JSON.parse(savedScore) as LatestScoreData;
+    return Number.isFinite(parsed.lc) && Number.isFinite(parsed.rc) ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
+function readScopedTargetGoal(userId?: string | null): TargetGoalData | null {
+  if (typeof window === "undefined") return null;
+  try {
+    localStorage.removeItem("toeic_dashboard_target_goal");
+    const key = getScopedDashboardKey("toeic_dashboard_target_goal", userId);
+    if (!key) return null;
+    const savedTarget = localStorage.getItem(key);
+    if (!savedTarget) return null;
+    const parsed = JSON.parse(savedTarget) as TargetGoalData;
+    return Number.isFinite(parsed.targetBand) ? parsed : null;
+  } catch {
+    return null;
   }
 }
 
@@ -186,6 +278,8 @@ export default function StudentDashboardPage() {
     mockTests: 0,
   });
   const [titleLookup, setTitleLookup] = useState<Record<string, { title: string; skillLabel: string; href: string }>>({});
+  const [backendProgressMap, setBackendProgressMap] = useState<Record<string, ItemProgress>>({});
+  const [catalogLoaded, setCatalogLoaded] = useState(false);
 
   // Study Tracker & Streak Data
   const [trackerData, setTrackerData] = useState<StudyTrackerData>(getStudyTrackerData);
@@ -216,36 +310,9 @@ export default function StudentDashboardPage() {
     };
   }, []);
 
-  // Latest Score & Target Goal State
-  const [latestScore, setLatestScore] = useState<LatestScoreData | null>(() => {
-    if (typeof window !== "undefined") {
-      try {
-        const savedScore = localStorage.getItem("toeic_dashboard_latest_score");
-        if (savedScore) {
-          const parsed = JSON.parse(savedScore) as LatestScoreData;
-          if (Number.isFinite(parsed.lc) && Number.isFinite(parsed.rc)) return parsed;
-        }
-      } catch {
-        // Ignore parse error
-      }
-    }
-    return null;
-  });
-
-  const [targetGoal, setTargetGoal] = useState<TargetGoalData | null>(() => {
-    if (typeof window !== "undefined") {
-      try {
-        const savedTarget = localStorage.getItem("toeic_dashboard_target_goal");
-        if (savedTarget) {
-          const parsed = JSON.parse(savedTarget) as TargetGoalData;
-          if (Number.isFinite(parsed.targetBand)) return parsed;
-        }
-      } catch {
-        // Ignore parse error
-      }
-    }
-    return null;
-  });
+  // Latest Score & Target Goal State (scoped per user ID)
+  const [latestScore, setLatestScore] = useState<LatestScoreData | null>(() => readScopedLatestScore());
+  const [targetGoal, setTargetGoal] = useState<TargetGoalData | null>(() => readScopedTargetGoal());
 
   const [grammarTodayCount, setGrammarTodayCount] = useState<number | null>(null);
   const [studyPlan, setStudyPlan] = useState<StudyPlanSummary | null>(null);
@@ -410,21 +477,48 @@ export default function StudentDashboardPage() {
     };
   }, []);
 
-  // Sync live updates from studyTracker & practiceProgress
+  // Sync live updates from studyTracker & practiceProgress + refresh backend progress on focus
   useEffect(() => {
     const handleTrackerUpdate = () => {
       setTrackerData(getStudyTrackerData());
       setProgressMap(readPracticeProgressMap());
     };
+    const refreshBackendResumeProgress = async () => {
+      try {
+        const [grammarRes, cardsRes, unitsRes, readingRes] = await Promise.allSettled([
+          getGrammarTopics(),
+          fetchListeningCards(),
+          fetchListeningUnits(),
+          fetchReadingCards(),
+        ]);
+        const nextMap = buildBackendProgressMap(
+          grammarRes.status === "fulfilled" ? grammarRes.value : [],
+          cardsRes.status === "fulfilled" ? cardsRes.value : [],
+          unitsRes.status === "fulfilled" ? unitsRes.value : [],
+          readingRes.status === "fulfilled" ? readingRes.value : []
+        );
+        setBackendProgressMap(nextMap);
+      } catch {
+        // Ignore silent background refresh errors
+      }
+    };
+    const handleVisibilityOrFocus = () => {
+      handleTrackerUpdate();
+      if (document.visibilityState === "visible") {
+        void refreshBackendResumeProgress();
+      }
+    };
     window.addEventListener("toeic-study-tracker-updated", handleTrackerUpdate);
     window.addEventListener("toeic-practice-progress-updated", handleTrackerUpdate);
     window.addEventListener("storage", handleTrackerUpdate);
-    window.addEventListener("focus", handleTrackerUpdate);
+    window.addEventListener("focus", handleVisibilityOrFocus);
+    document.addEventListener("visibilitychange", handleVisibilityOrFocus);
     return () => {
       window.removeEventListener("toeic-study-tracker-updated", handleTrackerUpdate);
       window.removeEventListener("toeic-practice-progress-updated", handleTrackerUpdate);
       window.removeEventListener("storage", handleTrackerUpdate);
-      window.removeEventListener("focus", handleTrackerUpdate);
+      window.removeEventListener("focus", handleVisibilityOrFocus);
+      document.removeEventListener("visibilitychange", handleVisibilityOrFocus);
     };
   }, []);
 
@@ -458,20 +552,31 @@ export default function StudentDashboardPage() {
         mockTestsRes,
       ] = results;
 
+      const activeUid = userRes.status === "fulfilled" && userRes.value ? userRes.value.id : null;
+      let scopedTarget = activeUid ? readScopedTargetGoal(activeUid) : null;
+      let scopedScore = activeUid ? readScopedLatestScore(activeUid) : null;
+
       if (userRes.status === "fulfilled" && userRes.value) {
+        setPracticeProgressUser(userRes.value.id);
+        setStudyTrackerUser(userRes.value.id);
+        setProgressMap(readPracticeProgressMap());
+        setTrackerData(getStudyTrackerData());
+        setLatestScore(scopedScore);
+        setTargetGoal(scopedTarget);
         setUser(userRes.value);
       }
 
-      // Sync onboarding targets smoothly if user hasn't manually set local values yet
+      // Sync onboarding targets smoothly if this user hasn't manually set local values yet
       if (onboardingRes.status === "fulfilled" && onboardingRes.value?.state) {
         const ob = onboardingRes.value.state;
         if (ob.targetScore && ob.targetScore > 0) {
           setTargetGoal((prev) => {
-            if (prev) {
-              if (!prev.examDate && ob.examDate) {
-                return { ...prev, examDate: ob.examDate };
+            const currentTarget = prev ?? scopedTarget;
+            if (currentTarget) {
+              if (!currentTarget.examDate && ob.examDate) {
+                return { ...currentTarget, examDate: ob.examDate };
               }
-              return prev;
+              return currentTarget;
             }
             const hydrated: TargetGoalData = {
               targetBand: ob.targetScore ?? 650,
@@ -481,15 +586,18 @@ export default function StudentDashboardPage() {
                   : "Theo lộ trình cá nhân",
               examDate: ob.examDate ?? undefined,
             };
+            scopedTarget = hydrated;
             try {
-              localStorage.setItem("toeic_dashboard_target_goal", JSON.stringify(hydrated));
+              const targetKey = getScopedDashboardKey("toeic_dashboard_target_goal", activeUid);
+              if (targetKey) localStorage.setItem(targetKey, JSON.stringify(hydrated));
             } catch {}
             return hydrated;
           });
         }
         if (ob.recentScore && ob.recentScore > 0) {
           setLatestScore((prev) => {
-            if (prev) return prev;
+            const currentScore = prev ?? scopedScore;
+            if (currentScore) return currentScore;
             const half = Math.round(ob.recentScore! / 10) * 5;
             const hydrated: LatestScoreData = {
               lc: half,
@@ -497,8 +605,10 @@ export default function StudentDashboardPage() {
               total: ob.recentScore!,
               testName: "Điểm đầu vào (Hồ sơ học tập)",
             };
+            scopedScore = hydrated;
             try {
-              localStorage.setItem("toeic_dashboard_latest_score", JSON.stringify(hydrated));
+              const scoreKey = getScopedDashboardKey("toeic_dashboard_latest_score", activeUid);
+              if (scoreKey) localStorage.setItem(scoreKey, JSON.stringify(hydrated));
             } catch {}
             return hydrated;
           });
@@ -544,21 +654,35 @@ export default function StudentDashboardPage() {
         mockTests: mockTests.length,
       });
 
-      // Build title lookup map so "Continue Learning" shows real lesson names
+      // Build title lookup map & real backend progress map so "Continue Learning" auto-updates from real user progress
       const lookup: Record<string, { title: string; skillLabel: string; href: string }> = {};
+      vocabSets.forEach((s) => {
+        lookup[`vocab-${s.id}`] = { title: s.title || "Bộ từ vựng TOEIC", skillLabel: "Từ vựng", href: `/vocabulary/${encodeURIComponent(s.id)}` };
+      });
       publishedReading.forEach((c) => {
         lookup[`reading-${c.id}`] = { title: c.title, skillLabel: "Reading", href: "/reading" };
       });
       listeningCards.forEach((c) => {
-        lookup[`listening-${c.id}`] = { title: c.title || "Bài luyện Listening", skillLabel: "Listening", href: "/listening" };
+        const meta = { title: c.title || "Bài luyện Listening", skillLabel: "Listening", href: "/listening" };
+        lookup[`listening-${c.id}`] = meta;
+        lookup[`listening-dictation-${c.id}`] = meta;
       });
-      grammarTopics.forEach((t) => {
-        lookup[`grammar-${t.id}`] = { title: t.title || t.titleVi || "Chủ điểm Ngữ pháp", skillLabel: "Ngữ pháp", href: "/grammar" };
+      listeningUnits.forEach((u) => {
+        lookup[`listening-quiz-${u.id}`] = { title: u.title || "Bài nghe trắc nghiệm", skillLabel: "Listening", href: "/listening" };
       });
+      grammarTopics
+        .filter((t) => t.status === "PUBLISHED")
+        .forEach((t) => {
+          lookup[`grammar-${t.id}`] = { title: t.title || t.titleVi || "Chủ điểm Ngữ pháp", skillLabel: "Ngữ pháp", href: "/grammar" };
+        });
       mockTests.forEach((m) => {
         lookup[`mock-test-${m.id}`] = { title: m.title, skillLabel: "Thi thử", href: "/mock-tests" };
       });
       setTitleLookup(lookup);
+      setBackendProgressMap(
+        buildBackendProgressMap(grammarTopics, listeningCards, listeningUnits, publishedReading)
+      );
+      setCatalogLoaded(true);
 
       // Update total available lessons in tracker if real backend catalog is available
       const totalCatalogItems =
@@ -624,7 +748,8 @@ export default function StudentDashboardPage() {
     };
     setLatestScore(updated);
     try {
-      localStorage.setItem("toeic_dashboard_latest_score", JSON.stringify(updated));
+      const scoreKey = getScopedDashboardKey("toeic_dashboard_latest_score", user?.id);
+      if (scoreKey) localStorage.setItem(scoreKey, JSON.stringify(updated));
       window.dispatchEvent(new Event("toeic-dashboard-score-updated"));
     } catch {}
     setIsScoreModalOpen(false);
@@ -645,7 +770,8 @@ export default function StudentDashboardPage() {
     };
     setTargetGoal(updated);
     try {
-      localStorage.setItem("toeic_dashboard_target_goal", JSON.stringify(updated));
+      const targetKey = getScopedDashboardKey("toeic_dashboard_target_goal", user?.id);
+      if (targetKey) localStorage.setItem(targetKey, JSON.stringify(updated));
     } catch {}
     setIsTargetModalOpen(false);
     showToast("Đã cập nhật mục tiêu điểm và ngày thi.");
@@ -726,9 +852,42 @@ export default function StudentDashboardPage() {
     };
   }, [weekDays, trackerData.history, trackerData.dailyTargetMinutes]);
 
-  // Build "Continue Learning" list from real local progress + backend titles
+  // Build "Continue Learning" list by merging real backend user progress + user-scoped local progress
   const allResumeItems: ResumeItem[] = useMemo(() => {
-    return Object.entries(progressMap)
+    const merged: Record<string, ItemProgress> = {};
+    const allKeys = new Set([...Object.keys(backendProgressMap), ...Object.keys(progressMap)]);
+
+    allKeys.forEach((key) => {
+      const be = backendProgressMap[key];
+      const lo = progressMap[key];
+
+      if (be && lo) {
+        const total = Math.max(be.totalQuestions || 0, lo.totalQuestions || 0);
+        const completed = Math.max(be.completedQuestions || 0, lo.completedQuestions || 0);
+        const wrong = Math.max(be.wrongAnswers || 0, lo.wrongAnswers || 0);
+        const percent = total > 0 ? Math.min(100, Math.round((completed / total) * 100)) : 0;
+        merged[key] = {
+          ...lo,
+          ...be,
+          completedQuestions: completed,
+          totalQuestions: total,
+          wrongAnswers: wrong,
+          correctAnswers: Math.max(be.correctAnswers || 0, lo.correctAnswers || 0),
+          percent,
+          status: percent >= 100 ? "completed" : percent > 0 ? "in_progress" : "not_started",
+          updatedAt: lo.updatedAt || be.updatedAt,
+        };
+      } else if (be) {
+        merged[key] = be;
+      } else if (lo) {
+        // Only keep local progress if it matches a real item in catalog (when catalog is loaded)
+        if (!catalogLoaded || titleLookup[key] || key.startsWith("mock-test-") || key.startsWith("vocab-")) {
+          merged[key] = lo;
+        }
+      }
+    });
+
+    return Object.entries(merged)
       .filter(([, prog]) => prog && (prog.status === "in_progress" || (prog.wrongAnswers || 0) > 0))
       .map(([key, prog]) => {
         const meta = titleLookup[key];
@@ -737,7 +896,7 @@ export default function StudentDashboardPage() {
         const totalQuestions = prog.totalQuestions || 0;
         const wrongAnswers = prog.wrongAnswers || 0;
         const correctAnswers = Math.max(0, completedQuestions - wrongAnswers);
-        const isInProgress = prog.status === "in_progress" || percent < 100;
+        const isInProgress = (prog.status === "in_progress" || percent < 100) && completedQuestions > 0;
         const needsWrongReview = wrongAnswers > 0;
         const shouldRedoWrong = !isInProgress && needsWrongReview;
 
@@ -756,9 +915,13 @@ export default function StudentDashboardPage() {
         } else if (key.startsWith("mock-test-")) {
           fallbackSkill = "Thi thử";
           fallbackHref = "/mock-tests";
+        } else if (key.startsWith("vocab-")) {
+          const setId = key.slice("vocab-".length);
+          fallbackSkill = "Từ vựng";
+          fallbackHref = `/vocabulary/${encodeURIComponent(setId)}`;
         }
         const readableFallbackTitle = key
-          .replace(/^(reading|listening|grammar|mock-test)-/, "")
+          .replace(/^(reading|listening-dictation|listening-quiz|listening|grammar|mock-test|vocab)-/, "")
           .replace(/[-_]+/g, " ")
           .toUpperCase();
 
@@ -778,7 +941,7 @@ export default function StudentDashboardPage() {
         };
       })
       .sort((a, b) => (b.updatedAt || "").localeCompare(a.updatedAt || ""));
-  }, [progressMap, titleLookup]);
+  }, [backendProgressMap, progressMap, titleLookup, catalogLoaded]);
 
   const resumeCounts = useMemo(
     () => ({
@@ -1445,15 +1608,15 @@ export default function StudentDashboardPage() {
         <div className="flex flex-col justify-between rounded-2xl border border-slate-200/80 dark:border-slate-800 bg-white dark:bg-slate-900/90 p-5 lg:col-span-7 shadow-xs dark:shadow-md">
           <div>
             <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-              <div>
+              <div className="min-w-0 flex-1">
                 <h2 className="text-sm font-bold text-slate-900 dark:text-white">Tiếp tục học &amp; Ôn tập ưu tiên</h2>
                 <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
                   Mở nhanh bài đang làm dở, câu sai cần sửa và từ vựng đến hạn ôn.
                 </p>
               </div>
 
-              {/* Segmented Filter Tabs */}
-              <div className="inline-flex self-start rounded-lg bg-slate-100 dark:bg-slate-800 p-0.5 text-[11px] font-semibold border border-transparent dark:border-slate-700">
+              {/* Segmented Filter Tabs - Always 1 single row */}
+              <div className="inline-flex shrink-0 flex-nowrap items-center self-start sm:self-center whitespace-nowrap rounded-lg bg-slate-100 dark:bg-slate-800 p-0.5 text-[11px] font-semibold border border-transparent dark:border-slate-700">
                 {(
                   [
                     { id: "all", label: "Tất cả", count: resumeCounts.all },
@@ -1465,7 +1628,7 @@ export default function StudentDashboardPage() {
                     key={tab.id}
                     type="button"
                     onClick={() => setResumeFilter(tab.id)}
-                    className={`inline-flex items-center gap-1 rounded-md px-2.5 py-1 transition cursor-pointer ${
+                    className={`inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-md px-2.5 py-1.5 transition cursor-pointer ${
                       resumeFilter === tab.id
                         ? "bg-white dark:!bg-blue-600 text-slate-900 dark:!text-white shadow-2xs font-bold"
                         : "text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-white"
@@ -1474,7 +1637,7 @@ export default function StudentDashboardPage() {
                     <span>{tab.label}</span>
                     {tab.count > 0 && (
                       <span
-                        className={`rounded px-1 text-[10px] tabular-nums ${
+                        className={`rounded px-1.5 py-0.5 text-[10px] leading-none tabular-nums ${
                           resumeFilter === tab.id
                             ? "bg-slate-100 dark:bg-blue-700 text-slate-700 dark:text-white"
                             : "text-slate-400 dark:text-slate-400"

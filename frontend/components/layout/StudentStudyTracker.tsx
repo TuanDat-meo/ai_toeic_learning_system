@@ -30,8 +30,7 @@ export function StudentStudyTracker() {
       const sec = pendingSecondsRef.current;
       pendingSecondsRef.current = 0;
 
-      // 1. Kiểm tra hàm addStudySeconds từ module
-      const trackerFn = (studyTrackerModule as any)?.addStudySeconds;
+      const trackerFn = studyTrackerModule.addStudySeconds;
       if (typeof trackerFn === "function") {
         try {
           trackerFn(sec, targetDateStr);
@@ -40,36 +39,6 @@ export function StudentStudyTracker() {
           console.warn("Could not call addStudySeconds:", e);
         }
       }
-
-      // 2. Fallback an toàn nếu Turbopack cache đang bị stale
-      try {
-        if (typeof window !== "undefined") {
-          const raw = localStorage.getItem("toeic_study_tracker_data");
-          if (raw) {
-            const data = JSON.parse(raw);
-            const now = new Date();
-            const today =
-              targetDateStr ||
-              `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
-            if (!data.history) data.history = {};
-            if (!data.history[today]) {
-              data.history[today] = { date: today, minutesSpent: 0, secondsSpent: 0, completedLessons: 0 };
-            }
-            const rec = data.history[today];
-            rec.secondsSpent = (rec.secondsSpent || 0) + sec;
-            const newMins = Math.floor(rec.secondsSpent / 60);
-            const diff = newMins - (rec.minutesSpent || 0);
-            rec.minutesSpent = newMins;
-            if (diff > 0) {
-              data.totalMinutesOverall = (data.totalMinutesOverall || 0) + diff;
-            }
-            data.todayMinutes = newMins;
-            data.todaySeconds = rec.secondsSpent;
-            localStorage.setItem("toeic_study_tracker_data", JSON.stringify(data));
-            window.dispatchEvent(new CustomEvent("toeic-study-tracker-updated", { detail: data }));
-          }
-        }
-      } catch {}
     }
   };
 

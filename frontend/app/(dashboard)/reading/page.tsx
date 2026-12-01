@@ -2,11 +2,12 @@
 
 import React, { useState } from "react";
 import { playUnifiedAnswerSound } from "@/lib/sound";
-import { Sparkles, Layers } from "lucide-react";
+import { BookOpen, ClipboardCheck, X } from "lucide-react";
 import { ExerciseCardData } from "@/app/admin/content/reading/types";
 import {
   fetchReadingCardDetails,
   fetchReadingCards,
+  saveReadingProgress,
 } from "@/lib/api/reading";
 import { StudentReadingCardGrid } from "@/components/reading/StudentReadingCardGrid";
 import { StudentReadingVocabCartModal } from "@/components/reading/StudentReadingVocabCartModal";
@@ -20,6 +21,11 @@ export default function StudentReadingPage() {
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [activePracticeCard, setActivePracticeCard] = useState<ExerciseCardData | null>(null);
+  const [readingMode, setReadingMode] = useState<"practice" | "test">("practice");
+  const [modePickerState, setModePickerState] = useState<{
+    card: ExerciseCardData;
+    startIndex: number;
+  } | null>(null);
   const [readingStartIndex, setReadingStartIndex] = useState<number>(0);
   const [isReadingRedoWrong, setIsReadingRedoWrong] = useState<boolean>(false);
   const [theoryCard, setTheoryCard] = useState<ExerciseCardData | null>(null);
@@ -90,12 +96,28 @@ export default function StudentReadingPage() {
     }, 2800);
   };
 
-  async function startReadingPractice(card: ExerciseCardData, startIndex = 0, isRedo = false): Promise<boolean> {
+  const refreshReadingCards = React.useCallback(async () => {
+    try {
+      const backendCards = await fetchReadingCards();
+      cardsRef.current = backendCards;
+      setCards(backendCards);
+    } catch {
+      // Ignore silent refresh error
+    }
+  }, []);
+
+  async function startReadingPractice(
+    card: ExerciseCardData,
+    startIndex = 0,
+    isRedo = false,
+    mode: "practice" | "test" = "practice"
+  ): Promise<boolean> {
     try {
       await consumeLearningFeature("READING_PRACTICE");
       const hydrated = await ensureCardDetails(card);
       setReadingStartIndex(startIndex);
       setIsReadingRedoWrong(isRedo);
+      setReadingMode(isRedo ? "practice" : mode);
       setActivePracticeCard(hydrated);
       return true;
     } catch (error) {
@@ -103,6 +125,27 @@ export default function StudentReadingPage() {
       return false;
     }
   }
+
+  const handleCardStartRequested = (card: ExerciseCardData, startIndex = 0, isRedo = false) => {
+    if (isRedo) {
+      void startReadingPractice(card, startIndex, true, "practice");
+      return;
+    }
+    setModePickerState({ card, startIndex });
+  };
+
+  const handleResetCardProgress = (card: ExerciseCardData) => {
+    try {
+      localStorage.removeItem(`toeic_reading_answers_${card.id}`);
+    } catch {}
+    const next = cardsRef.current.map((c) =>
+      c.id === card.id ? { ...c, studiedQuestions: 0, correctAnswers: 0, wrongAnswers: 0 } : c
+    );
+    cardsRef.current = next;
+    setCards(next);
+    void saveReadingProgress(card.id, 0, 0, 0);
+    showToast(`Đã đặt lại tiến độ bài "${card.title}"`);
+  };
 
   // Web Audio SFX Synthesizer
   const playSfx = (_type?: string) => {
@@ -170,14 +213,98 @@ export default function StudentReadingPage() {
       ) : null}
       <StudentReadingCardGrid
         cards={publishedCards}
-        onStartPractice={(card, sIdx, isRedo) => { void startReadingPractice(card, sIdx, isRedo); }}
+        onStartPractice={(card, sIdx, isRedo) => {
+          handleCardStartRequested(card, sIdx, isRedo);
+        }}
         onOpenTheory={(card) => {
           void ensureCardDetails(card).then((hydrated) => setTheoryCard(hydrated));
         }}
         onOpenSaved={(card) => {
           void ensureCardDetails(card).then((hydrated) => setVocabCartCard(hydrated));
         }}
+        onResetCardProgress={handleResetCardProgress}
       />
+
+      {/* Modal chọn chế độ Luyện tập hoặc Test khi bấm "Học ngay" */}
+      {modePickerState && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 backdrop-blur-xs p-4 animate-in fade-in duration-150"
+          onClick={() => setModePickerState(null)}
+        >
+          <div
+            className="w-full max-w-md rounded-3xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 shadow-2xl p-6 space-y-5"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-start justify-between gap-3">
+              <div className="min-w-0">
+                <span className="inline-block px-2.5 py-0.5 rounded-full bg-blue-50 dark:bg-blue-950/70 text-blue-700 dark:text-blue-300 text-[11px] font-extrabold uppercase border border-blue-200 dark:border-blue-800">
+                  {modePickerState.card.category} · {modePickerState.card.totalQuestions} câu
+                </span>
+                <h3 className="mt-1.5 text-lg font-extrabold text-slate-900 dark:text-white leading-snug">
+                  Chọn chế độ làm bài
+                </h3>
+                <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400 line-clamp-1">
+                  {modePickerState.card.title}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setModePickerState(null)}
+                aria-label="Đóng"
+                className="w-8 h-8 rounded-full bg-slate-100 dark:bg-slate-800 text-slate-500 hover:bg-slate-200 dark:hover:bg-slate-700 flex items-center justify-center cursor-pointer shrink-0"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <button
+                type="button"
+                onClick={() => {
+                  const target = modePickerState;
+                  setModePickerState(null);
+                  void startReadingPractice(target.card, target.startIndex, false, "practice");
+                }}
+                className="group text-left rounded-2xl border-2 border-emerald-200 dark:border-emerald-800/80 bg-emerald-50/70 dark:bg-emerald-950/30 hover:border-emerald-500 hover:bg-emerald-50 dark:hover:bg-emerald-950/60 p-4 transition-all cursor-pointer space-y-2 shadow-2xs"
+              >
+                <div className="w-10 h-10 rounded-xl bg-emerald-600 text-white flex items-center justify-center shadow-xs group-hover:scale-105 transition-transform">
+                  <BookOpen className="w-5 h-5" />
+                </div>
+                <div>
+                  <div className="text-sm font-extrabold text-emerald-900 dark:text-emerald-200">
+                    Luyện tập
+                  </div>
+                  <p className="mt-1 text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
+                    Làm xong câu nào xem ngay đáp án, dịch nghĩa, giải thích và từ cần học câu đó.
+                  </p>
+                </div>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  const target = modePickerState;
+                  setModePickerState(null);
+                  void startReadingPractice(target.card, 0, false, "test");
+                }}
+                className="group text-left rounded-2xl border-2 border-blue-200 dark:border-blue-800/80 bg-blue-50/70 dark:bg-blue-950/30 hover:border-blue-600 hover:bg-blue-50 dark:hover:bg-blue-950/60 p-4 transition-all cursor-pointer space-y-2 shadow-2xs"
+              >
+                <div className="w-10 h-10 rounded-xl bg-blue-600 text-white flex items-center justify-center shadow-xs group-hover:scale-105 transition-transform">
+                  <ClipboardCheck className="w-5 h-5" />
+                </div>
+                <div>
+                  <div className="text-sm font-extrabold text-blue-900 dark:text-blue-200">
+                    Test
+                  </div>
+                  <p className="mt-1 text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
+                    Làm hết toàn bộ các câu rồi nộp bài để chấm điểm tổng thể và xem lại từng câu.
+                  </p>
+                </div>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Modal Giỏ từ vựng cá nhân */}
       {vocabCartCard && (
@@ -194,23 +321,28 @@ export default function StudentReadingPage() {
           onClose={() => setTheoryCard(null)}
           onStartPractice={() => {
             if (theoryCard) {
-              void startReadingPractice(theoryCard).then((started) => {
-                if (started) setTheoryCard(null);
-              });
+              const chosenCard = theoryCard;
+              setTheoryCard(null);
+              setModePickerState({ card: chosenCard, startIndex: 0 });
             }
           }}
         />
       )}
 
-      {/* Không gian luyện tập Reading chuyên sâu với popup Tra từ điển */}
+      {/* Không gian luyện tập / Test Reading chuyên sâu */}
       {activePracticeCard && (
         <ReadingPracticeWorkspace
           card={activePracticeCard}
+          mode={readingMode}
           initialQuestionIndex={readingStartIndex}
           isRedoWrongOnly={isReadingRedoWrong}
+          onProgressUpdated={() => {
+            void refreshReadingCards();
+          }}
           onClose={() => {
             setActivePracticeCard(null);
             setIsReadingRedoWrong(false);
+            void refreshReadingCards();
           }}
           playSfx={playSfx}
           showToast={showToast}

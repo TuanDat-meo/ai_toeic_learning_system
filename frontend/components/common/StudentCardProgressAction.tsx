@@ -19,6 +19,7 @@ export interface StudentCardProgressActionProps {
   completedCount?: number;
   correctCount?: number;
   wrongCountOverride?: number;
+  onResetProgress?: () => void;
   secondaryAction?: {
     label: string;
     onClick: () => void;
@@ -40,6 +41,7 @@ export const StudentCardProgressAction: React.FC<StudentCardProgressActionProps>
   completedCount,
   correctCount,
   wrongCountOverride,
+  onResetProgress,
   secondaryAction,
 }) => {
   const [showConfirmModal, setShowConfirmModal] = useState(false);
@@ -83,6 +85,7 @@ export const StudentCardProgressAction: React.FC<StudentCardProgressActionProps>
   const handleConfirmReset = (e: React.MouseEvent) => {
     e.stopPropagation();
     resetItemProgress(progressKey, total);
+    onResetProgress?.();
     setShowConfirmModal(false);
   };
 

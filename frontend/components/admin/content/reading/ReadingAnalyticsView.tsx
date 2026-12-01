@@ -177,15 +177,15 @@ export const ReadingAnalyticsView: React.FC<ReadingAnalyticsViewProps> = ({
   const actualUnitRows = useMemo<UnitPerformanceRow[]>(() => {
     return cards.map((c) => {
       const prog: ItemProgress = getItemProgress(`reading-${c.id}`, c.totalQuestions || 30);
-      let answered = prog.completedQuestions || 0;
-      let correct = prog.correctAnswers || 0;
-      let wrong = prog.wrongAnswers || 0;
+      let answered = Math.max(prog.completedQuestions || 0, c.studiedQuestions || 0);
+      let correct = Math.max(prog.correctAnswers || 0, c.correctAnswers || 0);
+      let wrong = Math.max(prog.wrongAnswers || 0, c.wrongAnswers || 0);
 
       const snap = readCardAnswersSnapshot(c.id);
       if (snap.correct !== undefined && snap.wrong !== undefined) {
-        correct = snap.correct;
-        wrong = snap.wrong;
-        answered = Math.max(answered, correct + wrong);
+        correct = Math.max(correct, snap.correct);
+        wrong = Math.max(wrong, snap.wrong);
+        answered = Math.max(answered, snap.correct + snap.wrong);
       }
 
       const total = c.totalQuestions || 30;

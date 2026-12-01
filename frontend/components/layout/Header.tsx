@@ -26,13 +26,14 @@ import {
   type LucideIcon,
 } from 'lucide-react';
 import { getCurrentUser, logout, type AuthUser } from '@/lib/api/auth';
+import { setPracticeProgressUser } from '@/lib/practiceProgress';
 import {
   getStudentAnnouncements,
   getUnreadNotificationCount,
   subscribeAnnouncementChanges,
   subscribeSupportReportChanges,
 } from '@/lib/api/support';
-import { computeRealStreaks, getTodayDateString, type StudyTrackerData } from '@/lib/studyTracker';
+import { computeRealStreaks, getTodayDateString, setStudyTrackerUser, type StudyTrackerData } from '@/lib/studyTracker';
 import {
   DOUBLE_CLICK_LOOKUP_EVENT,
   DOUBLE_CLICK_LOOKUP_STORAGE_KEY,
@@ -73,9 +74,11 @@ function subscribeStudyStats(onStoreChange: () => void) {
 
 function getStudyStatsSnapshot() {
   try {
+    const activeUid = sessionStorage.getItem('toeic_active_user_id') || localStorage.getItem('toeic_active_user_id');
+    if (!activeUid) return DEFAULT_STUDY_STATS_SNAPSHOT;
     return JSON.stringify([
-      localStorage.getItem('toeic_dashboard_latest_score'),
-      localStorage.getItem('toeic_study_tracker_data'),
+      localStorage.getItem(`toeic_dashboard_latest_score_${activeUid}`),
+      localStorage.getItem(`toeic_study_tracker_data_${activeUid}`),
     ]);
   } catch {
     return 'unavailable';
@@ -195,13 +198,23 @@ export function Header() {
 
   useEffect(() => {
     getCurrentUser()
-      .then(setUser)
+      .then((u) => {
+        setPracticeProgressUser(u?.id ?? null);
+        setStudyTrackerUser(u?.id ?? null);
+        setUser(u);
+      })
       .catch((error: unknown) => {
         console.error("Could not load the current user:", error);
       });
 
     const handleProfileUpdate = () => {
-      getCurrentUser().then(setUser).catch(() => {});
+      getCurrentUser()
+        .then((u) => {
+          setPracticeProgressUser(u?.id ?? null);
+          setStudyTrackerUser(u?.id ?? null);
+          setUser(u);
+        })
+        .catch(() => {});
     };
     window.addEventListener('toeic:user-profile-updated', handleProfileUpdate);
     return () => {
@@ -274,7 +287,9 @@ export function Header() {
       console.warn('Lỗi khi gọi API đăng xuất, tiếp tục dọn phiên client:', error);
     } finally {
       document.documentElement.classList.remove('dark');
-      ['accessToken', 'refreshToken', 'token', 'authToken', 'currentUser', 'auth'].forEach((key) => {
+      setPracticeProgressUser(null);
+      setStudyTrackerUser(null);
+      ['accessToken', 'refreshToken', 'token', 'authToken', 'currentUser', 'auth', 'toeic_practice_progress_map', 'toeic_study_tracker_data', 'toeic_active_user_id', 'toeic_dashboard_latest_score', 'toeic_dashboard_target_goal'].forEach((key) => {
         try {
           localStorage.removeItem(key);
           sessionStorage.removeItem(key);
