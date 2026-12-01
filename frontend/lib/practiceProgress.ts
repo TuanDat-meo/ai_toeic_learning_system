@@ -17,14 +17,64 @@ export interface ItemProgress {
   updatedAt?: string;
 }
 
-const STORAGE_KEY = "toeic_practice_progress_map";
+const LEGACY_STORAGE_KEY = "toeic_practice_progress_map";
+const ACTIVE_USER_KEY = "toeic_active_user_id";
 export const PROGRESS_UPDATED_EVENT = "toeic-practice-progress-updated";
+
+function getActiveUserId(): string | null {
+  if (typeof window === "undefined") return null;
+  try {
+    return sessionStorage.getItem(ACTIVE_USER_KEY) || localStorage.getItem(ACTIVE_USER_KEY) || null;
+  } catch {
+    return null;
+  }
+}
+
+function getScopedStorageKey(): string | null {
+  const userId = getActiveUserId();
+  return userId ? `${LEGACY_STORAGE_KEY}_${userId}` : null;
+}
+
+function clearLegacyUnscopedProgress(): void {
+  if (typeof window === "undefined") return;
+  try {
+    if (localStorage.getItem(LEGACY_STORAGE_KEY) !== null) {
+      localStorage.removeItem(LEGACY_STORAGE_KEY);
+    }
+  } catch {}
+}
+
+export function setPracticeProgressUser(userId: string | null): void {
+  if (typeof window === "undefined") return;
+  clearLegacyUnscopedProgress();
+  try {
+    const prev = getActiveUserId();
+    if (userId && userId.trim()) {
+      const normalized = userId.trim();
+      sessionStorage.setItem(ACTIVE_USER_KEY, normalized);
+      localStorage.setItem(ACTIVE_USER_KEY, normalized);
+    } else {
+      sessionStorage.removeItem(ACTIVE_USER_KEY);
+      localStorage.removeItem(ACTIVE_USER_KEY);
+    }
+    if (prev !== (userId ? userId.trim() : null)) {
+      window.dispatchEvent(new CustomEvent(PROGRESS_UPDATED_EVENT));
+    }
+  } catch {}
+}
+
+export function readPracticeProgressMap(): Record<string, ItemProgress> {
+  return getRawStorageMap();
+}
 
 function getRawStorageMap(): Record<string, ItemProgress> {
   if (typeof window === "undefined") return {};
+  clearLegacyUnscopedProgress();
+  const storageKey = getScopedStorageKey();
+  if (!storageKey) return {};
 
   try {
-    const raw = localStorage.getItem(STORAGE_KEY);
+    const raw = localStorage.getItem(storageKey);
     return raw ? JSON.parse(raw) as Record<string, ItemProgress> : {};
   } catch (error) {
     console.error("Could not read saved practice progress:", error);
@@ -52,7 +102,10 @@ export function getItemProgress(key: string, fallbackTotal: number = 0): ItemPro
       item.percent = 0;
       item.status = "not_started";
       try {
-        localStorage.setItem(STORAGE_KEY, JSON.stringify(map));
+        const storageKey = getScopedStorageKey();
+        if (storageKey) {
+          localStorage.setItem(storageKey, JSON.stringify(map));
+        }
       } catch {}
     }
 
@@ -148,7 +201,10 @@ export function saveItemProgress(
   map[key] = updated;
 
   try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(map));
+    const storageKey = getScopedStorageKey();
+    if (storageKey) {
+      localStorage.setItem(storageKey, JSON.stringify(map));
+    }
     setTimeout(() => {
       try {
         window.dispatchEvent(new CustomEvent(PROGRESS_UPDATED_EVENT, { detail: { key, progress: updated } }));

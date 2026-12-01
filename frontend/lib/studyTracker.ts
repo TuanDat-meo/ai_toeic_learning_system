@@ -18,8 +18,45 @@ export interface StudyTrackerData {
   todaySeconds?: number;
 }
 
-const STORAGE_KEY = "toeic_study_tracker_data";
+const LEGACY_STORAGE_KEY = "toeic_study_tracker_data";
+const ACTIVE_USER_KEY = "toeic_active_user_id";
 export const STUDY_TRACKER_UPDATED_EVENT = "toeic-study-tracker-updated";
+
+function getActiveUserId(): string | null {
+  if (typeof window === "undefined") return null;
+  try {
+    return sessionStorage.getItem(ACTIVE_USER_KEY) || localStorage.getItem(ACTIVE_USER_KEY) || null;
+  } catch {
+    return null;
+  }
+}
+
+function getScopedTrackerKey(): string | null {
+  const userId = getActiveUserId();
+  return userId ? `${LEGACY_STORAGE_KEY}_${userId}` : null;
+}
+
+function clearLegacyStudyTracker(): void {
+  if (typeof window === "undefined") return;
+  try {
+    if (localStorage.getItem(LEGACY_STORAGE_KEY) !== null) {
+      localStorage.removeItem(LEGACY_STORAGE_KEY);
+    }
+  } catch {}
+}
+
+export function setStudyTrackerUser(userId: string | null): void {
+  if (typeof window === "undefined") return;
+  clearLegacyStudyTracker();
+  try {
+    if (userId && userId.trim()) {
+      const normalized = userId.trim();
+      sessionStorage.setItem(ACTIVE_USER_KEY, normalized);
+      localStorage.setItem(ACTIVE_USER_KEY, normalized);
+    }
+  } catch {}
+  broadcastTrackerUpdate(getStudyTrackerData());
+}
 
 // Helper to get today's date formatted as YYYY-MM-DD
 export function getTodayDateString(): string {
@@ -69,13 +106,18 @@ export function getStudyTrackerData(): StudyTrackerData {
   if (typeof window === "undefined") {
     return createDefaultTrackerData();
   }
+  clearLegacyStudyTracker();
+  const storageKey = getScopedTrackerKey();
+  if (!storageKey) {
+    return createDefaultTrackerData();
+  }
 
   try {
-    const raw = localStorage.getItem(STORAGE_KEY);
+    const raw = localStorage.getItem(storageKey);
     let data: StudyTrackerData;
     if (!raw) {
       data = createDefaultTrackerData();
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(data));
+      localStorage.setItem(storageKey, JSON.stringify(data));
       return data;
     } else {
       data = JSON.parse(raw);
@@ -107,8 +149,11 @@ export function getStudyTrackerData(): StudyTrackerData {
 
 export function saveStudyTrackerData(data: StudyTrackerData): void {
   if (typeof window === "undefined") return;
+  clearLegacyStudyTracker();
+  const storageKey = getScopedTrackerKey();
+  if (!storageKey) return;
   try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(data));
+    localStorage.setItem(storageKey, JSON.stringify(data));
   } catch {
     // Ignore localStorage write error
   }
