@@ -708,7 +708,10 @@ export default function ReadingLearningPage() {
       )}
 
       {activeMainTab === "reading_analytics" && (
-        <ReadingAnalyticsView />
+        <ReadingAnalyticsView
+          cards={cards}
+          onOpenPracticeCard={(card) => setActivePracticeCard(card)}
+        />
       )}
 
       {activeMainTab === "curriculum" && (
