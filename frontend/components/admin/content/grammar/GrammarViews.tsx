@@ -496,7 +496,7 @@ export const GrammarTrapsMatrixView: React.FC<TrapsMatrixViewProps> = ({ topics 
 
       {/* Traps Table */}
       <div className="bg-white rounded-3xl border border-slate-200/80 shadow-xs overflow-hidden">
-        <div className="p-4 border-b border-slate-100 flex items-center justify-between">
+        <div className="p-4 border-b border-slate-100 flex flex-wrap items-center justify-between gap-2">
           <h3 className="text-sm font-black text-slate-900 flex items-center gap-2">
             <AlertTriangle className="w-4 h-4 text-amber-500" />
             Ma trận bẫy ngữ pháp từ nội dung chủ điểm
@@ -695,7 +695,7 @@ export const GrammarCurriculumConfigView: React.FC<CurriculumConfigViewProps> = 
   };
 
   return (
-    <div className="space-y-6 max-w-5xl animate-in fade-in duration-150">
+    <div className="w-full min-w-0 space-y-6 animate-in fade-in duration-150">
       {/* Toast thông báo tải file */}
       {downloadMsg && (
         <div className="fixed bottom-6 right-6 z-50 flex items-center gap-2 rounded-xl bg-slate-900 px-4 py-3 text-xs font-semibold text-white shadow-xl animate-in fade-in">

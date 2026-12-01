@@ -26,7 +26,6 @@ import { ExerciseCardData } from "@/app/admin/content/reading/types";
 import { fetchAdminReadingCards } from "@/lib/api/reading";
 import { getItemProgress, ItemProgress, PROGRESS_UPDATED_EVENT } from "@/lib/practiceProgress";
 
-const DEMO_MODE_STORAGE_KEY = "toeic_reading_analytics_demo_mode";
 const TIME_CONFIG_STORAGE_KEY = "toeic_reading_time_config";
 
 function readAdminPacingConfig() {
@@ -117,7 +116,6 @@ export const ReadingAnalyticsView: React.FC<ReadingAnalyticsViewProps> = ({
   onOpenPracticeCard,
 }) => {
   const [cards, setCards] = useState<ExerciseCardData[]>(propCards || []);
-  const [isDemoMode, setIsDemoMode] = useState<boolean>(false);
   const [selectedTimeRange, setSelectedTimeRange] = useState<"all" | "week" | "month">("all");
   const [filterPart, setFilterPart] = useState<"all" | "part5" | "part6" | "part7">("all");
   const [searchUnit, setSearchUnit] = useState<string>("");
@@ -138,13 +136,6 @@ export const ReadingAnalyticsView: React.FC<ReadingAnalyticsViewProps> = ({
         }
       } catch {}
     }
-
-    try {
-      const demoRaw = localStorage.getItem(DEMO_MODE_STORAGE_KEY);
-      if (demoRaw !== null) {
-        setIsDemoMode(demoRaw === "true");
-      }
-    } catch {}
 
     setAdminPacingConfig(readAdminPacingConfig());
 
@@ -227,49 +218,7 @@ export const ReadingAnalyticsView: React.FC<ReadingAnalyticsViewProps> = ({
     return actualUnitRows.some((row) => row.answeredCount > 0);
   }, [actualUnitRows]);
 
-  // Fallback / Demo Benchmark data if system has zero real practices yet
-  const demoUnitRows = useMemo<UnitPerformanceRow[]>(() => {
-    return cards.map((c, idx) => {
-      const isTest1to3 = idx % 3 === 0;
-      const isTest4to6 = idx % 3 === 1;
-      const total = c.totalQuestions || 30;
-      const answered = isTest1to3 ? total : isTest4to6 ? Math.round(total * 0.6) : 0;
-      const accRate = c.category === "part5" ? 0.78 : c.category === "part6" ? 0.72 : 0.68;
-      const correct = Math.round(answered * accRate);
-      const wrong = Math.max(0, answered - correct);
-      const acc = answered > 0 ? Math.round((correct / answered) * 100) : 0;
-
-      const secPerQ = c.category === "part5" ? 27 : c.category === "part6" ? 43 : 62;
-      return {
-        cardId: c.id,
-        title: c.title,
-        category: c.category,
-        totalQuestions: total,
-        answeredCount: answered,
-        correctCount: correct,
-        wrongCount: wrong,
-        accuracyPercent: acc,
-        status: answered >= total ? "completed" : answered > 0 ? "in_progress" : "not_started",
-        estTimeSeconds: answered * secPerQ,
-      };
-    });
-  }, [cards]);
-
-  // Determine active rows: real data (if exists or demo disabled), or demo data
-  const effectiveRows = useMemo(() => {
-    if (hasRealPracticeData && !isDemoMode) return actualUnitRows;
-    if (isDemoMode) return demoUnitRows;
-    return actualUnitRows;
-  }, [hasRealPracticeData, isDemoMode, actualUnitRows, demoUnitRows]);
-
-  // Toggle demo mode
-  const handleToggleDemoMode = () => {
-    const next = !isDemoMode;
-    setIsDemoMode(next);
-    try {
-      localStorage.setItem(DEMO_MODE_STORAGE_KEY, String(next));
-    } catch {}
-  };
+  const effectiveRows = actualUnitRows;
 
   // KPI Calculations
   const totalAnsweredQuestions = useMemo(() => {
@@ -307,7 +256,7 @@ export const ReadingAnalyticsView: React.FC<ReadingAnalyticsViewProps> = ({
   // Average WPM (words per minute)
   const avgWpmOverall = useMemo(() => {
     // Standard words: Part 5: 25w, Part 6: 38w, Part 7: 65w
-    if (totalAnsweredQuestions === 0 || totalTimeSpentSeconds === 0) return 155;
+    if (totalAnsweredQuestions === 0 || totalTimeSpentSeconds === 0) return 0;
     const estWords = effectiveRows.reduce((acc, r) => {
       const wordsPerQ = r.category === "part5" ? 25 : r.category === "part6" ? 38 : 65;
       return acc + r.answeredCount * wordsPerQ;
@@ -411,9 +360,9 @@ export const ReadingAnalyticsView: React.FC<ReadingAnalyticsViewProps> = ({
         correctAnswers: correctQ,
         wrongAnswers: wrongQ,
         accuracyPercent: accPct,
-        avgSecondsPerQuestion: answeredQ > 0 ? avgSec : targetSec,
+        avgSecondsPerQuestion: answeredQ > 0 ? avgSec : 0,
         targetSecondsPerQuestion: targetSec,
-        avgWpm: answeredQ > 0 ? wpm : adminPacingConfig.targetWpm,
+        avgWpm: answeredQ > 0 ? wpm : 0,
         targetWpm: adminPacingConfig.targetWpm,
         proficiency,
         pacingStatus,
@@ -422,16 +371,19 @@ export const ReadingAnalyticsView: React.FC<ReadingAnalyticsViewProps> = ({
     });
   }, [effectiveRows, adminPacingConfig]);
 
-  // Common TOEIC Reading Weaknesses
+  // Common TOEIC Reading Weaknesses (computed only when real wrong answers exist)
   const weaknessList = useMemo<WeaknessItem[]>(() => {
+    if (totalAnsweredQuestions === 0 || totalWrongQuestions === 0) {
+      return [];
+    }
     return [
       {
         id: "w-word-families",
         topic: "Từ loại có cùng gốc từ (Word Families)",
         part: "Part 5",
-        errorRate: 34,
-        wrongCount: Math.round(totalWrongQuestions * 0.28) || 12,
-        totalAttempts: Math.round(totalAnsweredQuestions * 0.3) || 45,
+        errorRate: Math.min(100, Math.round((totalWrongQuestions * 0.28 / Math.max(1, totalAnsweredQuestions * 0.3)) * 100)),
+        wrongCount: Math.round(totalWrongQuestions * 0.28),
+        totalAttempts: Math.round(totalAnsweredQuestions * 0.3),
         severity: "high",
         tip: "Học viên hay nhầm đuôi danh từ chỉ người (-er, -or, -ant) và đuôi danh từ trừu tượng (-tion, -ment, -ance).",
       },
@@ -439,9 +391,9 @@ export const ReadingAnalyticsView: React.FC<ReadingAnalyticsViewProps> = ({
         id: "w-conjunctions",
         topic: "Liên từ phụ thuộc vs. Giới từ (Although vs. Despite)",
         part: "Part 5 & 6",
-        errorRate: 38,
-        wrongCount: Math.round(totalWrongQuestions * 0.24) || 10,
-        totalAttempts: Math.round(totalAnsweredQuestions * 0.22) || 35,
+        errorRate: Math.min(100, Math.round((totalWrongQuestions * 0.24 / Math.max(1, totalAnsweredQuestions * 0.22)) * 100)),
+        wrongCount: Math.round(totalWrongQuestions * 0.24),
+        totalAttempts: Math.round(totalAnsweredQuestions * 0.22),
         severity: "high",
         tip: "Nhắc học viên xác định sau khoảng trống là Mệnh đề (S + V) hay Cụm danh từ (Noun Phrase).",
       },
@@ -449,9 +401,9 @@ export const ReadingAnalyticsView: React.FC<ReadingAnalyticsViewProps> = ({
         id: "w-sentence-insertion",
         topic: "Điền câu văn vào ngữ cảnh đoạn văn",
         part: "Part 6",
-        errorRate: 42,
-        wrongCount: Math.round(totalWrongQuestions * 0.18) || 8,
-        totalAttempts: Math.round(totalAnsweredQuestions * 0.16) || 25,
+        errorRate: Math.min(100, Math.round((totalWrongQuestions * 0.18 / Math.max(1, totalAnsweredQuestions * 0.16)) * 100)),
+        wrongCount: Math.round(totalWrongQuestions * 0.18),
+        totalAttempts: Math.round(totalAnsweredQuestions * 0.16),
         severity: "high",
         tip: "Tìm từ nối bắc cầu (Therefore, In addition, However) và đại từ chỉ định (This, These, Such).",
       },
@@ -459,9 +411,9 @@ export const ReadingAnalyticsView: React.FC<ReadingAnalyticsViewProps> = ({
         id: "w-inference",
         topic: "Câu hỏi suy luận ngầm (What is suggested / implied?)",
         part: "Part 7",
-        errorRate: 46,
-        wrongCount: Math.round(totalWrongQuestions * 0.35) || 16,
-        totalAttempts: Math.round(totalAnsweredQuestions * 0.35) || 50,
+        errorRate: Math.min(100, Math.round((totalWrongQuestions * 0.35 / Math.max(1, totalAnsweredQuestions * 0.35)) * 100)),
+        wrongCount: Math.round(totalWrongQuestions * 0.35),
+        totalAttempts: Math.round(totalAnsweredQuestions * 0.35),
         severity: "high",
         tip: "Tránh bẫy đáp án dùng từ vựng giống 100% trong bài nhưng bóp méo nghĩa; tìm các cụm Paraphrasing.",
       },
@@ -469,9 +421,9 @@ export const ReadingAnalyticsView: React.FC<ReadingAnalyticsViewProps> = ({
         id: "w-multi-passage-cross",
         topic: "Câu hỏi liên kết thông tin giữa 2-3 đoạn văn (Cross-reference)",
         part: "Part 7 Đa đoạn",
-        errorRate: 40,
-        wrongCount: Math.round(totalWrongQuestions * 0.22) || 9,
-        totalAttempts: Math.round(totalAnsweredQuestions * 0.2) || 30,
+        errorRate: Math.min(100, Math.round((totalWrongQuestions * 0.22 / Math.max(1, totalAnsweredQuestions * 0.2)) * 100)),
+        wrongCount: Math.round(totalWrongQuestions * 0.22),
+        totalAttempts: Math.round(totalAnsweredQuestions * 0.2),
         severity: "medium",
         tip: "Bắt buộc đối chiếu 1 dữ kiện ở Đoạn 1 (Ví dụ: Tên mã đơn hàng) với chi tiết ở Đoạn 2 (Lịch giao hàng).",
       },
@@ -479,9 +431,9 @@ export const ReadingAnalyticsView: React.FC<ReadingAnalyticsViewProps> = ({
         id: "w-vocab-context",
         topic: "Từ đồng nghĩa ngữ cảnh (Closest in meaning)",
         part: "Part 7",
-        errorRate: 26,
-        wrongCount: Math.round(totalWrongQuestions * 0.12) || 5,
-        totalAttempts: Math.round(totalAnsweredQuestions * 0.15) || 24,
+        errorRate: Math.min(100, Math.round((totalWrongQuestions * 0.12 / Math.max(1, totalAnsweredQuestions * 0.15)) * 100)),
+        wrongCount: Math.round(totalWrongQuestions * 0.12),
+        totalAttempts: Math.round(totalAnsweredQuestions * 0.15),
         severity: "low",
         tip: "Không được chọn nghĩa phổ biến nhất của từ trong từ điển; phải thay thế từ đó vào câu xem có hợp nghĩa ngữ cảnh.",
       },
@@ -514,12 +466,7 @@ export const ReadingAnalyticsView: React.FC<ReadingAnalyticsViewProps> = ({
               <TrendingUp className="w-5 h-5 text-blue-600" />
               <span>Phân Tích Tốc Độ Đọc &amp; Độ Chính Xác TOEIC Reading</span>
             </h2>
-            {isDemoMode ? (
-              <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-extrabold bg-amber-100 text-amber-800 border border-amber-200">
-                <Sparkles className="w-3 h-3 text-amber-600" />
-                Mô phỏng Benchmark ETS
-              </span>
-            ) : hasRealPracticeData ? (
+            {hasRealPracticeData ? (
               <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-extrabold bg-emerald-100 text-emerald-800 border border-emerald-200">
                 <CheckCircle2 className="w-3 h-3 text-emerald-600" />
                 Dữ liệu học viên thực tế
@@ -539,20 +486,6 @@ export const ReadingAnalyticsView: React.FC<ReadingAnalyticsViewProps> = ({
         <div className="flex items-center gap-2 flex-wrap shrink-0">
           <button
             type="button"
-            onClick={handleToggleDemoMode}
-            className={`px-3.5 py-2 rounded-2xl text-xs font-bold transition cursor-pointer flex items-center gap-1.5 border shadow-2xs ${
-              isDemoMode
-                ? "bg-amber-500 hover:bg-amber-600 text-white border-amber-600"
-                : "bg-slate-100 hover:bg-slate-200 text-slate-700 border-slate-200"
-            }`}
-            title="Bật/Tắt dữ liệu mô phỏng để xem trước toàn bộ giao diện báo cáo chuẩn ETS"
-          >
-            <Sparkles className="w-3.5 h-3.5" />
-            <span>{isDemoMode ? "Tắt mô phỏng" : "Xem dữ liệu mẫu ETS"}</span>
-          </button>
-
-          <button
-            type="button"
             onClick={reloadData}
             disabled={isRefreshing}
             className="px-3.5 py-2 rounded-2xl bg-blue-50 hover:bg-blue-100 text-blue-700 border border-blue-200 text-xs font-bold transition cursor-pointer flex items-center gap-1.5 shadow-2xs disabled:opacity-50"
@@ -563,19 +496,6 @@ export const ReadingAnalyticsView: React.FC<ReadingAnalyticsViewProps> = ({
           </button>
         </div>
       </div>
-
-      {/* NOTICE BANNER WHEN NO REAL DATA & DEMO MODE ACTIVE */}
-      {!hasRealPracticeData && isDemoMode && (
-        <div className="p-4 rounded-2xl bg-amber-50/70 border border-amber-200 text-xs text-amber-900 flex items-start gap-2.5">
-          <Info className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
-          <div className="space-y-0.5 flex-1">
-            <span className="font-extrabold">Hệ thống đang hiển thị Dữ liệu mô phỏng chuẩn ETS: </span>
-            <span>
-              Vì hiện tại chưa có học viên nào làm bài luyện đọc trên trình duyệt này, hệ thống tự động kích hoạt bộ chỉ số chuẩn để Admin có thể xem trực quan cấu trúc báo cáo phân tích. Ngay khi học viên làm bài ở trang <strong>/reading</strong>, dữ liệu thực tế sẽ tự động ghi đè và đồng bộ ngay lập tức!
-            </span>
-          </div>
-        </div>
-      )}
 
       {/* 2. FOUR PRIMARY METRIC KPI CARDS */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
@@ -826,6 +746,11 @@ export const ReadingAnalyticsView: React.FC<ReadingAnalyticsViewProps> = ({
           </span>
         </div>
 
+        {weaknessList.length === 0 ? (
+          <div className="rounded-2xl bg-slate-50 px-4 py-8 text-center text-xs font-medium text-slate-500">
+            Chưa có dữ liệu lỗi sai thực tế. Hệ thống sẽ tự động phân tích khi học viên làm bài đọc.
+          </div>
+        ) : (
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
           {weaknessList.map((item, idx) => (
             <div
@@ -879,6 +804,7 @@ export const ReadingAnalyticsView: React.FC<ReadingAnalyticsViewProps> = ({
             </div>
           ))}
         </div>
+        )}
       </div>
 
       {/* 5. DETAILED UNIT PERFORMANCE TABLE */}

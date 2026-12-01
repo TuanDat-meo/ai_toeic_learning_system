@@ -96,9 +96,9 @@ export const GrammarTopicList: React.FC<GrammarTopicListProps> = ({
   const isAllSelected = topics.length > 0 && topics.every((t) => selectedTopicIds.includes(t.id));
 
   return (
-    <div className="space-y-4">
+    <div className="w-full min-w-0 space-y-4">
       {/* Selection Control Bar */}
-      <div className="flex items-center justify-between px-4 py-2 bg-slate-50/80 rounded-2xl border border-slate-200/80 text-xs font-bold text-slate-600">
+      <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-2.5 bg-slate-50/80 rounded-2xl border border-slate-200/80 text-xs font-bold text-slate-600">
         <label className="flex items-center gap-2 cursor-pointer">
           <input
             type="checkbox"
@@ -115,18 +115,18 @@ export const GrammarTopicList: React.FC<GrammarTopicListProps> = ({
 
       {/* TABLE VIEW */}
       {viewMode === "table" && (
-        <div className="grammar-list-scroll bg-white rounded-3xl border border-slate-200/80 shadow-xs">
-          <div className="overflow-x-auto">
-            <table className="w-full text-left border-collapse text-xs">
+        <div className="grammar-list-scroll w-full max-w-full bg-white rounded-3xl border border-slate-200/80 shadow-xs">
+          <div className="w-full overflow-x-auto">
+            <table className="w-full min-w-[740px] text-left border-collapse text-xs">
               <thead className="sticky top-0 z-10">
-                <tr className="bg-slate-50/80 border-b border-slate-200/80 text-slate-500 font-bold uppercase tracking-wider text-[11px] whitespace-nowrap">
-                  <th className="py-3.5 px-4 w-10"></th>
-                  <th className="py-3.5 px-4 min-w-[240px]">Mã &amp; Chuyên đề</th>
-                  <th className="py-3.5 px-4 min-w-[120px]">Phần thi</th>
-                  <th className="py-3.5 px-4 min-w-[130px]">Số câu &amp; Bẫy</th>
-                  <th className="py-3.5 px-4 min-w-[170px]">Kiểm tra nội dung</th>
-                  <th className="py-3.5 px-4 min-w-[130px]">Trạng thái</th>
-                  <th className="py-3.5 px-4 text-center min-w-[160px]">Thao tác quản trị</th>
+                <tr className="bg-slate-50/95 border-b border-slate-200/80 text-slate-500 font-bold uppercase tracking-wider text-[11px] whitespace-nowrap">
+                  <th className="py-3 px-2.5 xl:px-3.5 w-9"></th>
+                  <th className="py-3 px-2.5 xl:px-3.5 min-w-[170px]">Mã &amp; Chuyên đề</th>
+                  <th className="py-3 px-2 xl:px-3">Phần thi</th>
+                  <th className="py-3 px-2 xl:px-3">Số câu &amp; Bẫy</th>
+                  <th className="py-3 px-2.5 xl:px-3.5 min-w-[145px]">Kiểm tra nội dung</th>
+                  <th className="py-3 px-2 xl:px-3">Trạng thái</th>
+                  <th className="py-3 px-2.5 xl:px-3.5 text-center">Thao tác quản trị</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-200 font-medium text-slate-700">
@@ -149,7 +149,7 @@ export const GrammarTopicList: React.FC<GrammarTopicListProps> = ({
                         isSelected ? "bg-blue-50/30" : ""
                       } ${recentTopicId === topic.id ? "bg-emerald-50 ring-2 ring-inset ring-emerald-400" : ""}`}
                     >
-                      <td className="py-3.5 px-4">
+                      <td className="py-3 px-2.5 xl:px-3.5">
                         <input
                           type="checkbox"
                           checked={isSelected}
@@ -157,7 +157,7 @@ export const GrammarTopicList: React.FC<GrammarTopicListProps> = ({
                           className="w-4 h-4 rounded border-slate-300 text-blue-600 focus:ring-blue-500 cursor-pointer"
                         />
                       </td>
-                      <td className="py-3.5 px-4">
+                      <td className="py-3 px-2.5 xl:px-3.5">
                         <div className={`flex items-center gap-2 ${topic.parentTopicId ? "ml-5 border-l-2 border-indigo-200 pl-3" : ""}`}>
                           {childCount > 0 ? (
                             <button
@@ -200,12 +200,12 @@ export const GrammarTopicList: React.FC<GrammarTopicListProps> = ({
                           </div>
                         </div>
                       </td>
-                      <td className="py-3.5 px-4 whitespace-nowrap">
+                      <td className="py-3 px-2 xl:px-3 whitespace-nowrap">
                         <span className="px-2.5 py-1 rounded-full text-[11px] font-extrabold bg-blue-100 text-blue-800 whitespace-nowrap inline-flex items-center">
                           {topic.part}
                         </span>
                       </td>
-                      <td className="py-3.5 px-4 whitespace-nowrap">
+                      <td className="py-3 px-2 xl:px-3 whitespace-nowrap">
                         <div className="flex flex-col text-[11px]">
                           <span className="font-semibold text-slate-800">
                             {stats.questionCount} câu hỏi
@@ -215,11 +215,11 @@ export const GrammarTopicList: React.FC<GrammarTopicListProps> = ({
                           </span>
                         </div>
                       </td>
-                      <td className="py-3.5 px-4 min-w-[170px]">
+                      <td className="py-3 px-2.5 xl:px-3.5 min-w-[145px]">
                         <div className="space-y-1">
-                          <div className="flex items-center justify-between text-[11px] font-bold">
+                          <div className="flex items-center justify-between gap-2 whitespace-nowrap text-[11px] font-bold">
                             <span className="text-slate-500">
-                              {missingContentCount === 0 ? "Đủ nội dung cơ bản" : `Thiếu ${missingContentCount} mục`}
+                              {missingContentCount === 0 ? "Đủ nội dung" : `Thiếu ${missingContentCount} mục`}
                             </span>
                               <span className={missingContentCount === 0 ? "text-emerald-600" : "text-amber-600"}>
                                 {stats.exampleCount} ví dụ
@@ -233,7 +233,7 @@ export const GrammarTopicList: React.FC<GrammarTopicListProps> = ({
                           </div>
                         </div>
                       </td>
-                      <td className="py-3.5 px-4 whitespace-nowrap">
+                      <td className="py-3 px-2 xl:px-3 whitespace-nowrap">
                         <span
                           className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[10px] font-bold whitespace-nowrap ${
                             topic.status === "PUBLISHED"
@@ -254,7 +254,7 @@ export const GrammarTopicList: React.FC<GrammarTopicListProps> = ({
                           )}
                         </span>
                       </td>
-                      <td className="py-3.5 px-4 text-center whitespace-nowrap">
+                      <td className="py-3 px-2.5 xl:px-3.5 text-center whitespace-nowrap">
                         <div className="flex items-center justify-center gap-1">
                           <button
                             type="button"

@@ -62,7 +62,7 @@ export const GrammarFilterBar: React.FC<GrammarFilterBarProps> = ({
   onBulkDelete,
 }) => {
   return (
-    <div className="space-y-6">
+    <div className="w-full min-w-0 space-y-5 sm:space-y-6">
       {/* Header Banner - Image 1 Clean Layout */}
       <header className="flex flex-col gap-5 xl:flex-row xl:items-center xl:justify-between">
         <div className="max-w-2xl">
@@ -96,7 +96,7 @@ export const GrammarFilterBar: React.FC<GrammarFilterBarProps> = ({
       </header>
 
       {/* Main Admin Feature Tabs */}
-      <nav aria-label="Các khu vực quản lý ngữ pháp" className="grid min-w-0 grid-cols-1 gap-2 sm:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4">
+      <nav aria-label="Các khu vực quản lý ngữ pháp" className="grid min-w-0 grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-6">
         <button
           type="button"
           onClick={() => setActiveMainTab("topics")}

@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useMemo, useState, useRef } from "react";
+import React, { useEffect, useMemo, useState, useRef } from "react";
 import { ExerciseCardData, SampleQuestion, VocabItem } from "@/app/admin/content/reading/types";
 import {
   ReadingVocabExtractorPanel,
@@ -10,6 +10,8 @@ import {
   enrichInlineParsedVocab,
   normalizeVocabItem,
   autoExtractVocabListForReading,
+  extractReadingVocabCandidates,
+  buildVocabItemFromCandidate,
 } from "@/lib/readingVocabExtractor";
 import { parseAdminReadingFile, normalizeSampleQuestion, normalizeOptions } from "@/lib/api/reading";
 import {
@@ -156,7 +158,21 @@ export interface PartSpec {
   badgeBg: string;
 }
 
-export const PART_SPECIFICATIONS: Record<"part5" | "part6" | "part7" | "grammar", PartSpec> = {
+export type ReadingImportCategory = "all_parts" | "part5" | "part6" | "part7" | "grammar";
+
+export const PART_SPECIFICATIONS: Record<ReadingImportCategory, PartSpec> = {
+  all_parts: {
+    name: "Full Reading (Part 5 · 6 · 7)",
+    englishName: "Tự động tách 3 Part",
+    standardQuestions: 100,
+    range: "Câu 101 – 200",
+    passageType: "Tự động tách thành 3 bài đọc: Part 5 (30), Part 6 (16), Part 7 (54)",
+    focus: "Đầy đủ Ngữ pháp/Từ vựng (P5), Điền đoạn văn (P6) & Đọc hiểu văn bản (P7)",
+    recommendedTime: "75 phút (Full Reading TOEIC)",
+    pointsPerQuestion: "5 điểm / câu",
+    description: "Bộ đề đọc hiểu tổng hợp gồm cả Part 5, Part 6 và Part 7. Hệ thống sẽ tự động tách và lưu thành 3 chuyên đề độc lập chuẩn ETS.",
+    badgeBg: "bg-emerald-50 text-emerald-800 border-emerald-300",
+  },
   part5: {
     name: "Part 5 - Điền câu đơn",
     englishName: "Incomplete Sentences",
@@ -310,6 +326,109 @@ export function getAvailablePartsInSource(source: SampleQuestion[]) {
   return list;
 }
 
+export function buildCleanReadingBaseTitle(rawTitle: string): string {
+  return (
+    rawTitle
+      .replace(/\s*-\s*Part\s*[567].*$/i, "")
+      .replace(/\s*\(BẢN CHI TIẾT.*\)$/i, "")
+      .replace(/\s*-\s*Full Reading.*$/i, "")
+      .replace(/\s*full\s*reading\s*(?:\([^\)]*\))?/gi, "")
+      .replace(/\s*\(\s*200\s*câu\s*\)/gi, "")
+      .replace(/[\s\-_]+$/, "")
+      .trim() || "ETS TOEIC"
+  );
+}
+
+/**
+ * Đảm bảo mỗi câu hỏi (101..200) chưa có từ vựng riêng đều được trích xuất đúng 1-2 từ vựng TOEIC
+ * từ chính nội dung câu hỏi / đáp án / đoạn văn của câu đó theo đúng thứ tự.
+ * Đồng thời loại bỏ mọi từ vựng gán nhầm không hề xuất hiện trong chính câu hỏi đó.
+ */
+function buildQuestionVocabPoolText(q: SampleQuestion): string {
+  const passagesText = Array.isArray(q.passages)
+    ? q.passages.map((p) => p?.text || p?.label || "").join(" ")
+    : "";
+  return [
+    q.question,
+    ...(Array.isArray(q.options) ? q.options : []),
+    q.passageText,
+    passagesText,
+  ]
+    .filter(Boolean)
+    .join(" ");
+}
+
+function doesVocabWordAppearInText(word: string, textPool: string): boolean {
+  const clean = word.trim().toLowerCase();
+  if (!clean || !textPool) return false;
+  const escaped = clean.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const exactRegex = new RegExp(`\\b${escaped}\\b`, "i");
+  if (exactRegex.test(textPool)) return true;
+  if (!clean.includes(" ") && clean.length >= 4) {
+    const stem = clean.endsWith("e") ? clean.slice(0, -1) : clean.endsWith("y") ? `${clean.slice(0, -1)}i` : clean;
+    const stemEscaped = stem.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    const inflectRegex = new RegExp(`\\b${stemEscaped}(?:s|es|ed|d|ing|er|ers|ly|ment|tion|able|ive|ity|ness)?\\b`, "i");
+    return inflectRegex.test(textPool);
+  }
+  return false;
+}
+
+function ensurePerQuestionVocabCoverage(questions: SampleQuestion[]): SampleQuestion[] {
+  return questions.map((q) => {
+    const qTextPool = buildQuestionVocabPoolText(q);
+    const verifiedExisting = (q.vocabList || []).filter((v) =>
+      v?.word?.trim() ? doesVocabWordAppearInText(v.word, qTextPool) : false
+    );
+    if (verifiedExisting.length > 0) {
+      return verifiedExisting.length === (q.vocabList || []).length
+        ? q
+        : { ...q, vocabList: verifiedExisting };
+    }
+    const candidates = extractReadingVocabCandidates({
+      passageText: q.passageText?.trim() || undefined,
+      passages: q.passages,
+      questions: [q],
+      maxCandidates: 2,
+    });
+    if (candidates.length === 0) {
+      return q.vocabList && q.vocabList.length > 0 ? { ...q, vocabList: [] } : q;
+    }
+    return {
+      ...q,
+      vocabList: candidates.map(buildVocabItemFromCandidate),
+    };
+  });
+}
+
+function doesVocabWordAppearInQuestions(
+  word: string,
+  qs: SampleQuestion[],
+  pText?: string
+): boolean {
+  const clean = word.trim().toLowerCase();
+  if (!clean) return false;
+
+  if (pText && doesVocabWordAppearInText(clean, pText)) return true;
+
+  return qs.some((q) => {
+    if ((q.vocabList || []).some((v) => v.word.trim().toLowerCase() === clean)) return true;
+    return doesVocabWordAppearInText(clean, buildQuestionVocabPoolText(q));
+  });
+}
+
+export function resolveDetectedImportCategory(
+  questions: Array<{ questionNum?: string; question?: string; [key: string]: any }>,
+  passageText?: string,
+  title?: string,
+  fileName?: string
+): "all_parts" | "part5" | "part6" | "part7" {
+  const available = getAvailablePartsInSource(questions as SampleQuestion[]);
+  if (available.length >= 2) {
+    return "all_parts";
+  }
+  return detectReadingCategory(questions, passageText, title, fileName);
+}
+
 export interface ReadingBulkImportModalProps {
   isOpen: boolean;
   onClose: () => void;
@@ -326,21 +445,17 @@ export const ReadingBulkImportModal: React.FC<ReadingBulkImportModalProps> = ({
   const [activeTab, setActiveTab] = useState<"paste" | "file">("paste");
   const [isMaximized, setIsMaximized] = useState(false);
   const modalBodyRef = useRef<HTMLDivElement>(null);
+  const fileInputRef = useRef<HTMLInputElement>(null);
 
   // Form Metadata
   const [title, setTitle] = useState("");
-  const [category, setCategory] = useState<"part5" | "part6" | "part7" | "grammar">("part5");
+  const [category, setCategory] = useState<ReadingImportCategory>("part5");
   const [subCategory] = useState<
     "word_types" | "verbs" | "other_grammar" | "by_topic" | "levels" | "text_types"
   >("word_types");
   const [tag, setTag] = useState("");
   const [importStatus, setImportStatus] = useState<"draft" | "published">("draft");
   const [overwriteExisting, setOverwriteExisting] = useState(true);
-
-  // Phát hiện bài đọc trùng lặp thông minh trong hệ thống theo chữ ký bộ đề và part
-  const existingDuplicate = useMemo(() => {
-    return findDuplicateReadingCard(title, category, existingCards);
-  }, [title, category, existingCards]);
 
   // Passage Data (optional for Part 6/7)
   const [passageText, setPassageText] = useState("");
@@ -360,7 +475,7 @@ export const ReadingBulkImportModal: React.FC<ReadingBulkImportModalProps> = ({
 
   // Modal xác nhận chuyển đổi Part
   const [pendingCategoryChange, setPendingCategoryChange] = useState<{
-    target: "part5" | "part6" | "part7" | "grammar";
+    target: ReadingImportCategory;
     matchingCount: number;
   } | null>(null);
 
@@ -388,6 +503,73 @@ export const ReadingBulkImportModal: React.FC<ReadingBulkImportModalProps> = ({
   const [previewPartFilter, setPreviewPartFilter] = useState<
     "all" | "part5" | "part6" | "part7" | "listening"
   >("all");
+
+  // Làm mới toàn bộ form mỗi khi Admin mở hộp thoại Import bài đọc
+  useEffect(() => {
+    if (!isOpen) return;
+    setActiveTab("paste");
+    setIsMaximized(false);
+    setTitle("");
+    setCategory("part5");
+    setTag("");
+    setImportStatus("draft");
+    setOverwriteExisting(true);
+    setPassageText("");
+    setPassageTextVi("");
+    setRawText("");
+    setParsedQuestions([]);
+    setAllLoadedQuestions([]);
+    setCardVocabList([]);
+    setIsUploadingFile(false);
+    setErrorMsg(null);
+    setSuccessMsg(null);
+    setPendingCategoryChange(null);
+    setSplitWarningModal(null);
+    setEditingQuestionIndex(null);
+    setIsAddingQuestion(false);
+    setPreviewSearch("");
+    setPreviewPartFilter("all");
+    if (fileInputRef.current) {
+      fileInputRef.current.value = "";
+    }
+  }, [isOpen]);
+
+  const availablePartsInSource = useMemo(() => {
+    const source = allLoadedQuestions.length > 0 ? allLoadedQuestions : parsedQuestions;
+    return getAvailablePartsInSource(source);
+  }, [allLoadedQuestions, parsedQuestions]);
+
+  // Phát hiện bài đọc trùng lặp thông minh trong hệ thống theo chữ ký bộ đề và part
+  const duplicateCheck = useMemo(() => {
+    if (category === "all_parts" && availablePartsInSource.length >= 2 && title.trim()) {
+      const cleanBase = buildCleanReadingBaseTitle(title);
+      const matches: { partLabel: string; card: ExerciseCardData }[] = [];
+      availablePartsInSource.forEach((p) => {
+        const partTitle =
+          p.key === "part5"
+            ? `${cleanBase} - Part 5 (Câu 101 - 130)`
+            : p.key === "part6"
+              ? `${cleanBase} - Part 6 (Câu 131 - 146)`
+              : `${cleanBase} - Part 7 (Câu 147 - 200)`;
+        const found = findDuplicateReadingCard(partTitle, p.key, existingCards);
+        if (found) {
+          matches.push({ partLabel: p.key.toUpperCase(), card: found });
+        }
+      });
+      return {
+        primary: matches[0]?.card ?? null,
+        allMatches: matches,
+      };
+    }
+    const singleMatch =
+      category === "all_parts" ? null : findDuplicateReadingCard(title, category, existingCards);
+    return {
+      primary: singleMatch,
+      allMatches: singleMatch ? [{ partLabel: category.toUpperCase(), card: singleMatch }] : [],
+    };
+  }, [title, category, existingCards, availablePartsInSource]);
+
+  const existingDuplicate = duplicateCheck.primary;
 
   const parsedVocabCount = useMemo(
     () => cardVocabList.length + parsedQuestions.reduce((sum, q) => sum + (q.vocabList?.length || 0), 0),
@@ -610,14 +792,7 @@ export const ReadingBulkImportModal: React.FC<ReadingBulkImportModalProps> = ({
       return;
     }
 
-    const cleanBaseTitle = title
-      .replace(/\s*-\s*Part\s*[567].*$/i, "")
-      .replace(/\s*\(BẢN CHI TIẾT.*\)$/i, "")
-      .replace(/\s*-\s*Full Reading.*$/i, "")
-      .replace(/\s*full\s*reading\s*(?:\([^\)]*\))?/gi, "")
-      .replace(/\s*\(\s*200\s*câu\s*\)/gi, "")
-      .replace(/[\s\-_]+$/, "")
-      .trim() || "ETS TOEIC";
+    const cleanBaseTitle = buildCleanReadingBaseTitle(title);
 
     const p5Title = `${cleanBaseTitle} - Part 5 (Câu 101 - 130)`;
     const p6Title = `${cleanBaseTitle} - Part 6 (Câu 131 - 146)`;
@@ -741,7 +916,7 @@ export const ReadingBulkImportModal: React.FC<ReadingBulkImportModalProps> = ({
 
 
   // Xử lý khi người dùng đổi dropdown Phần thi (Part) trực tiếp
-  const handleCategoryChange = (newCategory: "part5" | "part6" | "part7" | "grammar") => {
+  const handleCategoryChange = (newCategory: ReadingImportCategory) => {
     if (newCategory === "grammar") {
       setCategory("grammar");
       setErrorMsg(null);
@@ -751,6 +926,18 @@ export const ReadingBulkImportModal: React.FC<ReadingBulkImportModalProps> = ({
     const source = allLoadedQuestions.length > 0 ? allLoadedQuestions : parsedQuestions;
     if (allLoadedQuestions.length === 0 && parsedQuestions.length > 0) {
       setAllLoadedQuestions(parsedQuestions);
+    }
+
+    if (newCategory === "all_parts") {
+      setParsedQuestions(source);
+      setCategory("all_parts");
+      setTitle(buildCleanReadingBaseTitle(title));
+      setCardVocabList(extractVocabsForQuestionSet(source, passageText));
+      setSuccessMsg(
+        `Đã chuyển sang chế độ Tự động tách đa Part (${source.length} câu hỏi). Hệ thống sẽ tự động tách thành các bài đọc riêng biệt khi lưu! ✨`
+      );
+      setErrorMsg(null);
+      return;
     }
 
     const matchingQs = extractQuestionsForPart(source, newCategory);
@@ -783,7 +970,7 @@ export const ReadingBulkImportModal: React.FC<ReadingBulkImportModalProps> = ({
       setCardVocabList([]);
       setCategory(newCategory);
 
-      const cleanBase = title.replace(/\s*-\s*Part\s*[567].*$/i, "").trim() || "ETS TOEIC Reading";
+      const cleanBase = buildCleanReadingBaseTitle(title);
       const newTitle = normalizeReadingCardTitle(cleanBase, newCategory);
       setTitle(newTitle);
 
@@ -796,7 +983,7 @@ export const ReadingBulkImportModal: React.FC<ReadingBulkImportModalProps> = ({
 
   // YÊU CẦU 3: Khi người dùng bấm qua part khác thì hiển thị popup xác nhận
   const handleCategoryDropdownSelect = (
-    newCategory: "part5" | "part6" | "part7" | "grammar"
+    newCategory: ReadingImportCategory
   ) => {
     if (newCategory === category) return;
 
@@ -806,7 +993,10 @@ export const ReadingBulkImportModal: React.FC<ReadingBulkImportModalProps> = ({
       return;
     }
 
-    const matching = newCategory === "grammar" ? source : extractQuestionsForPart(source, newCategory);
+    const matching =
+      newCategory === "grammar" || newCategory === "all_parts"
+        ? source
+        : extractQuestionsForPart(source, newCategory);
     setPendingCategoryChange({
       target: newCategory,
       matchingCount: matching.length,
@@ -821,6 +1011,18 @@ export const ReadingBulkImportModal: React.FC<ReadingBulkImportModalProps> = ({
     const source = allLoadedQuestions.length > 0 ? allLoadedQuestions : parsedQuestions;
     if (target === "grammar") {
       setSuccessMsg("Đã chuyển sang Chuyên đề Ngữ pháp & Từ vựng!");
+      setPendingCategoryChange(null);
+      return;
+    }
+
+    if (target === "all_parts") {
+      setParsedQuestions(source);
+      setTitle(buildCleanReadingBaseTitle(title));
+      setCardVocabList(extractVocabsForQuestionSet(source, passageText));
+      setSuccessMsg(
+        `Đã chuyển sang chế độ Tự động tách đa Part (${source.length} câu hỏi)! ✨`
+      );
+      setErrorMsg(null);
       setPendingCategoryChange(null);
       return;
     }
@@ -853,7 +1055,7 @@ export const ReadingBulkImportModal: React.FC<ReadingBulkImportModalProps> = ({
       setPassageTextVi("");
       setCardVocabList([]);
 
-      const cleanBase = title.replace(/\s*-\s*Part\s*[567].*$/i, "").trim() || "ETS TOEIC Reading";
+      const cleanBase = buildCleanReadingBaseTitle(title);
       const newTitle = normalizeReadingCardTitle(cleanBase, target);
       setTitle(newTitle);
 
@@ -941,7 +1143,77 @@ export const ReadingBulkImportModal: React.FC<ReadingBulkImportModalProps> = ({
     setErrorMsg(null);
   };
 
-  // Lọc câu hỏi hiển thị trong bảng xem trước
+  // Lọc câu hỏi theo Part đang chọn trên thanh tab xem trước
+  const partFilteredQuestions = useMemo(() => {
+    if (previewPartFilter === "all") return parsedQuestions;
+    return parsedQuestions.filter((q) => {
+      const num = parseInt(q.questionNum || "0", 10);
+      if (previewPartFilter === "listening") return num >= 1 && num <= 100;
+      if (previewPartFilter === "part5") return num >= 101 && num <= 130;
+      if (previewPartFilter === "part6") return num >= 131 && num <= 146;
+      if (previewPartFilter === "part7") return num >= 147 && num <= 200;
+      return true;
+    });
+  }, [parsedQuestions, previewPartFilter]);
+
+  // Danh sách từ vựng hiển thị ở khung phía trên đồng bộ theo Part đang chọn (Tất cả / Part 5 / Part 6 / Part 7)
+  const visibleCardVocabs = useMemo(() => {
+    const hasPerQuestionPassages = partFilteredQuestions.some(
+      (q) => Boolean(q.passageText?.trim()) || (Array.isArray(q.passages) && q.passages.length > 0)
+    );
+    const partTextScope =
+      previewPartFilter === "part5" || previewPartFilter === "listening" || hasPerQuestionPassages
+        ? undefined
+        : passageText;
+    const matchedFromCard = cardVocabList.filter((v) =>
+      doesVocabWordAppearInQuestions(v.word, partFilteredQuestions, partTextScope)
+    );
+
+    const seen = new Set<string>();
+    const combined: VocabItem[] = [];
+
+    const pushUnique = (v: VocabItem) => {
+      const k = v?.word?.trim().toLowerCase();
+      if (!k || seen.has(k)) return;
+      seen.add(k);
+      combined.push(v);
+    };
+
+    if (previewPartFilter === "all") {
+      // Liệt kê đầy đủ toàn bộ từ vựng của các câu hỏi theo đúng tuần tự, sau đó mới bổ sung từ vựng chung hợp lệ
+      partFilteredQuestions.forEach((q) => {
+        (q.vocabList || []).forEach(pushUnique);
+      });
+      matchedFromCard.forEach(pushUnique);
+    } else {
+      partFilteredQuestions.forEach((q) => {
+        (q.vocabList || []).forEach(pushUnique);
+      });
+      matchedFromCard.forEach(pushUnique);
+    }
+
+    return combined;
+  }, [previewPartFilter, cardVocabList, partFilteredQuestions, passageText]);
+
+  const activeTabQuestionVocabCount = useMemo(
+    () => partFilteredQuestions.reduce((sum, q) => sum + (q.vocabList?.length || 0), 0),
+    [partFilteredQuestions]
+  );
+
+  const activeTabTotalVocabCount = useMemo(() => {
+    const unique = new Set<string>();
+    visibleCardVocabs.forEach((v) => {
+      if (v.word?.trim()) unique.add(v.word.trim().toLowerCase());
+    });
+    partFilteredQuestions.forEach((q) => {
+      (q.vocabList || []).forEach((v) => {
+        if (v.word?.trim()) unique.add(v.word.trim().toLowerCase());
+      });
+    });
+    return unique.size;
+  }, [visibleCardVocabs, partFilteredQuestions]);
+
+  // Lọc câu hỏi hiển thị trong bảng xem trước (theo Part + Từ khóa tìm kiếm)
   const filteredParsedQuestions = useMemo(() => {
     return parsedQuestions
       .map((q, originalIndex) => ({ q, originalIndex }))
@@ -976,8 +1248,12 @@ export const ReadingBulkImportModal: React.FC<ReadingBulkImportModalProps> = ({
 
   const handleApplyExtractedVocab = (entries: AppliedVocabEntry[]) => {
     if (entries.length === 0) return;
-    const cardEntries = entries.filter((e) => e.targetQuestionIndex === null || parsedQuestions.length === 0);
-    const qEntries = entries.filter((e) => e.targetQuestionIndex !== null && parsedQuestions.length > 0);
+    const cardEntries = entries.filter(
+      (e) => (e.targetQuestionIndex === null && !e.targetQuestionNum) || parsedQuestions.length === 0
+    );
+    const qEntries = entries.filter(
+      (e) => (e.targetQuestionIndex !== null || !!e.targetQuestionNum) && parsedQuestions.length > 0
+    );
 
     if (cardEntries.length > 0) {
       setCardVocabList((prev) => {
@@ -997,8 +1273,17 @@ export const ReadingBulkImportModal: React.FC<ReadingBulkImportModalProps> = ({
     if (qEntries.length > 0) {
       setParsedQuestions((prev) => {
         const copy = prev.map((q) => ({ ...q, vocabList: [...(q.vocabList || [])] }));
-        qEntries.forEach(({ item, targetQuestionIndex }) => {
-          const idx = Math.min(Math.max(0, targetQuestionIndex ?? 0), copy.length - 1);
+        qEntries.forEach(({ item, targetQuestionIndex, targetQuestionNum }) => {
+          let idx = -1;
+          if (targetQuestionNum) {
+            idx = copy.findIndex(
+              (q) => String(q.questionNum || "").trim() === String(targetQuestionNum).trim()
+            );
+          }
+          if (idx < 0 && targetQuestionIndex !== null) {
+            idx = Math.min(Math.max(0, targetQuestionIndex), copy.length - 1);
+          }
+          if (idx < 0 || idx >= copy.length) return;
           const seen = new Set((copy[idx].vocabList || []).map((v) => v.word.trim().toLowerCase()));
           const k = item.word.trim().toLowerCase();
           if (k && !seen.has(k)) {
@@ -1010,8 +1295,26 @@ export const ReadingBulkImportModal: React.FC<ReadingBulkImportModalProps> = ({
     }
   };
 
-  const handleRemoveCardVocab = (idx: number) => {
-    setCardVocabList((prev) => prev.filter((_, i) => i !== idx));
+  const handleRemoveCardVocab = (wordToRemove: string) => {
+    const key = wordToRemove.trim().toLowerCase();
+    setCardVocabList((prev) => prev.filter((v) => v.word.trim().toLowerCase() !== key));
+    setParsedQuestions((prev) =>
+      prev.map((q) => {
+        if (previewPartFilter !== "all") {
+          const num = parseInt(q.questionNum || "0", 10);
+          const inActivePart =
+            (previewPartFilter === "listening" && num >= 1 && num <= 100) ||
+            (previewPartFilter === "part5" && num >= 101 && num <= 130) ||
+            (previewPartFilter === "part6" && num >= 131 && num <= 146) ||
+            (previewPartFilter === "part7" && num >= 147 && num <= 200);
+          if (!inActivePart) return q;
+        }
+        return {
+          ...q,
+          vocabList: (q.vocabList || []).filter((v) => v.word.trim().toLowerCase() !== key),
+        };
+      })
+    );
   };
 
   const handleRemoveQuestionVocab = (qIdx: number, vIdx: number) => {
@@ -1375,11 +1678,14 @@ Từ vựng: consecutive (adj): liên tiếp, infrastructure (n): cơ sở hạ 
     }
 
     // Tự động nhận diện Part chính xác từ dữ liệu dán vào
-    const detectedPart = detectReadingCategory(questions, extPassage, extTitle, "");
+    const detectedPart = resolveDetectedImportCategory(questions, extPassage, extTitle, "");
     setCategory(detectedPart);
 
     const baseTitle = extTitle || title || "ETS TOEIC Reading";
-    const finalTitle = normalizeReadingCardTitle(baseTitle, detectedPart, questions.length);
+    const finalTitle =
+      detectedPart === "all_parts"
+        ? buildCleanReadingBaseTitle(baseTitle)
+        : normalizeReadingCardTitle(baseTitle, detectedPart, questions.length);
     setTitle(finalTitle);
 
     if (extTag) setTag(extTag);
@@ -1407,14 +1713,16 @@ Từ vựng: consecutive (adj): liên tiếp, infrastructure (n): cơ sở hạ 
       });
     }
 
+    const enrichedQuestions = ensurePerQuestionVocabCoverage(questions);
     setCardVocabList(initialVocabs);
-    setAllLoadedQuestions(questions);
-    setParsedQuestions(questions);
+    setAllLoadedQuestions(enrichedQuestions);
+    setParsedQuestions(enrichedQuestions);
+    setPreviewPartFilter("all");
 
     const effectiveVocabCount = Math.max(totalVocabCount, initialVocabs.length);
     const hasExtPassage = !!extPassage || !!passageText.trim();
-    if ((category === "part6" || category === "part7") && !hasExtPassage) {
-      setErrorMsg(`⚠️ Cảnh báo sai định dạng: Bạn đang chọn chuyên đề ${category.toUpperCase()}, nhưng nội dung dán vào không có Đoạn văn/Bài đọc (Passage). Bài đọc ${category.toUpperCase()} bắt buộc phải có đoạn văn/bài đọc đi kèm!`);
+    if ((detectedPart === "part6" || detectedPart === "part7") && !hasExtPassage) {
+      setErrorMsg(`⚠️ Cảnh báo sai định dạng: Bạn đang chọn chuyên đề ${detectedPart.toUpperCase()}, nhưng nội dung dán vào không có Đoạn văn/Bài đọc (Passage). Bài đọc ${detectedPart.toUpperCase()} bắt buộc phải có đoạn văn/bài đọc đi kèm!`);
     } else {
       setSuccessMsg(`Bóc tách thành công ${questions.length} câu hỏi và ${effectiveVocabCount} từ vựng! ✨`);
     }
@@ -1434,22 +1742,32 @@ Từ vựng: consecutive (adj): liên tiếp, infrastructure (n): cơ sở hạ 
       if (lowerName.endsWith(".xlsx") || lowerName.endsWith(".xls")) {
         const parsedCard = await parseAdminReadingFile(file);
         const loadedQs = parsedCard.sampleQuestions || [];
-        const detected = detectReadingCategory(
+        const detected = resolveDetectedImportCategory(
           loadedQs,
           parsedCard.passageText || "",
           parsedCard.title,
           file.name
         );
-        const finalCat = parsedCard.category && parsedCard.category !== "part5" ? parsedCard.category : detected;
+        const finalCat: ReadingImportCategory =
+          detected === "all_parts"
+            ? "all_parts"
+            : parsedCard.category && parsedCard.category !== "part5"
+              ? parsedCard.category
+              : detected;
         setCategory(finalCat);
-        const cleanTitle = normalizeReadingCardTitle(parsedCard.title, finalCat, loadedQs.length);
+        const cleanTitle =
+          finalCat === "all_parts"
+            ? buildCleanReadingBaseTitle(parsedCard.title || file.name)
+            : normalizeReadingCardTitle(parsedCard.title, finalCat, loadedQs.length);
         setTitle(cleanTitle);
         if (parsedCard.tag) setTag(parsedCard.tag);
         setPassageText(parsedCard.passageText || "");
         setPassageTextVi(parsedCard.passageTextVi || "");
+        const enrichedQs = ensurePerQuestionVocabCoverage(loadedQs);
         setCardVocabList(parsedCard.vocabList || []);
-        setAllLoadedQuestions(loadedQs);
-        setParsedQuestions(loadedQs);
+        setAllLoadedQuestions(enrichedQs);
+        setParsedQuestions(enrichedQs);
+        setPreviewPartFilter("all");
         setSuccessMsg(`Đã nạp file Excel "${file.name}" gồm ${loadedQs.length} câu hỏi thuộc ${PART_SPECIFICATIONS[finalCat]?.name || finalCat.toUpperCase()}! ✨`);
         return;
       }
@@ -1528,50 +1846,64 @@ Từ vựng: consecutive (adj): liên tiếp, infrastructure (n): cơ sở hạ 
           );
 
           // Tự động nhận diện Part chính xác cho file JSON
-          const detected = detectReadingCategory(mappedQs, cardPassage, cardTitle, file.name);
-          const finalCat = cardCategory && cardCategory !== "part5" ? cardCategory : detected;
+          const detected = resolveDetectedImportCategory(mappedQs, cardPassage, cardTitle, file.name);
+          const finalCat: ReadingImportCategory =
+            detected === "all_parts"
+              ? "all_parts"
+              : cardCategory && cardCategory !== "part5"
+                ? cardCategory
+                : detected;
           setCategory(finalCat);
 
-          const cleanInitialTitle = normalizeReadingCardTitle(cardTitle, finalCat, mappedQs.length);
+          const cleanInitialTitle =
+            finalCat === "all_parts"
+              ? buildCleanReadingBaseTitle(cardTitle || file.name)
+              : normalizeReadingCardTitle(cardTitle, finalCat, mappedQs.length);
           if (cleanInitialTitle) setTitle(cleanInitialTitle);
           if (cardTag) setTag(cardTag);
           if (cardPassage) setPassageText(cardPassage);
           if (cardPassageVi) setPassageTextVi(cardPassageVi);
 
+          const enrichedMappedQs = ensurePerQuestionVocabCoverage(mappedQs);
+
           // Xử lý từ vựng cấp bài đọc:
-          // 1. Dùng cardVocabs nếu file có sẵn
-          // 2. Nếu file không có từ vựng ở cấp bài, tổng hợp từ tất cả câu hỏi mappedQs
-          // 3. Nếu vẫn không có, tự động bóc tách 40 từ vựng cốt lõi TOEIC
-          let finalCardVocabs: VocabItem[] = [];
+          // 1. Chỉ giữ lại cardVocabs thực sự xuất hiện trong câu hỏi/đoạn văn
+          // 2. Tổng hợp đầy đủ toàn bộ từ vựng hợp lệ từ các câu hỏi enrichedMappedQs theo đúng tuần tự
+          // 3. Nếu vẫn trống, tự động bóc tách từ vựng cốt lõi TOEIC từ nội dung bài
+          const mergedVocabs: VocabItem[] = [];
+          const seenVocabKeys = new Set<string>();
+          const pushVerifiedVocab = (v: VocabItem) => {
+            const k = v?.word?.trim().toLowerCase();
+            if (!k || seenVocabKeys.has(k)) return;
+            seenVocabKeys.add(k);
+            mergedVocabs.push(v);
+          };
+
+          enrichedMappedQs.forEach((q) => {
+            (q.vocabList || []).forEach(pushVerifiedVocab);
+          });
+
           if (cardVocabs.length > 0) {
-            finalCardVocabs = cardVocabs.map(normalizeVocabItem).filter(Boolean) as VocabItem[];
-          }
-
-          if (finalCardVocabs.length === 0) {
-            const seen = new Set<string>();
-            mappedQs.forEach((q) => {
-              (q.vocabList || []).forEach((v) => {
-                const k = v.word.trim().toLowerCase();
-                if (!seen.has(k)) {
-                  seen.add(k);
-                  finalCardVocabs.push(v);
-                }
-              });
+            (cardVocabs.map(normalizeVocabItem).filter(Boolean) as VocabItem[]).forEach((v) => {
+              if (doesVocabWordAppearInQuestions(v.word, enrichedMappedQs, cardPassage)) {
+                pushVerifiedVocab(v);
+              }
             });
           }
 
-          if (finalCardVocabs.length === 0 && mappedQs.length > 0) {
-            finalCardVocabs = autoExtractVocabListForReading({
+          if (mergedVocabs.length === 0 && enrichedMappedQs.length > 0) {
+            autoExtractVocabListForReading({
               passageText: cardPassage,
-              questions: mappedQs,
+              questions: enrichedMappedQs,
               maxCandidates: 40,
-            });
+            }).forEach(pushVerifiedVocab);
           }
 
-          setCardVocabList(finalCardVocabs);
-          setAllLoadedQuestions(mappedQs);
-          setParsedQuestions(mappedQs);
-          setSuccessMsg(`Đã nạp chuyên đề "${cardTitle || file.name}" (${PART_SPECIFICATIONS[finalCat]?.name || finalCat.toUpperCase()}) với ${mappedQs.length} câu hỏi và ${finalCardVocabs.length} từ vựng trọng tâm! 🎉`);
+          setCardVocabList(mergedVocabs);
+          setAllLoadedQuestions(enrichedMappedQs);
+          setParsedQuestions(enrichedMappedQs);
+          setPreviewPartFilter("all");
+          setSuccessMsg(`Đã nạp chuyên đề "${cardTitle || file.name}" (${PART_SPECIFICATIONS[finalCat]?.name || finalCat.toUpperCase()}) với ${mappedQs.length} câu hỏi và ${mergedVocabs.length} từ vựng trọng tâm! 🎉`);
         } catch {
           setErrorMsg("File JSON không hợp lệ hoặc sai cấu trúc!");
         }
@@ -1628,15 +1960,20 @@ Từ vựng: consecutive (adj): liên tiếp, infrastructure (n): cơ sở hạ 
             });
 
             if (csvQuestions.length > 0) {
-              const detected = detectReadingCategory(csvQuestions, csvPassage, file.name, file.name);
+              const detected = resolveDetectedImportCategory(csvQuestions, csvPassage, file.name, file.name);
               setCategory(detected);
-              const cleanTitle = normalizeReadingCardTitle(file.name.replace(/\.csv$/i, ""), detected, csvQuestions.length);
+              const cleanTitle =
+                detected === "all_parts"
+                  ? buildCleanReadingBaseTitle(file.name.replace(/\.csv$/i, ""))
+                  : normalizeReadingCardTitle(file.name.replace(/\.csv$/i, ""), detected, csvQuestions.length);
               setTitle(cleanTitle);
               if (csvPassage) setPassageText(csvPassage);
               if (csvPassageVi) setPassageTextVi(csvPassageVi);
+              const enrichedCsvQs = ensurePerQuestionVocabCoverage(csvQuestions);
               setCardVocabList([]);
-              setAllLoadedQuestions(csvQuestions);
-              setParsedQuestions(csvQuestions);
+              setAllLoadedQuestions(enrichedCsvQs);
+              setParsedQuestions(enrichedCsvQs);
+              setPreviewPartFilter("all");
               setSuccessMsg(`Đã nạp ${csvQuestions.length} câu hỏi thuộc ${PART_SPECIFICATIONS[detected]?.name || detected.toUpperCase()} từ file CSV "${file.name}"! 🎉`);
               return;
             }
@@ -1782,13 +2119,15 @@ Từ vựng: consecutive (adj): liên tiếp, infrastructure (n): cơ sở hạ 
       ? existingDuplicate.id
       : `reading-import-${Date.now().toString().slice(-6)}`;
 
+    const singleCategory: "part5" | "part6" | "part7" | "grammar" =
+      category === "all_parts" ? "part7" : category;
     const rawTitle = title.trim() || `Chuyên đề Reading TOEIC ${parsedQuestions.length} câu`;
-    const finalTitle = normalizeReadingCardTitle(rawTitle, category, parsedQuestions.length);
+    const finalTitle = normalizeReadingCardTitle(rawTitle, singleCategory, parsedQuestions.length);
 
     const finalCard: ExerciseCardData = {
       id: finalId,
       title: finalTitle,
-      category,
+      category: singleCategory,
       subCategory,
       tag: tag.trim() || "Chuyên đề tổng hợp",
       status: importStatus,
@@ -1803,7 +2142,7 @@ Từ vựng: consecutive (adj): liên tiếp, infrastructure (n): cơ sở hạ 
       passageTextVi: passageTextVi.trim() || undefined,
       vocabList: finalVocabs.length > 0 ? finalVocabs : undefined,
       theory: {
-        summary: `Chuyên đề ${category.toUpperCase()} gồm ${parsedQuestions.length} câu hỏi chọn lọc có đáp án và giải thích chi tiết.`,
+        summary: `Chuyên đề ${singleCategory.toUpperCase()} gồm ${parsedQuestions.length} câu hỏi chọn lọc có đáp án và giải thích chi tiết.`,
         rules: ["Nắm chắc dấu hiệu nhận biết ngữ pháp và từ vựng trọng tâm.", "Đọc kỹ đề và loại trừ phương án sai."],
         example: parsedQuestions[0]?.question || "Example sentence for reading practice.",
       },
@@ -1884,9 +2223,14 @@ Từ vựng: consecutive (adj): liên tiếp, infrastructure (n): cơ sở hạ 
               <label className="block text-xs font-bold text-slate-700 mb-1">Phần thi (Part)</label>
               <select
                 value={category}
-                onChange={(e) => handleCategoryDropdownSelect(e.target.value as "part5" | "part6" | "part7" | "grammar")}
+                onChange={(e) => handleCategoryDropdownSelect(e.target.value as ReadingImportCategory)}
                 className="w-full h-10 px-3 rounded-xl border border-slate-200 bg-white text-sm font-semibold text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600 cursor-pointer"
               >
+                {(isMultiPartDataset || category === "all_parts") && (
+                  <option value="all_parts">
+                    Tự động tách cả {availablePartsInSource.length} Part ({availablePartsInSource.map((p) => p.key.toUpperCase()).join(" · ")})
+                  </option>
+                )}
                 <option value="part5">Part 5 - Câu đơn (Incomplete Sentences)</option>
                 <option value="part6">Part 6 - Điền đoạn văn (Text Completion)</option>
                 <option value="part7">Part 7 - Đọc hiểu đoạn văn (Reading Comprehension)</option>
@@ -1943,6 +2287,10 @@ Từ vựng: consecutive (adj): liên tiếp, infrastructure (n): cơ sở hạ 
           {/* BẢNG THÔNG SỐ CHUẨN ETS CỦA PART ĐANG CHỌN */}
           {PART_SPECIFICATIONS[category] && (() => {
             const spec = PART_SPECIFICATIONS[category];
+            const isAllPartsMode = category === "all_parts";
+            const partsBreakdown = availablePartsInSource
+              .map((p) => `${p.key.replace("part", "Part ")}: ${p.count} câu`)
+              .join(" · ");
             const isMatch = parsedQuestions.length === spec.standardQuestions;
             const hasData = parsedQuestions.length > 0;
             return (
@@ -1964,6 +2312,11 @@ Từ vựng: consecutive (adj): liên tiếp, infrastructure (n): cơ sở hạ 
                         <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold bg-emerald-50 text-emerald-700 border border-emerald-200 shadow-2xs">
                           <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" />
                           Khớp 100% chuẩn ETS ({parsedQuestions.length}/{spec.standardQuestions} câu)
+                        </span>
+                      ) : isAllPartsMode ? (
+                        <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold bg-blue-50 text-blue-800 border border-blue-200 shadow-2xs">
+                          <Layers className="w-3.5 h-3.5 text-blue-600" />
+                          Đang nạp {parsedQuestions.length} câu ({partsBreakdown})
                         </span>
                       ) : (
                         <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold bg-amber-50 text-amber-800 border border-amber-200 shadow-2xs">
@@ -1990,7 +2343,10 @@ Từ vựng: consecutive (adj): liên tiếp, infrastructure (n): cơ sở hạ 
                       <Target className="w-3.5 h-3.5 text-blue-600" /> Số lượng câu hỏi
                     </span>
                     <span className="font-bold text-slate-900 mt-1 text-sm">
-                      {spec.standardQuestions} câu <span className="text-xs font-normal text-slate-500">({spec.range})</span>
+                      {isAllPartsMode && hasData ? parsedQuestions.length : spec.standardQuestions} câu{" "}
+                      <span className="text-xs font-normal text-slate-500">
+                        ({isAllPartsMode && partsBreakdown ? partsBreakdown : spec.range})
+                      </span>
                     </span>
                   </div>
                   <div className="p-3 rounded-xl bg-slate-50 border border-slate-100 flex flex-col justify-between">
@@ -2050,12 +2406,23 @@ Từ vựng: consecutive (adj): liên tiếp, infrastructure (n): cơ sở hạ 
                         {existingDuplicate.status === "published" ? "🟢 ĐÃ PHÁT HÀNH" : "🟡 BẢN NHÁP"}
                       </span>
                     </div>
-                    <p className="mt-1 font-bold text-blue-700 text-xs">
-                      &quot;{existingDuplicate.title}&quot;{" "}
-                      <span className="font-normal text-slate-600">
-                        ({existingDuplicate.totalQuestions} câu • {existingDuplicate.category.toUpperCase()} • Mã: <code className="bg-white/80 px-1 py-0.5 rounded font-mono text-[11px]">{existingDuplicate.id}</code>)
-                      </span>
-                    </p>
+                    {duplicateCheck.allMatches.length > 1 ? (
+                      <p className="mt-1 font-bold text-blue-700 text-xs">
+                        Đã phát hiện {duplicateCheck.allMatches.length} phần thi trùng lặp:{" "}
+                        <span className="font-semibold text-slate-700">
+                          {duplicateCheck.allMatches
+                            .map((m) => `${m.partLabel} ("${m.card.title}")`)
+                            .join(" • ")}
+                        </span>
+                      </p>
+                    ) : (
+                      <p className="mt-1 font-bold text-blue-700 text-xs">
+                        &quot;{existingDuplicate.title}&quot;{" "}
+                        <span className="font-normal text-slate-600">
+                          ({existingDuplicate.totalQuestions} câu • {existingDuplicate.category.toUpperCase()} • Mã: <code className="bg-white/80 px-1 py-0.5 rounded font-mono text-[11px]">{existingDuplicate.id}</code>)
+                        </span>
+                      </p>
+                    )}
                     <p className="text-[11.5px] text-slate-600 mt-1 leading-relaxed">
                       {overwriteExisting
                         ? "Khi chấp nhận thay thế, toàn bộ câu hỏi và nội dung của bài đọc cũ sẽ được làm mới hoàn toàn. Học viên sẽ được học theo bộ câu hỏi mới sau khi phát hành."
@@ -2239,6 +2606,7 @@ Từ vựng: consecutive (adj): liên tiếp, infrastructure (n): cơ sở hạ 
                   <FileSpreadsheet className="w-4 h-4" />
                   <span>Chọn file từ máy tính</span>
                   <input
+                    ref={fileInputRef}
                     type="file"
                     accept=".xlsx,.xls,.csv,.json,.txt"
                     onChange={handleFileUpload}
@@ -2358,9 +2726,11 @@ Từ vựng: consecutive (adj): liên tiếp, infrastructure (n): cơ sở hạ 
           {/* Vocabulary Extractor Panel */}
           {parsedQuestions.length > 0 && (
             <ReadingVocabExtractorPanel
-              passageText={passageText}
-              questions={parsedQuestions}
+              passageText={previewPartFilter === "part5" ? "" : passageText}
+              questions={partFilteredQuestions}
               existingWords={existingVocabWords}
+              allowCardLevelTarget={true}
+              defaultTargetQuestionIndex={null}
               onApplyVocab={handleApplyExtractedVocab}
             />
           )}
@@ -2521,12 +2891,15 @@ Từ vựng: consecutive (adj): liên tiếp, infrastructure (n): cơ sở hạ 
               <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
                 <div className="flex flex-wrap items-center gap-2">
                   <h3 className="text-sm font-bold text-slate-900">
-                    Bảng xem trước câu hỏi đã nhận diện ({parsedQuestions.length} câu)
+                    Bảng xem trước câu hỏi đã nhận diện ({partFilteredQuestions.length} câu)
                   </h3>
-                  <span className="text-[10px] font-extrabold bg-blue-100 text-blue-800 px-2 py-0.5 rounded-full">
-                    {parsedVocabCount} từ vựng
+                  <span
+                    className="text-[10px] font-extrabold bg-blue-100 text-blue-800 px-2.5 py-0.5 rounded-full"
+                    title="Tổng số từ vựng hiển thị ở khung tổng hợp và gắn trong từng câu hỏi của phần đang chọn"
+                  >
+                    {activeTabTotalVocabCount} từ vựng ({visibleCardVocabs.length} tổng hợp · {activeTabQuestionVocabCount} theo câu)
                   </span>
-                  {(passageText || parsedQuestions[0]?.passageText) && (
+                  {(passageText || partFilteredQuestions[0]?.passageText) && previewPartFilter !== "part5" && (
                     <span className="text-[10px] font-extrabold bg-purple-100 text-purple-800 px-2 py-0.5 rounded-full">
                       Có đoạn văn đọc hiểu
                     </span>
@@ -2649,14 +3022,23 @@ Từ vựng: consecutive (adj): liên tiếp, infrastructure (n): cơ sở hạ 
                 </div>
               </div>
 
-              {/* Từ vựng chung toàn bài */}
-              {cardVocabList.length > 0 && (
+              {/* Từ vựng chung / Từ vựng trọng tâm theo Part đang chọn */}
+              {visibleCardVocabs.length > 0 && (
                 <div className="p-3 rounded-2xl bg-indigo-50/60 border border-indigo-200 space-y-2">
-                  <div className="text-[11px] font-bold text-indigo-900">
-                    Từ vựng chung toàn bài ({cardVocabList.length} từ)
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="text-[11px] font-bold text-indigo-900">
+                      {previewPartFilter === "all"
+                        ? `Toàn bộ từ vựng cần học (${visibleCardVocabs.length} từ)`
+                        : `Từ vựng trọng tâm ${previewPartFilter === "listening" ? "Listening" : previewPartFilter.toUpperCase()} (${visibleCardVocabs.length} từ)`}
+                    </span>
+                    <span className="text-[10px] text-indigo-700/80 font-medium">
+                      {previewPartFilter === "all"
+                        ? "Hiển thị đầy đủ toàn bộ từ vựng tương ứng với từng câu bên dưới."
+                        : `Đang lọc riêng các từ xuất hiện trong ${previewPartFilter.toUpperCase()}.`}
+                    </span>
                   </div>
-                  <div className="flex flex-wrap gap-1.5">
-                    {cardVocabList.map((v, vIdx) => (
+                  <div className="flex flex-wrap gap-1.5 max-h-80 overflow-y-auto pr-1">
+                    {visibleCardVocabs.map((v, vIdx) => (
                       <div
                         key={`${v.word}-${vIdx}`}
                         className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl bg-white border border-indigo-200 text-[11px] shadow-2xs"
@@ -2675,7 +3057,7 @@ Từ vựng: consecutive (adj): liên tiếp, infrastructure (n): cơ sở hạ 
                         </button>
                         <button
                           type="button"
-                          onClick={() => handleRemoveCardVocab(vIdx)}
+                          onClick={() => handleRemoveCardVocab(v.word)}
                           className="text-slate-400 hover:text-rose-600 cursor-pointer"
                           title="Xóa từ này"
                         >

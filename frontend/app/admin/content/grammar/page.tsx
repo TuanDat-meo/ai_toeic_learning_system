@@ -509,7 +509,7 @@ export default function AdminGrammarPage() {
   };
 
   return (
-    <div className="space-y-6">
+    <div className="w-full min-w-0 space-y-6">
       {actionError ? (
         <div role="alert" className="fixed right-5 top-5 z-[70] max-w-lg rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-800 shadow-lg">
           {actionError}

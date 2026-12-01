@@ -15,12 +15,12 @@ export function AdminShell({ children }: { children: ReactNode }) {
   }, []);
 
   return (
-    <div className="min-h-screen bg-[#f8fafc]">
+    <div className="min-h-screen w-full overflow-x-clip bg-[#f8fafc]">
       <AdminHeader onMenuClick={() => setSidebarOpen(true)} />
-      <div className="flex min-h-[calc(100vh-4rem)] md:min-h-[calc(100vh-76px)]">
+      <div className="flex min-h-[calc(100vh-4rem)] w-full min-w-0 md:min-h-[calc(100vh-76px)]">
         <AdminSidebar isOpen={sidebarOpen} onClose={() => setSidebarOpen(false)} />
-        <main className="min-w-0 flex-1 p-3.5 sm:p-5 lg:p-6 2xl:p-8 md:ml-72 2xl:ml-80">
-          <div className="w-full max-w-[1700px] mx-auto">
+        <main className="min-w-0 flex-1 overflow-x-clip p-3.5 sm:p-5 lg:p-6 xl:p-7 2xl:p-8 lg:ml-64 xl:ml-72">
+          <div className="w-full min-w-0">
             {children}
           </div>
         </main>

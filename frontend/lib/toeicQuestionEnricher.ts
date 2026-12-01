@@ -1,4 +1,5 @@
 import { PracticeQuestion, VocabListItem, normalizeToeicPart } from "@/app/admin/content/mock-tests/types";
+import { CURATED_TOEIC_VOCAB } from "@/lib/toeicVocabDetailEnricher";
 
 /**
  * Ngân hàng từ điển mẫu câu và cụm từ TOEIC thông dụng
@@ -429,47 +430,73 @@ function translateActionPhrase(phrase: string): string {
   return phrase;
 }
 
+function wordMatchesQuestionText(word: string, combinedText: string): boolean {
+  const clean = word.trim().toLowerCase();
+  if (!clean || !combinedText) return false;
+  const escaped = clean.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  if (new RegExp(`\\b${escaped}\\b`, "i").test(combinedText)) return true;
+  if (!clean.includes(" ") && clean.length >= 4) {
+    const stem = clean.endsWith("e") ? clean.slice(0, -1) : clean.endsWith("y") ? `${clean.slice(0, -1)}i` : clean;
+    const stemEscaped = stem.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    return new RegExp(`\\b${stemEscaped}(?:s|es|ed|d|ing|er|ers|ly|ment|tion|able|ive|ity|ness)?\\b`, "i").test(combinedText);
+  }
+  return false;
+}
+
 /**
- * Trích xuất hoặc làm giàu danh sách từ vựng cho câu hỏi
+ * Trích xuất hoặc làm giàu danh sách từ vựng cho câu hỏi dựa trên chính nội dung của câu hỏi đó
  */
 export function getEnrichedVocabList(q: PracticeQuestion): VocabListItem[] {
-  if (q.vocabList && Array.isArray(q.vocabList) && q.vocabList.length >= 2) {
-    return q.vocabList;
-  }
-
-  // Quét từ vựng cốt lõi từ câu hỏi và các phương án
   const combinedText = [
     q.questionText || "",
     ...Object.values(q.options || {}),
     q.passage || "",
-  ].join(" ").toLowerCase();
+    q.transcript || "",
+  ].join(" ");
 
-  const found: VocabListItem[] = [];
-  const words = Object.keys(TOEIC_VOCAB_DICT);
+  const hasText = combinedText.trim().length > 15;
+  const qPart = normalizeToeicPart(q.part);
+  const existing = Array.isArray(q.vocabList) ? q.vocabList : [];
 
-  for (const w of words) {
-    const regex = new RegExp(`\\b${w}\\b`, "i");
-    if (regex.test(combinedText)) {
+  // Chỉ giữ lại các từ thực sự xuất hiện trong nội dung câu hỏi (trừ Part 1 câu ảnh không có script text)
+  const verifiedExisting =
+    hasText && qPart !== "Part 1"
+      ? existing.filter((v) => v?.word?.trim() && wordMatchesQuestionText(v.word, combinedText))
+      : existing;
+
+  if (verifiedExisting.length >= 2) {
+    return verifiedExisting.slice(0, 4);
+  }
+
+  const found: VocabListItem[] = [...verifiedExisting];
+  const seen = new Set(found.map((v) => v.word.trim().toLowerCase()));
+
+  for (const w of Object.keys(TOEIC_VOCAB_DICT)) {
+    if (seen.has(w.toLowerCase())) continue;
+    if (wordMatchesQuestionText(w, combinedText)) {
+      seen.add(w.toLowerCase());
       found.push(TOEIC_VOCAB_DICT[w]);
-      if (found.length >= 4) break;
+      if (found.length >= 3) break;
     }
   }
 
-  // Nếu tìm được < 2 từ, bổ sung các từ vựng tiêu biểu cho Part này
-  const qPart = normalizeToeicPart(q.part);
-  if (found.length < 2) {
-    if (qPart === "Part 1") {
-      if (!found.some(v => v.word === "adjust")) found.push(TOEIC_VOCAB_DICT["adjust"]);
-      if (!found.some(v => v.word === "vehicle")) found.push(TOEIC_VOCAB_DICT["vehicle"]);
-      if (!found.some(v => v.word === "unload")) found.push(TOEIC_VOCAB_DICT["unload"]);
-    } else if (qPart === "Part 2" || qPart === "Part 3" || qPart === "Part 4") {
-      if (!found.some(v => v.word === "projector")) found.push(TOEIC_VOCAB_DICT["projector"]);
-      if (!found.some(v => v.word === "available")) found.push(TOEIC_VOCAB_DICT["available"]);
-      if (!found.some(v => v.word === "schedule")) found.push(TOEIC_VOCAB_DICT["schedule"]);
-    } else {
-      if (!found.some(v => v.word === "regional")) found.push(TOEIC_VOCAB_DICT["regional"]);
-      if (!found.some(v => v.word === "equipment")) found.push(TOEIC_VOCAB_DICT["equipment"]);
-      if (!found.some(v => v.word === "contract")) found.push(TOEIC_VOCAB_DICT["contract"]);
+  if (found.length < 3) {
+    for (const [k, entry] of Object.entries(CURATED_TOEIC_VOCAB)) {
+      const w = (entry.word || k).trim();
+      const lower = w.toLowerCase();
+      if (!w || seen.has(lower)) continue;
+      if (wordMatchesQuestionText(w, combinedText) && entry.meaning) {
+        seen.add(lower);
+        found.push({
+          word: w,
+          pos: entry.pos || "n.",
+          ipa: entry.ipa || "",
+          meaning: entry.meaning,
+          cefrLevel: (entry.level as VocabListItem["cefrLevel"]) || "B1",
+          example: entry.example || { en: "", vi: "" },
+        });
+        if (found.length >= 3) break;
+      }
     }
   }
 

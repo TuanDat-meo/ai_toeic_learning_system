@@ -395,7 +395,7 @@ export default function AdminMockTestsPage() {
   };
 
   return (
-    <div className="p-6 max-w-7xl mx-auto space-y-6">
+    <div className="w-full min-w-0 space-y-6">
       {toastMessage && <div role="status" className="fixed right-6 top-6 z-[100] rounded-xl bg-slate-900 px-4 py-3 text-sm font-semibold text-white shadow-lg">{toastMessage}</div>}
       {/* Header and Filter Toolbar */}
       <MockTestHeader
