@@ -45,31 +45,51 @@ public class ReadingService {
     }
 
     private List<ReadingExerciseCard> listCards(String category, UUID userId, boolean includeDrafts) {
-        String sql = """
-                SELECT r.id, r.title, r.category, r.sub_category, r.subtitle, r.tag, r.status,
-                       r.total_questions,
-                       COALESCE(p.studied_questions, 0) AS studied_questions,
-                       COALESCE(p.correct_answers, 0) AS correct_answers,
-                       COALESCE(p.wrong_answers, 0) AS wrong_answers,
-                       COALESCE(p.bookmarked, false) AS bookmarked,
-                       r.passage_text, r.passage_text_vi,
-                       '[]' AS passages,
-                       '{}' AS theory,
-                       '[]' AS sample_questions,
-                       r.created_at, r.updated_at
-                FROM reading_exercise_cards r
-                LEFT JOIN user_reading_progress p ON p.exercise_id = r.id AND p.user_id = ?
-                """;
+        String sql;
         List<Object> params = new ArrayList<>();
-        params.add(userId);
-
-        if (category != null && !category.isBlank() && !"all".equalsIgnoreCase(category)) {
-            sql += " WHERE ";
-            if (!includeDrafts) sql += "r.status = 'published' AND ";
-            sql += "r.category = ?";
-            params.add(category);
-        } else if (!includeDrafts) {
-            sql += " WHERE r.status = 'published'";
+        if (includeDrafts) {
+            // Admin view aggregates learning progress across all students per card
+            sql = """
+                    SELECT r.id, r.title, r.category, r.sub_category, r.subtitle, r.tag, r.status,
+                           r.total_questions,
+                           COALESCE((SELECT SUM(p.studied_questions) FROM user_reading_progress p WHERE p.exercise_id = r.id), 0)::int AS studied_questions,
+                           COALESCE((SELECT SUM(p.correct_answers) FROM user_reading_progress p WHERE p.exercise_id = r.id), 0)::int AS correct_answers,
+                           COALESCE((SELECT SUM(p.wrong_answers) FROM user_reading_progress p WHERE p.exercise_id = r.id), 0)::int AS wrong_answers,
+                           false AS bookmarked,
+                           r.passage_text, r.passage_text_vi,
+                           '[]' AS passages,
+                           '{}' AS theory,
+                           '[]' AS sample_questions,
+                           r.created_at, r.updated_at
+                    FROM reading_exercise_cards r
+                    """;
+            if (category != null && !category.isBlank() && !"all".equalsIgnoreCase(category)) {
+                sql += " WHERE r.category = ?";
+                params.add(category);
+            }
+        } else {
+            sql = """
+                    SELECT r.id, r.title, r.category, r.sub_category, r.subtitle, r.tag, r.status,
+                           r.total_questions,
+                           COALESCE(p.studied_questions, 0) AS studied_questions,
+                           COALESCE(p.correct_answers, 0) AS correct_answers,
+                           COALESCE(p.wrong_answers, 0) AS wrong_answers,
+                           COALESCE(p.bookmarked, false) AS bookmarked,
+                           r.passage_text, r.passage_text_vi,
+                           '[]' AS passages,
+                           '{}' AS theory,
+                           '[]' AS sample_questions,
+                           r.created_at, r.updated_at
+                    FROM reading_exercise_cards r
+                    LEFT JOIN user_reading_progress p ON p.exercise_id = r.id AND p.user_id = ?
+                    """;
+            params.add(userId);
+            if (category != null && !category.isBlank() && !"all".equalsIgnoreCase(category)) {
+                sql += " WHERE r.status = 'published' AND r.category = ?";
+                params.add(category);
+            } else {
+                sql += " WHERE r.status = 'published'";
+            }
         }
         sql += " ORDER BY r.order_index ASC, r.id ASC";
         return jdbc.query(sql, this::mapCardSummary, params.toArray());

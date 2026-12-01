@@ -15,6 +15,7 @@ interface StudentReadingCardGridProps {
   onStartPractice: (card: ExerciseCardData, startIndex?: number, isRedoWrong?: boolean) => void;
   onOpenTheory: (card: ExerciseCardData) => void;
   onOpenSaved?: (card: ExerciseCardData) => void;
+  onResetCardProgress?: (card: ExerciseCardData) => void;
 }
 
 function StudentReadingCardItem({
@@ -22,14 +23,18 @@ function StudentReadingCardItem({
   onStartPractice,
   onOpenTheory,
   onOpenSaved,
+  onResetCardProgress,
 }: {
   card: ExerciseCardData;
   onStartPractice: (card: ExerciseCardData, startIndex?: number, isRedoWrong?: boolean) => void;
   onOpenTheory: (card: ExerciseCardData) => void;
   onOpenSaved?: (card: ExerciseCardData) => void;
+  onResetCardProgress?: (card: ExerciseCardData) => void;
 }) {
   const progress = useItemProgress(`reading-${card.id}`, card.totalQuestions);
-  const completed = Math.max(progress.completedQuestions, card.studiedQuestions || 0);
+  const correct = Math.max(progress.correctAnswers || 0, card.correctAnswers || 0);
+  const wrong = Math.max(progress.wrongAnswers || 0, card.wrongAnswers || 0);
+  const completed = Math.max(progress.completedQuestions || 0, card.studiedQuestions || 0, correct + wrong);
   const computedVocabCount = React.useMemo(() => {
     const seen = new Set<string>();
     (card.vocabList || []).forEach((v) => {
@@ -72,12 +77,16 @@ function StudentReadingCardItem({
           <StudentCardProgressAction
             progressKey={`reading-${card.id}`}
             totalQuestions={card.totalQuestions || 0}
+            completedCount={completed}
+            correctCount={correct}
+            wrongCountOverride={wrong}
             savedCount={computedVocabCount}
             actionLabel="Học ngay"
             onStart={(nextIdx) => onStartPractice(card, nextIdx, false)}
             onRedoWrong={() => onStartPractice(card, 0, true)}
             onOpenTheory={() => onOpenTheory(card)}
             onOpenSaved={() => onOpenSaved?.(card)}
+            onResetProgress={() => onResetCardProgress?.(card)}
           />
         </div>
       </div>
@@ -90,6 +99,7 @@ export const StudentReadingCardGrid: React.FC<StudentReadingCardGridProps> = ({
   onStartPractice,
   onOpenTheory,
   onOpenSaved,
+  onResetCardProgress,
 }) => {
   const [searchQuery, setSearchQuery] = useState("");
   const [selectedCategory, setSelectedCategory] = useState<
@@ -151,6 +161,7 @@ export const StudentReadingCardGrid: React.FC<StudentReadingCardGridProps> = ({
             onStartPractice={onStartPractice}
             onOpenTheory={onOpenTheory}
             onOpenSaved={onOpenSaved}
+            onResetCardProgress={onResetCardProgress}
           />
         ))}
       </div>

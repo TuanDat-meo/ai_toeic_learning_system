@@ -6,6 +6,7 @@ import { getQuestionTranslation, getOptionMeaning, getSmartPassageTranslation, g
 import { autoExtractVocabListForReading } from "@/lib/readingVocabExtractor";
 
 import React, { useState, useMemo, useEffect, useRef } from "react";
+import { createPortal } from "react-dom";
 import { ExerciseCardData, ReadingSubPassage, SampleQuestion, VocabItem } from "@/app/admin/content/reading/types";
 import { normalizeOptions, saveReadingProgress } from "@/lib/api/reading";
 import {
@@ -36,6 +37,12 @@ import {
   Info,
   Loader2,
   Target,
+  Award,
+  AlertTriangle,
+  Send,
+  ClipboardCheck,
+  PanelRightClose,
+  PanelRightOpen,
 } from "lucide-react";
 import { lookupWordDetail, WordDetail } from "./richDictionaryData";
 import { lookupEnglishDictionary } from "@/lib/api/english-dictionary";
@@ -47,8 +54,10 @@ import { formatExplanation } from "@/lib/utils/formatExplanation";
 interface ReadingPracticeWorkspaceProps {
   initialQuestionIndex?: number;
   isRedoWrongOnly?: boolean;
+  mode?: "practice" | "test";
   card: ExerciseCardData;
   onClose: () => void;
+  onProgressUpdated?: () => void;
   playSfx: (type?: "correct" | "wrong" | "click") => void;
   showToast: (msg: string) => void;
   showTimer?: boolean;
@@ -72,12 +81,15 @@ interface PassageGroup {
 export const ReadingPracticeWorkspace: React.FC<ReadingPracticeWorkspaceProps> = ({
   card,
   onClose,
+  onProgressUpdated,
   playSfx,
   showToast,
   initialQuestionIndex = 0,
   isRedoWrongOnly = false,
+  mode = "practice",
   showTimer = true,
 }) => {
+  const isTestMode = mode === "test" && !isRedoWrongOnly;
   const fullQuestions = useMemo(() => {
     return card.sampleQuestions || [];
   }, [card]);
@@ -359,11 +371,11 @@ export const ReadingPracticeWorkspace: React.FC<ReadingPracticeWorkspaceProps> =
   }));
 
   const [showResumePromptModal, setShowResumePromptModal] = useState<boolean>(
-    () => !isRedoWrongOnly && initialSnapshot.hasSavedLog
+    () => !isTestMode && !isRedoWrongOnly && initialSnapshot.hasSavedLog
   );
 
   const [currentGroupIndex, setCurrentGroupIndex] = useState(() => {
-    if (isRedoWrongOnly) return 0;
+    if (isTestMode || isRedoWrongOnly) return 0;
     // Luôn ưu tiên nhảy thẳng vào câu / đoạn CHƯA LÀM ĐẦU TIÊN (cho cả Part 5, 6, 7)
     if (initialSnapshot.hasSavedLog) {
       return Math.min(initialSnapshot.firstUnansweredGroup, Math.max(0, passageGroups.length - 1));
@@ -418,26 +430,32 @@ export const ReadingPracticeWorkspace: React.FC<ReadingPracticeWorkspaceProps> =
 
   // Track user selections: globalIndex -> selected option index
   const [userAnswers, setUserAnswers] = useState<Record<number, number>>(
-    () => (isRedoWrongOnly ? {} : initialSnapshot.answers)
+    () => (isTestMode || isRedoWrongOnly ? {} : initialSnapshot.answers)
   );
 
   // Track checked state: groupIndex -> boolean
   const [checkedGroups, setCheckedGroups] = useState<Record<number, boolean>>(
-    () => (isRedoWrongOnly ? {} : initialSnapshot.checkedGroups)
+    () => (isTestMode || isRedoWrongOnly ? {} : initialSnapshot.checkedGroups)
   );
-  const isCurrentGroupChecked = !!checkedGroups[currentGroupIndex];
+  const [isTestSubmitted, setIsTestSubmitted] = useState(false);
+  const [showTestConfirmModal, setShowTestConfirmModal] = useState(false);
+  const [showTestResultModal, setShowTestResultModal] = useState(false);
+  const [showTestQuestionBoard, setShowTestQuestionBoard] = useState(true);
+  const [testReviewFilter, setTestReviewFilter] = useState<"ALL" | "CORRECT" | "WRONG">("ALL");
+
+  const isCurrentGroupChecked = isTestMode ? isTestSubmitted : !!checkedGroups[currentGroupIndex];
 
   const [sessionCorrectCount, setSessionCorrectCount] = useState<number>(
-    () => (isRedoWrongOnly ? 0 : initialSnapshot.correctCount)
+    () => (isTestMode || isRedoWrongOnly ? 0 : initialSnapshot.correctCount)
   );
 
   const [sessionWrongCount, setSessionWrongCount] = useState<number>(
-    () => (isRedoWrongOnly ? 0 : initialSnapshot.wrongCount)
+    () => (isTestMode || isRedoWrongOnly ? 0 : initialSnapshot.wrongCount)
   );
 
   // Tự động đồng bộ ngược giữa log đáp án đã lưu và thẻ tiến độ bên ngoài (tránh lệch kiểu ngoài 8/30 trong 19/30)
   useEffect(() => {
-    if (isRedoWrongOnly || !initialSnapshot.hasSavedLog) return;
+    if (isTestMode || isRedoWrongOnly || !initialSnapshot.hasSavedLog) return;
     const total = card.totalQuestions || fullQuestions.length;
     const answeredIds: (number | string)[] = [];
     const wrongIds: (number | string)[] = [];
@@ -755,14 +773,14 @@ export const ReadingPracticeWorkspace: React.FC<ReadingPracticeWorkspaceProps> =
     configuredPart7TotalMinutes,
   ]);
 
-  // Timer effect (pauses while Resume/Restart confirmation dialog is visible or when timer is hidden)
+  // Timer effect (pauses while Resume/Restart confirmation dialog or Test result/confirm is visible)
   React.useEffect(() => {
-    if (!showTimer || showResumePromptModal) return;
+    if (!showTimer || showResumePromptModal || showTestConfirmModal || showTestResultModal || (isTestMode && isTestSubmitted)) return;
     const interval = setInterval(() => {
       setTimerSeconds((prev) => prev + 1);
     }, 1000);
     return () => clearInterval(interval);
-  }, [showTimer, showResumePromptModal]);
+  }, [showTimer, showResumePromptModal, showTestConfirmModal, showTestResultModal, isTestMode, isTestSubmitted]);
 
   const totalQuestionsCount = isRedoWrongOnly
     ? activeQuestions.length
@@ -771,7 +789,8 @@ export const ReadingPracticeWorkspace: React.FC<ReadingPracticeWorkspaceProps> =
   const currentSessionCorrect = useMemo(() => {
     let count = 0;
     passageGroups.forEach((group, gIdx) => {
-      if (checkedGroups[gIdx]) {
+      const grpDone = isTestMode ? isTestSubmitted : Boolean(checkedGroups[gIdx]);
+      if (grpDone) {
         group.questions.forEach((item) => {
           const ans = userAnswers[item.globalIndex];
           if (ans !== undefined && ans === item.question.correctIndex) {
@@ -781,8 +800,8 @@ export const ReadingPracticeWorkspace: React.FC<ReadingPracticeWorkspaceProps> =
       }
     });
     return count;
-  }, [passageGroups, checkedGroups, userAnswers]);
-  // Thống kê trạng thái câu hỏi cho Modal danh sách
+  }, [passageGroups, checkedGroups, userAnswers, isTestMode, isTestSubmitted]);
+  // Thống kê trạng thái câu hỏi cho Modal danh sách & Bảng câu hỏi Test
   const questionGridStats = useMemo(() => {
     let correct = 0;
     let wrong = 0;
@@ -797,7 +816,11 @@ export const ReadingPracticeWorkspace: React.FC<ReadingPracticeWorkspaceProps> =
       const grpIdx = passageGroups.findIndex((g) =>
         g.questions.some((item) => item.globalIndex === gIdx)
       );
-      const isGrpChecked = grpIdx !== -1 ? !!checkedGroups[grpIdx] : false;
+      const isGrpChecked = isTestMode
+        ? isTestSubmitted
+        : grpIdx !== -1
+        ? !!checkedGroups[grpIdx]
+        : false;
       const ans = userAnswers[gIdx];
 
       if (ans !== undefined) {
@@ -811,11 +834,14 @@ export const ReadingPracticeWorkspace: React.FC<ReadingPracticeWorkspaceProps> =
         }
       } else {
         unanswered++;
+        if (isTestMode && isTestSubmitted) {
+          wrong++;
+        }
       }
     });
 
     return { correct, wrong, bookmarked, answered, unanswered, total: activeQuestions.length };
-  }, [activeQuestions, bookmarkedQuestions, card.id, passageGroups, checkedGroups, userAnswers]);
+  }, [activeQuestions, bookmarkedQuestions, card.id, passageGroups, checkedGroups, userAnswers, isTestMode, isTestSubmitted]);
 
   // Nhóm câu hỏi theo từng Part (Part 5, Part 6, Part 7) để hiển thị lưới tròn gọn gàng
   const groupedPartSections = useMemo(() => {
@@ -889,7 +915,11 @@ export const ReadingPracticeWorkspace: React.FC<ReadingPracticeWorkspaceProps> =
       }
 
       const isBookmarked = !!bookmarkedQuestions[`${card.id}-${gIdx}`];
-      const isGrpChecked = grpIdx !== -1 ? !!checkedGroups[grpIdx] : false;
+      const isGrpChecked = isTestMode
+        ? isTestSubmitted
+        : grpIdx !== -1
+        ? !!checkedGroups[grpIdx]
+        : false;
       const isAnswered = userAnswers[gIdx] !== undefined;
       const isCorrect = isAnswered && userAnswers[gIdx] === q.correctIndex;
       const isCurrent = currentGroup?.questions.some((item) => item.globalIndex === gIdx) || false;
@@ -976,6 +1006,7 @@ export const ReadingPracticeWorkspace: React.FC<ReadingPracticeWorkspaceProps> =
           answeredIds
         );
         void saveReadingProgress(card.id, answeredIds.length, correctCount, wrongCount);
+      onProgressUpdated?.();
         try {
           localStorage.setItem(
             `toeic_reading_answers_${card.id}`,
@@ -1046,7 +1077,103 @@ export const ReadingPracticeWorkspace: React.FC<ReadingPracticeWorkspaceProps> =
     } catch {}
   };
 
+  const handleConfirmSubmitTest = () => {
+    if (!isTestMode) return;
+    const total = card.totalQuestions || fullQuestions.length || activeQuestions.length;
+    const allChecked: Record<number, boolean> = {};
+    passageGroups.forEach((_, idx) => {
+      allChecked[idx] = true;
+    });
+
+    const answeredIds: (number | string)[] = [];
+    const wrongIds: (number | string)[] = [];
+    let correctCount = 0;
+
+    activeQuestions.forEach((q, idx) => {
+      const qId = q.questionNum || idx + 1;
+      answeredIds.push(qId);
+      const chosen = userAnswers[idx];
+      if (chosen !== undefined && chosen === q.correctIndex) {
+        correctCount++;
+      } else {
+        wrongIds.push(qId);
+      }
+    });
+
+    const wrongCount = Math.max(0, activeQuestions.length - correctCount);
+    setCheckedGroups(allChecked);
+    setSessionCorrectCount(correctCount);
+    setSessionWrongCount(wrongCount);
+    setEnergyScore(correctCount * 10);
+    setIsTestSubmitted(true);
+    setShowTestConfirmModal(false);
+    setShowTestResultModal(true);
+    setTestReviewFilter("ALL");
+
+    try {
+      saveItemProgress(
+        `reading-${card.id}`,
+        activeQuestions.length,
+        total,
+        undefined,
+        correctCount,
+        wrongCount,
+        wrongIds,
+        undefined,
+        answeredIds
+      );
+    } catch {}
+    try {
+      void saveReadingProgress(card.id, activeQuestions.length, correctCount, wrongCount);
+    } catch {}
+    try {
+      localStorage.setItem(
+        `toeic_reading_answers_${card.id}`,
+        JSON.stringify({
+          answers: userAnswers,
+          checkedGroups: allChecked,
+          correctCount,
+          wrongCount,
+          timeSpentSeconds: timerSeconds,
+          lastPracticedAt: new Date().toISOString(),
+        })
+      );
+    } catch {}
+    try {
+      onProgressUpdated?.();
+    } catch {}
+
+    const accuracy = activeQuestions.length > 0 ? Math.round((correctCount / activeQuestions.length) * 100) : 0;
+    try {
+      if (isSfxEnabled) {
+        playSfx(accuracy >= 80 ? "correct" : "wrong");
+      }
+    } catch {}
+  };
+
+  const handleRetakeTest = () => {
+    setUserAnswers({});
+    setCheckedGroups({});
+    setIsTestSubmitted(false);
+    setShowTestConfirmModal(false);
+    setShowTestResultModal(false);
+    setTestReviewFilter("ALL");
+    setSessionCorrectCount(0);
+    setSessionWrongCount(0);
+    setEnergyScore(0);
+    setTimerSeconds(0);
+    setCurrentGroupIndex(0);
+    showToast("Đã làm mới bài Test — bạn có thể làm lại toàn bộ các câu từ đầu!");
+  };
+
   const handleSelectOption = (globalIndex: number, optIdx: number, correctIdx: number) => {
+    if (isTestMode) {
+      if (isTestSubmitted) return;
+      setUserAnswers((prev) => ({ ...prev, [globalIndex]: optIdx }));
+      if (isSfxEnabled) playSfx("click");
+      return;
+    }
+
     if (checkedGroups[currentGroupIndex]) return;
 
     if (isMultiQuestionGroup) {
@@ -1359,7 +1486,7 @@ export const ReadingPracticeWorkspace: React.FC<ReadingPracticeWorkspaceProps> =
 
   const handleMouseUp = (e: React.MouseEvent) => {
     const target = e.target as HTMLElement;
-    if (target.closest(".no-lookup-select")) return;
+    if (target.closest("button, a, input, textarea, select, .no-lookup-select")) return;
 
     setTimeout(() => {
       const sel = window.getSelection();
@@ -1514,7 +1641,7 @@ export const ReadingPracticeWorkspace: React.FC<ReadingPracticeWorkspaceProps> =
   return (
     <div
       onMouseUp={handleMouseUp}
-      className="fixed inset-0 z-50 bg-slate-50 flex flex-col h-screen overflow-hidden font-sans text-slate-900 animate-in fade-in duration-150"
+      className="fixed inset-0 z-[70] bg-slate-50 flex flex-col h-screen overflow-hidden font-sans text-slate-900"
     >
       {/* HEADER */}
       <header className="min-h-14 bg-[#1e60f0] text-white px-3 sm:px-6 py-2 flex flex-wrap items-center justify-between gap-2 shadow-md shrink-0 select-none">
@@ -1534,25 +1661,37 @@ export const ReadingPracticeWorkspace: React.FC<ReadingPracticeWorkspaceProps> =
           <h1 className="text-sm sm:text-lg font-bold tracking-tight text-white truncate max-w-[160px] sm:max-w-xs lg:max-w-md">
             {card.title}
           </h1>
+
+          <span
+            className={`hidden sm:inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-extrabold border ${
+              isTestMode
+                ? "bg-amber-400/20 text-amber-100 border-amber-300/40"
+                : "bg-emerald-400/20 text-emerald-100 border-emerald-300/40"
+            }`}
+          >
+            {isTestMode ? (isTestSubmitted ? "Xem lại bài Test" : "Chế độ Test") : "Chế độ Luyện tập"}
+          </span>
         </div>
 
         <div className="flex flex-wrap items-center gap-1.5 sm:gap-2.5">
-          <button
-            type="button"
-            onClick={() => {
-              setIsBilingual(!isBilingual);
-              if (isSfxEnabled) playSfx("click");
-              showToast(isBilingual ? "Đã tắt hiển thị song ngữ" : "Đã bật dịch song ngữ Tiếng Việt 👑");
-            }}
-            className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold transition-all shadow-xs cursor-pointer ${
-              isBilingual
-                ? "bg-amber-400 text-amber-950 ring-2 ring-amber-300"
-                : "bg-white/20 text-white hover:bg-white/30"
-            }`}
-          >
-            <Languages className="w-3.5 h-3.5" />
-            <span>Song ngữ 👑</span>
-          </button>
+          {(!isTestMode || isTestSubmitted) && (
+            <button
+              type="button"
+              onClick={() => {
+                setIsBilingual(!isBilingual);
+                if (isSfxEnabled) playSfx("click");
+                showToast(isBilingual ? "Đã tắt hiển thị song ngữ" : "Đã bật dịch song ngữ Tiếng Việt 👑");
+              }}
+              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold transition-all shadow-xs cursor-pointer ${
+                isBilingual
+                  ? "bg-amber-400 text-amber-950 ring-2 ring-amber-300"
+                  : "bg-white/20 text-white hover:bg-white/30"
+              }`}
+            >
+              <Languages className="w-3.5 h-3.5" />
+              <span>Song ngữ 👑</span>
+            </button>
+          )}
 
           <button
             type="button"
@@ -1567,7 +1706,7 @@ export const ReadingPracticeWorkspace: React.FC<ReadingPracticeWorkspaceProps> =
             <span>{partDirections.partNum} Directions</span>
           </button>
 
-          {!isRedoWrongOnly && (
+          {!isRedoWrongOnly && !isTestMode && (
             <button
               type="button"
               onClick={() => {
@@ -1583,6 +1722,53 @@ export const ReadingPracticeWorkspace: React.FC<ReadingPracticeWorkspaceProps> =
             >
               <RotateCcw className="w-3.5 h-3.5" />
               <span className="hidden sm:inline">Làm lại từ đầu</span>
+            </button>
+          )}
+
+          {isTestMode && (
+            <button
+              type="button"
+              onClick={() => setShowTestQuestionBoard((prev) => !prev)}
+              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold transition-all shadow-xs cursor-pointer border ${
+                showTestQuestionBoard
+                  ? "bg-white/15 hover:bg-white/25 text-white border-white/25"
+                  : "bg-sky-400 hover:bg-sky-300 text-slate-950 border-sky-200 ring-2 ring-sky-300/60"
+              }`}
+              title={showTestQuestionBoard ? "Ẩn bảng câu hỏi để mở rộng màn hình làm bài" : "Hiện bảng danh sách câu hỏi"}
+            >
+              {showTestQuestionBoard ? (
+                <>
+                  <PanelRightClose className="w-3.5 h-3.5" />
+                  <span>Ẩn bảng câu</span>
+                </>
+              ) : (
+                <>
+                  <PanelRightOpen className="w-3.5 h-3.5" />
+                  <span>Hiện bảng câu hỏi</span>
+                </>
+              )}
+            </button>
+          )}
+
+          {isTestMode && !isTestSubmitted && (
+            <button
+              type="button"
+              onClick={() => setShowTestConfirmModal(true)}
+              className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-amber-400 hover:bg-amber-300 text-slate-950 text-xs font-extrabold transition-all shadow-sm cursor-pointer"
+            >
+              <Send className="w-3.5 h-3.5" />
+              <span>Nộp bài ({questionGridStats.answered}/{questionGridStats.total})</span>
+            </button>
+          )}
+
+          {isTestMode && isTestSubmitted && (
+            <button
+              type="button"
+              onClick={() => setShowTestResultModal(true)}
+              className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-white text-blue-700 hover:bg-blue-50 text-xs font-extrabold transition-all shadow-sm cursor-pointer"
+            >
+              <Award className="w-3.5 h-3.5" />
+              <span>Xem kết quả</span>
             </button>
           )}
 
@@ -1636,13 +1822,21 @@ export const ReadingPracticeWorkspace: React.FC<ReadingPracticeWorkspaceProps> =
                 ⚡ Speed Drill
               </span>
             )}
-            <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-xl bg-amber-500/90 text-white text-xs font-extrabold shadow-2xs">
-              <Zap className="w-3.5 h-3.5 fill-white" />
-              {energyScore}
-            </span>
-            <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-xl bg-emerald-500/90 text-white text-xs font-extrabold shadow-2xs">
-              ✓ {currentSessionCorrect}/{totalQuestionsCount}
-            </span>
+            {isTestMode && !isTestSubmitted ? (
+              <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-xl bg-sky-500/90 text-white text-xs font-extrabold shadow-2xs">
+                Đã làm {questionGridStats.answered}/{totalQuestionsCount}
+              </span>
+            ) : (
+              <>
+                <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-xl bg-amber-500/90 text-white text-xs font-extrabold shadow-2xs">
+                  <Zap className="w-3.5 h-3.5 fill-white" />
+                  {energyScore}
+                </span>
+                <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-xl bg-emerald-500/90 text-white text-xs font-extrabold shadow-2xs">
+                  ✓ {currentSessionCorrect}/{totalQuestionsCount}
+                </span>
+              </>
+            )}
           </div>
         </div>
       </header>
@@ -1698,12 +1892,12 @@ export const ReadingPracticeWorkspace: React.FC<ReadingPracticeWorkspaceProps> =
         </div>
       )}
 
-      {/* MAIN DUAL PANE */}
+      {/* MAIN WORKSPACE */}
       <div className="flex-1 flex flex-col md:flex-row overflow-y-auto md:overflow-hidden bg-slate-100">
         {/* LEFT PANE - PASSAGE DISPLAY */}
         <div
           ref={leftPaneRef}
-          className="w-full md:w-1/2 p-4 sm:p-6 md:overflow-y-auto custom-scrollbar bg-[#fafafa] md:border-r border-b md:border-b-0 border-slate-200/80 flex flex-col justify-between space-y-6 shrink-0 md:shrink"
+          className={`w-full ${isTestMode && showTestQuestionBoard ? "md:w-[40%] lg:w-[38%]" : "md:w-1/2"} p-4 sm:p-6 md:overflow-y-auto custom-scrollbar bg-[#fafafa] md:border-r border-b md:border-b-0 border-slate-200/80 flex flex-col justify-between space-y-6 shrink-0 md:shrink transition-all duration-200`}
         >
           <div className="space-y-4">
             <div className="flex items-center justify-between">
@@ -1758,7 +1952,7 @@ export const ReadingPracticeWorkspace: React.FC<ReadingPracticeWorkspaceProps> =
                           A word or phrase is missing in each of the sentences below. Four answer choices are given below each sentence. Select the best answer to complete the sentence. Then mark the letter (A), (B), (C), or (D) on your answer sheet.
                         </p>
 
-                        {(isBilingual || showPassageTranslation) && (
+                        {(!isTestMode || isTestSubmitted) && (isBilingual || showPassageTranslation) && (
                           <div className="p-3 bg-white rounded-xl border border-emerald-200 text-xs text-slate-700 leading-relaxed">
                             <strong className="text-emerald-800 block mb-0.5">Hướng dẫn tiếng Việt:</strong>
                             {partDirections.directionsVi}
@@ -1796,7 +1990,7 @@ export const ReadingPracticeWorkspace: React.FC<ReadingPracticeWorkspaceProps> =
                       </span>
                     </div>
                     <p className="text-xs text-slate-700 leading-relaxed">
-                      {isBilingual ? partDirections.directionsVi : partDirections.directionsEn}
+                      {(!isTestMode || isTestSubmitted) && isBilingual ? partDirections.directionsVi : partDirections.directionsEn}
                     </p>
                   </div>
 
@@ -1813,7 +2007,7 @@ export const ReadingPracticeWorkspace: React.FC<ReadingPracticeWorkspaceProps> =
                         ? `Bộ ${subPassages.length} văn bản đọc liên kết (Passage 1 -> ${subPassages.length})`
                         : "Văn bản đọc (Reading Passage)"}
                     </span>
-                    {subPassages.some((p) => Boolean(p.textVi || (subPassages.length === 1 && (currentGroup.passageTextVi || card.passageTextVi)) || getSmartPassageTranslation(p.text))) && (
+                    {(!isTestMode || isTestSubmitted) && subPassages.some((p) => Boolean(p.textVi || (subPassages.length === 1 && (currentGroup.passageTextVi || card.passageTextVi)) || getSmartPassageTranslation(p.text))) && (
                       <button
                         type="button"
                         onClick={() => setShowPassageTranslation((prev) => !prev)}
@@ -1833,7 +2027,9 @@ export const ReadingPracticeWorkspace: React.FC<ReadingPracticeWorkspaceProps> =
                       getSmartPassageTranslation(sub.text);
                     const hasTranslation = Boolean(resolvedTextVi);
                     const showThisTranslation =
-                      hasTranslation && (showPassageTranslation || (isBilingual && isCurrentGroupChecked) || isCurrentGroupChecked);
+                      (!isTestMode || isTestSubmitted) &&
+                      hasTranslation &&
+                      (showPassageTranslation || (isBilingual && isCurrentGroupChecked) || isCurrentGroupChecked);
 
                     return (
                       <div
@@ -1962,7 +2158,7 @@ export const ReadingPracticeWorkspace: React.FC<ReadingPracticeWorkspaceProps> =
         {/* RIGHT PANE - ALL QUESTIONS IN PASSAGE DISPLAYED TOGETHER */}
         <div
           ref={rightPaneRef}
-          className="w-full md:w-1/2 p-4 sm:p-6 md:overflow-y-auto custom-scrollbar bg-white flex flex-col justify-between space-y-6"
+          className={`w-full ${isTestMode && showTestQuestionBoard ? "md:w-[60%] lg:flex-1" : "md:w-1/2"} p-4 sm:p-6 md:overflow-y-auto custom-scrollbar bg-white flex flex-col justify-between space-y-6 transition-all duration-200`}
         >
           <div className="space-y-6">
             {/* TIMEOUT ALERT & PACING BANNER */}
@@ -2210,23 +2406,35 @@ export const ReadingPracticeWorkspace: React.FC<ReadingPracticeWorkspaceProps> =
                           )}
 
                           <div className="p-3.5 rounded-xl bg-white/90 border border-blue-200 text-slate-900 leading-relaxed text-xs sm:text-sm whitespace-pre-line">
+                            {isTestMode && isTestSubmitted && (
+                              <div className={`mb-2 font-extrabold text-xs ${isRight ? "text-emerald-700" : "text-rose-700"}`}>
+                                {isRight
+                                  ? `✓ Chính xác! Bạn đã chọn (${String.fromCharCode(65 + (userChosen ?? 0))}).`
+                                  : userChosen !== undefined
+                                  ? `✕ Chưa chính xác (Bạn chọn (${String.fromCharCode(65 + userChosen)}) · Đáp án đúng là (${String.fromCharCode(65 + (q.correctIndex ?? 0))})).`
+                                  : `✕ Bạn chưa chọn đáp án! Đáp án đúng là (${String.fromCharCode(65 + (q.correctIndex ?? 0))}).`}
+                              </div>
+                            )}
                             <span className="font-extrabold text-blue-700">Phân tích: </span>
                             {getEnrichedExplanation(q, card)}
                           </div>
                         </div>
                       </div>
 
-                      {/* VOCABULARY SECTION (Chỉ hiện trong từng câu nếu là câu đơn lẻ Part 5) */}
-                      {!isMultiQuestionGroup && (() => {
+                      {/* VOCABULARY SECTION (Hiện theo từng câu ở Part 5 HOẶC khi đang Xem lại từng câu bài Test) */}
+                      {(!isMultiQuestionGroup || (isTestMode && isTestSubmitted)) && (() => {
                         const singleVocabMap = new Map<string, VocabItem>();
                         (q.vocabList || []).forEach((v) => {
                           const key = v.word.trim().toLowerCase();
                           if (key && !singleVocabMap.has(key)) singleVocabMap.set(key, v);
                         });
-                        if (gIdx === 0) {
+                        if (singleVocabMap.size === 0 && gIdx === 0 && (card.vocabList || []).length > 0) {
+                          const qPool = `${q.question || ""} ${(q.options || []).join(" ")}`.toLowerCase();
                           (card.vocabList || []).forEach((v) => {
                             const key = v.word.trim().toLowerCase();
-                            if (key && !singleVocabMap.has(key)) singleVocabMap.set(key, v);
+                            if (key && !singleVocabMap.has(key) && qPool.includes(key)) {
+                              singleVocabMap.set(key, v);
+                            }
                           });
                         }
 
@@ -2513,8 +2721,51 @@ export const ReadingPracticeWorkspace: React.FC<ReadingPracticeWorkspaceProps> =
               </div>
             )}
 
-            {/* ACTION BAR SAU KHI HOÀN THÀNH CÂU (PART 5) HOẶC ĐOẠN (PART 6 & PART 7) */}
-            {isCurrentGroupChecked && (() => {
+            {/* ACTION BAR CHO CHẾ ĐỘ TEST (TRƯỚC VÀ SAU KHI NỘP BÀI) HOẶC LUYỆN TẬP */}
+            {isTestMode ? (
+              <div className="p-4 sm:p-5 rounded-3xl bg-slate-50 border-2 border-slate-200 shadow-xs flex flex-wrap items-center justify-between gap-3">
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    disabled={currentGroupIndex === 0}
+                    onClick={handlePrevGroup}
+                    className="px-4 py-2.5 rounded-xl border border-slate-300 bg-white hover:bg-slate-100 text-slate-700 font-bold text-xs disabled:opacity-40 disabled:cursor-not-allowed transition cursor-pointer inline-flex items-center gap-1.5"
+                  >
+                    <ChevronLeft className="w-4 h-4" />
+                    <span>{isMultiQuestionGroup ? "Đoạn trước" : "Câu trước"}</span>
+                  </button>
+                  <button
+                    type="button"
+                    disabled={currentGroupIndex >= passageGroups.length - 1}
+                    onClick={handleNextGroup}
+                    className="px-4 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white font-bold text-xs disabled:opacity-40 disabled:cursor-not-allowed transition cursor-pointer inline-flex items-center gap-1.5 shadow-xs"
+                  >
+                    <span>{isMultiQuestionGroup ? "Đoạn tiếp theo" : "Câu tiếp theo"}</span>
+                    <ChevronRight className="w-4 h-4" />
+                  </button>
+                </div>
+
+                {!isTestSubmitted ? (
+                  <button
+                    type="button"
+                    onClick={() => setShowTestConfirmModal(true)}
+                    className="px-5 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-extrabold text-xs transition cursor-pointer inline-flex items-center gap-1.5 shadow-sm"
+                  >
+                    <Send className="w-3.5 h-3.5" />
+                    <span>Nộp bài ({questionGridStats.answered}/{questionGridStats.total})</span>
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => setShowTestResultModal(true)}
+                    className="px-5 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-extrabold text-xs transition cursor-pointer inline-flex items-center gap-1.5 shadow-sm"
+                  >
+                    <Award className="w-3.5 h-3.5" />
+                    <span>Xem kết quả ({questionGridStats.correct}/{questionGridStats.total})</span>
+                  </button>
+                )}
+              </div>
+            ) : isCurrentGroupChecked && (() => {
               const nextUnansweredIdx = findFirstUnansweredGroup(userAnswers, checkedGroups);
               const hasRemainingUnanswered = nextUnansweredIdx !== -1;
               return (
@@ -2597,6 +2848,171 @@ export const ReadingPracticeWorkspace: React.FC<ReadingPracticeWorkspaceProps> =
             })()}
           </div>
         </div>
+
+        {/* TEST MODE STICKY QUESTION BOARD SIDEBAR */}
+        {isTestMode && showTestQuestionBoard && (
+          <aside className="w-full lg:w-76 xl:w-84 shrink-0 border-t lg:border-t-0 lg:border-l border-slate-200 bg-slate-50/95 p-4 flex flex-col gap-3.5 lg:overflow-y-auto custom-scrollbar">
+            <div className="flex items-center justify-between gap-2 pb-2.5 border-b border-slate-200">
+              <div className="flex items-center gap-2 min-w-0">
+                <div className="w-8 h-8 rounded-xl bg-blue-100 text-blue-700 flex items-center justify-center shrink-0">
+                  <ClipboardCheck className="w-4 h-4" />
+                </div>
+                <div className="min-w-0">
+                  <h3 className="text-xs font-extrabold text-slate-900 uppercase tracking-wide truncate">
+                    Bảng câu hỏi ({activeQuestions.length} câu)
+                  </h3>
+                  <p className="text-[11px] font-semibold text-slate-500">
+                    {isTestSubmitted
+                      ? `Đúng ${questionGridStats.correct} · Sai ${questionGridStats.wrong}`
+                      : `Đã làm ${questionGridStats.answered}/${activeQuestions.length} câu`}
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowTestQuestionBoard(false)}
+                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl border border-slate-200 bg-white hover:bg-slate-100 text-slate-600 hover:text-slate-900 text-[11px] font-bold transition cursor-pointer shrink-0 shadow-2xs"
+                title="Ẩn bảng danh sách câu hỏi để màn hình làm bài rộng hơn"
+              >
+                <PanelRightClose className="w-3.5 h-3.5" />
+                <span>Ẩn bảng</span>
+              </button>
+            </div>
+
+            {/* Legend */}
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 text-[11px] font-semibold text-slate-700 bg-white rounded-2xl border border-slate-200 px-3 py-2">
+              {!isTestSubmitted ? (
+                <>
+                  <span className="inline-flex items-center gap-1.5">
+                    <span className="w-3.5 h-3.5 rounded bg-white border-2 border-slate-300 inline-block" />
+                    Chưa làm ({questionGridStats.unanswered})
+                  </span>
+                  <span className="inline-flex items-center gap-1.5">
+                    <span className="w-3.5 h-3.5 rounded bg-sky-500 border border-sky-600 inline-block" />
+                    Đã làm ({questionGridStats.answered})
+                  </span>
+                </>
+              ) : (
+                <>
+                  <span className="inline-flex items-center gap-1.5">
+                    <span className="w-3.5 h-3.5 rounded bg-emerald-500 inline-block" />
+                    Đúng ({questionGridStats.correct})
+                  </span>
+                  <span className="inline-flex items-center gap-1.5">
+                    <span className="w-3.5 h-3.5 rounded bg-rose-500 inline-block" />
+                    Sai ({questionGridStats.wrong})
+                  </span>
+                </>
+              )}
+            </div>
+
+            {/* Filter tabs when reviewing submitted test */}
+            {isTestSubmitted && (
+              <div className="flex items-center gap-1">
+                {(
+                  [
+                    { key: "ALL" as const, label: `Tất cả (${activeQuestions.length})` },
+                    { key: "CORRECT" as const, label: `Đúng (${questionGridStats.correct})` },
+                    { key: "WRONG" as const, label: `Sai (${questionGridStats.wrong})` },
+                  ]
+                ).map((f) => (
+                  <button
+                    key={f.key}
+                    type="button"
+                    onClick={() => setTestReviewFilter(f.key)}
+                    className={`flex-1 py-1.5 rounded-lg text-[11px] font-bold transition cursor-pointer ${
+                      testReviewFilter === f.key
+                        ? "bg-blue-600 text-white shadow-2xs"
+                        : "bg-white border border-slate-200 text-slate-600 hover:bg-slate-100"
+                    }`}
+                  >
+                    {f.label}
+                  </button>
+                ))}
+              </div>
+            )}
+
+            {/* Question grid buttons */}
+            <div className="grid grid-cols-5 sm:grid-cols-8 lg:grid-cols-5 gap-2 overflow-y-auto pr-0.5 max-h-60 lg:max-h-none lg:flex-1 content-start py-0.5">
+              {activeQuestions.map((q, gIdx) => {
+                const chosen = userAnswers[gIdx];
+                const isAnswered = chosen !== undefined;
+                const isRight = chosen !== undefined && chosen === q.correctIndex;
+
+                if (isTestSubmitted) {
+                  if (testReviewFilter === "CORRECT" && !isRight) return null;
+                  if (testReviewFilter === "WRONG" && isRight) return null;
+                }
+
+                const grpIdx = passageGroups.findIndex((g) =>
+                  g.questions.some((item) => item.globalIndex === gIdx)
+                );
+                const isCurrent = grpIdx === currentGroupIndex;
+                const qNumLabel = q.questionNum || String(gIdx + 1);
+
+                let btnClass = "bg-white text-slate-800 border-2 border-slate-300 hover:border-sky-400";
+                if (isTestSubmitted) {
+                  btnClass = isRight
+                    ? "bg-emerald-500 text-white border-2 border-emerald-600 hover:bg-emerald-600"
+                    : "bg-rose-500 text-white border-2 border-rose-600 hover:bg-rose-600";
+                } else if (isAnswered) {
+                  btnClass = "bg-sky-500 text-white border-2 border-sky-600 hover:bg-sky-600 shadow-2xs";
+                }
+
+                return (
+                  <button
+                    key={gIdx}
+                    type="button"
+                    onClick={() => jumpToQuestion(gIdx)}
+                    title={
+                      isTestSubmitted
+                        ? `Câu ${qNumLabel}: ${isRight ? "Đúng" : "Sai"}`
+                        : `Câu ${qNumLabel}: ${isAnswered ? "Đã làm" : "Chưa làm"}`
+                    }
+                    className={`h-9 rounded-xl font-mono text-xs font-extrabold transition cursor-pointer flex items-center justify-center ${
+                      isCurrent ? "ring-2 ring-blue-700 ring-offset-1 scale-105" : ""
+                    } ${btnClass}`}
+                  >
+                    {qNumLabel}
+                  </button>
+                );
+              })}
+            </div>
+
+            {/* Submit / Result CTA */}
+            <div className="pt-2 border-t border-slate-200 space-y-2 shrink-0">
+              {!isTestSubmitted ? (
+                <button
+                  type="button"
+                  onClick={() => setShowTestConfirmModal(true)}
+                  className="w-full py-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-extrabold shadow-sm transition cursor-pointer flex items-center justify-center gap-1.5"
+                >
+                  <Send className="w-3.5 h-3.5" />
+                  <span>Nộp bài ({questionGridStats.answered}/{activeQuestions.length})</span>
+                </button>
+              ) : (
+                <div className="grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    onClick={handleRetakeTest}
+                    className="py-2 rounded-xl border border-slate-300 bg-white hover:bg-slate-100 text-slate-700 text-xs font-bold transition cursor-pointer flex items-center justify-center gap-1"
+                  >
+                    <RotateCcw className="w-3.5 h-3.5" />
+                    <span>Làm lại bài</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setShowTestResultModal(true)}
+                    className="py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold transition cursor-pointer flex items-center justify-center gap-1"
+                  >
+                    <Award className="w-3.5 h-3.5" />
+                    <span>Kết quả</span>
+                  </button>
+                </div>
+              )}
+            </div>
+          </aside>
+        )}
       </div>
 
       {/* BOTTOM NAV */}
@@ -2637,7 +3053,7 @@ export const ReadingPracticeWorkspace: React.FC<ReadingPracticeWorkspaceProps> =
             <ChevronLeft className="w-5 h-5" />
           </button>
 
-          {questionGridStats.unanswered === 0 && (
+          {!isTestMode && questionGridStats.unanswered === 0 && (
             <button
               type="button"
               onClick={() => setShowCompletionSummaryModal(true)}
@@ -2649,9 +3065,27 @@ export const ReadingPracticeWorkspace: React.FC<ReadingPracticeWorkspaceProps> =
             </button>
           )}
 
+          {isTestMode && !showTestQuestionBoard && (
+            <button
+              type="button"
+              onClick={() => setShowTestQuestionBoard(true)}
+              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-sky-600 hover:bg-sky-700 text-white text-xs font-extrabold transition shadow-xs cursor-pointer"
+              title="Hiện bảng danh sách câu hỏi"
+            >
+              <PanelRightOpen className="w-4 h-4" />
+              <span>Hiện bảng câu hỏi</span>
+            </button>
+          )}
+
           <button
             type="button"
-            onClick={() => setIsQuestionGridOpen(true)}
+            onClick={() => {
+              if (isTestMode) {
+                setShowTestQuestionBoard((prev) => !prev);
+              } else {
+                setIsQuestionGridOpen(true);
+              }
+            }}
             className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-extrabold transition shadow-xs cursor-pointer"
           >
             <Grid className="w-4 h-4" />
@@ -2744,10 +3178,12 @@ export const ReadingPracticeWorkspace: React.FC<ReadingPracticeWorkspaceProps> =
                   {/* Circular number buttons grid */}
                   <div className="grid grid-cols-6 sm:grid-cols-8 md:grid-cols-10 gap-2.5 sm:gap-3 py-1 justify-items-center">
                     {section.items.map((item) => {
-                      let btnStyle = "bg-slate-100 text-slate-700 border border-slate-300 hover:bg-slate-200";
+                      let btnStyle = isTestMode
+                        ? "bg-white text-slate-800 border-2 border-slate-300 hover:border-sky-400"
+                        : "bg-slate-100 text-slate-700 border border-slate-300 hover:bg-slate-200";
                       let statusText = "Chưa làm";
 
-                      if (item.isBookmarked) {
+                      if (item.isBookmarked && !isTestMode) {
                         btnStyle = "bg-amber-400 text-amber-950 border-2 border-amber-500 font-black shadow-xs hover:bg-amber-300";
                         statusText = "Cần check lại";
                       } else if (item.isGrpChecked) {
@@ -2759,8 +3195,10 @@ export const ReadingPracticeWorkspace: React.FC<ReadingPracticeWorkspaceProps> =
                           statusText = "Sai";
                         }
                       } else if (item.isAnswered) {
-                        btnStyle = "bg-blue-100 text-blue-900 border-2 border-blue-400 font-bold hover:bg-blue-200";
-                        statusText = "Đã chọn";
+                        btnStyle = isTestMode
+                          ? "bg-sky-500 text-white border-2 border-sky-600 font-bold hover:bg-sky-600"
+                          : "bg-blue-100 text-blue-900 border-2 border-blue-400 font-bold hover:bg-blue-200";
+                        statusText = isTestMode ? "Đã làm" : "Đã chọn";
                       }
 
                       return (
@@ -4146,6 +4584,159 @@ export const ReadingPracticeWorkspace: React.FC<ReadingPracticeWorkspaceProps> =
               </div>
             </div>
           </div>
+        );
+      })()}
+      {/* TEST MODE CONFIRM SUBMIT MODAL ("Làm tiếp" | "Xác nhận") */}
+      {isTestMode && showTestConfirmModal && !isTestSubmitted && typeof document !== "undefined" &&
+        createPortal(
+          <div className="fixed inset-0 z-[120] bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4 animate-in fade-in duration-150">
+            <div
+              className="bg-white rounded-3xl max-w-md w-full p-6 shadow-2xl border border-slate-200 space-y-5"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="flex items-start gap-3">
+                <div className="w-11 h-11 rounded-2xl bg-amber-100 text-amber-600 flex items-center justify-center shrink-0">
+                  <AlertTriangle className="w-5 h-5" />
+                </div>
+                <div className="space-y-1">
+                  <h3 className="text-lg font-extrabold text-slate-900">Xác nhận nộp bài Test?</h3>
+                  <p className="text-xs text-slate-600 leading-relaxed">
+                    Bạn đã làm <strong className="text-sky-600">{questionGridStats.answered}/{activeQuestions.length}</strong> câu.
+                    {questionGridStats.unanswered > 0 ? (
+                      <span className="block mt-1 text-amber-700 font-semibold">
+                        Còn <strong>{questionGridStats.unanswered}</strong> câu chưa chọn đáp án (sẽ tính chưa đúng nếu nộp ngay).
+                      </span>
+                    ) : (
+                      <span className="block mt-1 text-emerald-700 font-semibold">
+                        Bạn đã chọn đủ đáp án cho toàn bộ câu hỏi!
+                      </span>
+                    )}
+                  </p>
+                </div>
+              </div>
+
+              <div className="flex items-center justify-end gap-2.5 pt-2 border-t border-slate-100">
+                <button
+                  type="button"
+                  onClick={() => setShowTestConfirmModal(false)}
+                  className="px-5 py-2.5 rounded-xl border border-slate-300 bg-white hover:bg-slate-100 text-slate-700 text-xs font-bold transition cursor-pointer"
+                >
+                  Làm tiếp
+                </button>
+                <button
+                  type="button"
+                  onClick={handleConfirmSubmitTest}
+                  className="px-5 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-extrabold shadow-sm transition cursor-pointer"
+                >
+                  Xác nhận
+                </button>
+              </div>
+            </div>
+          </div>,
+          document.body
+        )}
+
+      {/* TEST MODE RESULT SUMMARY MODAL (Chuẩn thiết kế Ảnh 3 & Ảnh 4) */}
+      {isTestMode && showTestResultModal && isTestSubmitted && typeof document !== "undefined" && (() => {
+        const total = Math.max(1, activeQuestions.length);
+        const correct = questionGridStats.correct;
+        const wrong = total - correct;
+        const accuracy = Math.round((correct / total) * 100);
+        const passTarget = 80;
+        const isPassed = accuracy >= passTarget;
+
+        return createPortal(
+          <div className="fixed inset-0 z-[120] bg-slate-900/65 backdrop-blur-xs flex items-center justify-center p-4 animate-in fade-in duration-150">
+            <div
+              className="bg-white rounded-3xl max-w-2xl w-full p-6 sm:p-8 shadow-2xl border border-slate-200 text-center space-y-6"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="w-16 h-16 rounded-2xl bg-blue-50 text-blue-600 flex items-center justify-center mx-auto border border-blue-100">
+                <Award className="w-8 h-8" />
+              </div>
+
+              <div className="space-y-1">
+                <h2 className="text-2xl font-extrabold text-slate-900">
+                  Kết Quả Bài Test Đọc Hiểu
+                </h2>
+                <p className="text-xs text-slate-500">
+                  Mục tiêu chuẩn đầu ra theo cấu hình: <strong>≥ {passTarget}% đúng</strong> · Thời gian làm bài:{" "}
+                  <strong>{formatTimer(timerSeconds)}</strong>
+                </p>
+              </div>
+
+              <div className="grid grid-cols-3 gap-3 max-w-md mx-auto rounded-2xl bg-slate-50 border border-slate-200 p-4">
+                <div>
+                  <p className="text-[11px] text-slate-500 uppercase font-bold">Câu đúng</p>
+                  <p className="text-xl font-extrabold text-emerald-600">
+                    {correct} / {total}
+                  </p>
+                </div>
+                <div className="border-x border-slate-200">
+                  <p className="text-[11px] text-slate-500 uppercase font-bold">Câu sai</p>
+                  <p className="text-xl font-extrabold text-rose-600">{wrong}</p>
+                </div>
+                <div>
+                  <p className="text-[11px] text-slate-500 uppercase font-bold">Chính xác</p>
+                  <p className={`text-xl font-extrabold ${isPassed ? "text-emerald-600" : "text-amber-600"}`}>
+                    {accuracy}%
+                  </p>
+                </div>
+              </div>
+
+              {isPassed ? (
+                <div className="p-4 rounded-2xl bg-emerald-50 border border-emerald-200 text-emerald-900 text-xs space-y-1 text-center max-w-md mx-auto">
+                  <div className="flex items-center justify-center gap-1.5 font-bold text-sm text-emerald-700">
+                    <CheckCircle2 className="w-4 h-4 text-emerald-600" />
+                    <span>ĐẠT CHUẨN ĐẦU RA ({accuracy}% ≥ {passTarget}%)</span>
+                  </div>
+                  <p className="text-slate-600 leading-relaxed">
+                    Chúc mừng bạn! Kết quả đã được cập nhật vào thẻ bài học và hệ thống thống kê.
+                  </p>
+                </div>
+              ) : (
+                <div className="p-4 rounded-2xl bg-amber-50 border border-amber-200 text-amber-900 text-xs space-y-1 text-center max-w-md mx-auto">
+                  <div className="flex items-center justify-center gap-1.5 font-bold text-sm text-amber-800">
+                    <AlertTriangle className="w-4 h-4 text-amber-600" />
+                    <span>Chưa đạt mốc chuẩn ({accuracy}% &lt; {passTarget}%)</span>
+                  </div>
+                  <p className="text-slate-600 leading-relaxed">
+                    Hệ thống SRS (lặp lại ngắt quãng) đã ghi nhận các câu sai để bạn xem lại và ôn tập hiệu quả hơn.
+                  </p>
+                </div>
+              )}
+
+              <div className="flex flex-wrap items-center justify-center gap-3 pt-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShowTestResultModal(false);
+                    setCurrentGroupIndex(0);
+                  }}
+                  className="px-5 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold shadow-xs transition-colors cursor-pointer flex items-center gap-1.5"
+                >
+                  <BookOpen className="w-3.5 h-3.5" />
+                  <span>Xem lại từng câu</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={handleRetakeTest}
+                  className="px-5 py-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold transition-colors cursor-pointer flex items-center gap-1.5"
+                >
+                  <RotateCcw className="w-3.5 h-3.5" />
+                  <span>Làm lại bài</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={onClose}
+                  className="px-6 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold shadow-xs transition-colors cursor-pointer"
+                >
+                  Đóng
+                </button>
+              </div>
+            </div>
+          </div>,
+          document.body
         );
       })()}
     </div>
