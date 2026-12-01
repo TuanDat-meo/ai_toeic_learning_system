@@ -24,6 +24,10 @@ import {
 import { StudentGrammarGrid } from "@/components/grammar/StudentGrammarGrid";
 import { GrammarTodayStrip } from "@/components/grammar/GrammarTodayStrip";
 import {
+  GrammarAdvancedPracticePanel,
+  type GrammarPracticeLaunchConfig,
+} from "@/components/grammar/GrammarAdvancedPracticePanel";
+import {
   GrammarTopicDetailModal,
   GrammarQuizModal,
 } from "@/components/admin/content/grammar/GrammarModals";
@@ -37,6 +41,7 @@ export default function StudentGrammarPage() {
   const [theoryTopic, setTheoryTopic] = useState<GrammarTopicItem | null>(null);
   const [quizActive, setQuizActive] = useState<boolean>(false);
   const [activeTopicForQuiz, setActiveTopicForQuiz] = useState<GrammarTopicItem | null>(null);
+  const [customPracticeSession, setCustomPracticeSession] = useState<GrammarPracticeLaunchConfig | null>(null);
   const [quizStartIndex, setQuizStartIndex] = useState<number>(0);
   const [isQuizRedoWrong, setIsQuizRedoWrong] = useState<boolean>(false);
 
@@ -77,9 +82,18 @@ export default function StudentGrammarPage() {
   }, [loadTopics]);
 
   const startTopicQuiz = async (topic: GrammarTopicItem, startIndex = 0, isRedoWrong = false) => {
+    setCustomPracticeSession(null);
     setActiveTopicForQuiz(topic);
     setQuizStartIndex(startIndex);
     setIsQuizRedoWrong(isRedoWrong);
+    setQuizActive(true);
+  };
+
+  const handleLaunchAdvancedPractice = (config: GrammarPracticeLaunchConfig) => {
+    setCustomPracticeSession(config);
+    setActiveTopicForQuiz(config.activeTopic);
+    setQuizStartIndex(0);
+    setIsQuizRedoWrong(false);
     setQuizActive(true);
   };
 
@@ -95,7 +109,7 @@ export default function StudentGrammarPage() {
         topicId,
         questionId,
         selectedOption,
-        "PRACTICE",
+        customPracticeSession?.mode || "PRACTICE",
         0,
         eventId,
       );
@@ -271,6 +285,14 @@ export default function StudentGrammarPage() {
         </div>
       )}
 
+      {/* Luyện tập ngữ pháp nâng cao (Theo bộ / Toàn bộ / Xáo trộn nhiều bộ / Bẫy đề thi) */}
+      {!loading && topics.length > 0 && (
+        <GrammarAdvancedPracticePanel
+          topics={topics}
+          onLaunchPractice={handleLaunchAdvancedPractice}
+        />
+      )}
+
       {/* Grid chuyên đề cho học viên */}
       {!loading && topics.length > 0 && (
         <StudentGrammarGrid
@@ -294,17 +316,33 @@ export default function StudentGrammarPage() {
       />
 
       {/* Modal Làm bài tập trắc nghiệm toàn màn hình */}
-      {activeTopicForQuiz && (
+      {(activeTopicForQuiz || customPracticeSession) && (
         <GrammarQuizModal
           isOpen={quizActive}
-          title={`Luyện tập: ${activeTopicForQuiz.titleVi || activeTopicForQuiz.title} (${activeTopicForQuiz.code})`}
-          questions={activeTopicForQuiz.questions || []}
-          activeTopic={activeTopicForQuiz}
+          title={
+            customPracticeSession
+              ? customPracticeSession.title
+              : `Luyện tập: ${activeTopicForQuiz?.titleVi || activeTopicForQuiz?.title} (${activeTopicForQuiz?.code})`
+          }
+          questions={
+            customPracticeSession
+              ? customPracticeSession.questions
+              : activeTopicForQuiz?.questions || []
+          }
+          activeTopic={
+            customPracticeSession ? customPracticeSession.activeTopic : activeTopicForQuiz
+          }
+          practiceMode={customPracticeSession ? customPracticeSession.practiceMode : undefined}
+          shuffleOverride={customPracticeSession ? customPracticeSession.shuffle : undefined}
+          showExplanationOverride={
+            customPracticeSession ? customPracticeSession.showExplanationImmediately : undefined
+          }
           initialIndex={quizStartIndex}
           isRedoWrongOnly={isQuizRedoWrong}
           onClose={() => {
             setQuizActive(false);
             setActiveTopicForQuiz(null);
+            setCustomPracticeSession(null);
             void loadTopics(); // Refresh progress after quiz
           }}
           onRecordResult={handleRecordResult}

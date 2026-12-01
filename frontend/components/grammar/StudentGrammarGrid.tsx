@@ -11,6 +11,7 @@ import {
   X,
   Target,
   BookOpen,
+  FileText,
   RotateCcw,
   ChevronDown,
   CheckCircle2,
@@ -20,6 +21,7 @@ import {
 import { GrammarTopicItem } from "@/app/admin/content/grammar/types";
 import { StudentCardProgressAction } from "@/components/common/StudentCardProgressAction";
 import { searchGrammar, setGrammarBookmark, removeGrammarBookmark } from "@/lib/api/grammar";
+import { getGrammarTopicDisplayStats } from "@/lib/grammarDisplayStats";
 
 interface StudentGrammarGridProps {
   topics: GrammarTopicItem[];
@@ -29,20 +31,23 @@ interface StudentGrammarGridProps {
 
 function StudentGrammarCardItem({
   topic,
+  allTopics,
   onOpenTheory,
   onStartQuiz,
   isBookmarked,
   onToggleBookmark,
 }: {
   topic: GrammarTopicItem;
+  allTopics: GrammarTopicItem[];
   onOpenTheory: (topic: GrammarTopicItem) => void;
   onStartQuiz: (topic: GrammarTopicItem, startIndex?: number, isRedoWrong?: boolean) => void;
   isBookmarked: boolean;
   onToggleBookmark: (topicId: string, currentState: boolean) => void;
 }) {
   const router = useRouter();
-  const totalQ = topic.questions?.length || topic.totalQuestions || 0;
-  const trapsCount = topic.traps?.length || 0;
+  const childTopics = allTopics.filter((item) => item.parentTopicId === topic.id);
+  const displayStats = getGrammarTopicDisplayStats(topic, allTopics);
+  const totalQ = displayStats.questionCount;
   const completedQ = topic.completedQuestions ?? 0;
   const progressPercent = totalQ ? Math.min(100, Math.round((completedQ / totalQ) * 100)) : 0;
 
@@ -141,45 +146,59 @@ function StudentGrammarCardItem({
           </span>
           <span className="flex items-center gap-1.5 font-medium">
             <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-amber-500 sm:h-4 sm:w-4" />
-            {trapsCount} bẫy đề thi
+            {displayStats.trapCount} bẫy đề thi
+          </span>
+          <span className="flex items-center gap-1.5 font-medium">
+            <FileText className="h-3.5 w-3.5 shrink-0 text-indigo-500 sm:h-4 sm:w-4" />
+            {displayStats.exampleCount} ví dụ
           </span>
         </div>
 
-        {/* Progress Bar */}
-        <div className="space-y-1">
-          <div className="flex justify-between gap-2 text-xs font-medium text-slate-500">
-            <span>Tiến độ</span>
-            <span className="font-semibold text-slate-700">
-              {completedQ}/{totalQ} câu ({progressPercent}%)
-            </span>
-          </div>
-          <div className="h-1.5 overflow-hidden rounded-full bg-slate-100">
-            <div
-              className={`h-full rounded-full transition-all duration-300 ${
-                progressPercent >= 100
-                  ? "bg-emerald-500"
-                  : progressPercent > 0
-                  ? "bg-blue-600"
-                  : "bg-slate-200"
-              }`}
-              style={{ width: `${progressPercent}%` }}
-            />
-          </div>
-        </div>
+        {childTopics.length > 0 ? (
+          <button
+            type="button"
+            onClick={() => onOpenTheory(topic)}
+            className="w-full rounded-xl border border-blue-200 bg-blue-50 px-3 py-2.5 text-xs font-bold text-blue-700 transition hover:bg-blue-100"
+          >
+            Xem {childTopics.length} chủ điểm con và luyện tập
+          </button>
+        ) : (
+          <>
+            <div className="space-y-1">
+              <div className="flex justify-between gap-2 text-xs font-medium text-slate-500">
+                <span>Tiến độ</span>
+                <span className="font-semibold text-slate-700">
+                  {completedQ}/{totalQ} câu ({progressPercent}%)
+                </span>
+              </div>
+              <div className="h-1.5 overflow-hidden rounded-full bg-slate-100">
+                <div
+                  className={`h-full rounded-full transition-all duration-300 ${
+                    progressPercent >= 100
+                      ? "bg-emerald-500"
+                      : progressPercent > 0
+                        ? "bg-blue-600"
+                        : "bg-slate-200"
+                  }`}
+                  style={{ width: `${progressPercent}%` }}
+                />
+              </div>
+            </div>
 
-        {/* Action Controls */}
-        <StudentCardProgressAction
-          progressKey={`grammar-${topic.id}`}
-          totalQuestions={totalQ}
-          savedCount={topic.savedCount ?? (isBookmarked ? 1 : 0)}
-          completedCount={completedQ}
-          wrongCountOverride={topic.wrongCount ?? 0}
-          actionLabel={completedQ > 0 ? "Tiếp tục" : "Luyện tập"}
-          onStart={(nextIdx) => onStartQuiz(topic, nextIdx, false)}
-          onRedoWrong={() => onStartQuiz(topic, 0, true)}
-          onOpenTheory={() => onOpenTheory(topic)}
-          onOpenSaved={() => router.push(`/grammar/notebook?topicId=${encodeURIComponent(topic.id)}`)}
-        />
+            <StudentCardProgressAction
+              progressKey={`grammar-${topic.id}`}
+              totalQuestions={totalQ}
+              savedCount={topic.savedCount ?? (isBookmarked ? 1 : 0)}
+              completedCount={completedQ}
+              wrongCountOverride={topic.wrongCount ?? 0}
+              actionLabel={completedQ > 0 ? "Tiếp tục" : "Luyện tập"}
+              onStart={(nextIdx) => onStartQuiz(topic, nextIdx, false)}
+              onRedoWrong={() => onStartQuiz(topic, 0, true)}
+              onOpenTheory={() => onOpenTheory(topic)}
+              onOpenSaved={() => router.push(`/grammar/notebook?topicId=${encodeURIComponent(topic.id)}`)}
+            />
+          </>
+        )}
       </div>
     </article>
   );
@@ -617,6 +636,7 @@ export const StudentGrammarGrid: React.FC<StudentGrammarGridProps> = ({
             <StudentGrammarCardItem
               key={topic.id}
               topic={topic}
+              allTopics={topics}
               onOpenTheory={onOpenTheory}
               onStartQuiz={onStartQuiz}
               isBookmarked={bookmarkedTopicIds.has(topic.id)}

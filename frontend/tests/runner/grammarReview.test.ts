@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import type { GrammarTopicItem } from "../../app/admin/content/grammar/types.ts";
 import { analyzeGrammarTopic } from "../../lib/grammarReview.ts";
+import { getGrammarTopicDisplayStats } from "../../lib/grammarDisplayStats.ts";
 
 function createTopic(examples: GrammarTopicItem["examples"]): GrammarTopicItem {
   return {
@@ -98,4 +99,27 @@ test("Grammar review reports an exact duplicate question including its choices",
 
   assert.equal(duplicateFindings.length, 1);
   assert.equal(duplicateFindings[0].id, "duplicate-question-1");
+});
+
+test("Grammar topic display stats aggregate child content like the admin view", () => {
+  const parent = createTopic([]);
+  parent.id = "parent";
+  const child = createTopic([{ sentence: "She works every day.", translation: "Cô ấy làm việc mỗi ngày." }]);
+  child.id = "child";
+  child.parentTopicId = parent.id;
+  child.questions = [createQuestion(1, { A: "works", B: "work", C: "working", D: "worked" })];
+  child.metadata = {
+    traps: {
+      commonMistakes: ["Quên chia động từ"],
+      confusingStructures: ["Nhầm chủ ngữ số ít"],
+    },
+  };
+
+  assert.deepEqual(getGrammarTopicDisplayStats(parent, [parent, child]), {
+    questionCount: 1,
+    exampleCount: 1,
+    trapCount: 3,
+    hasQuestions: true,
+    hasExamples: true,
+  });
 });
