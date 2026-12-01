@@ -42,7 +42,7 @@ function StudentReadingCardItem({
     });
     return seen.size > 0
       ? seen.size
-      : (card as { savedVocabCount?: number }).savedVocabCount ?? 2;
+      : (card as { savedVocabCount?: number }).savedVocabCount ?? 0;
   }, [card]);
 
   return (

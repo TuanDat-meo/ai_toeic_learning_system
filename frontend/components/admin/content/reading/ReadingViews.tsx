@@ -656,14 +656,7 @@ export const ReadingPassageBankView: React.FC<ReadingPassageBankViewProps> = ({
 // ==========================================
 // 2. PHÂN TÍCH TỐC ĐỘ ĐỌC & ĐỘ CHÍNH XÁC (READING SPEED & ACCURACY ANALYTICS)
 // ==========================================
-export const ReadingAnalyticsView: React.FC = () => (
-  <div className="rounded-2xl border border-slate-200 bg-white p-8 text-center">
-    <h3 className="text-base font-semibold text-slate-900">Chưa có dữ liệu phân tích</h3>
-    <p className="mt-2 text-sm text-slate-500">
-      Báo cáo sẽ hiển thị khi hệ thống có dữ liệu kết quả học tập được lưu trên máy chủ.
-    </p>
-  </div>
-);
+export { ReadingAnalyticsView } from "./ReadingAnalyticsView";
 
 export const ReadingCurriculumView: React.FC = () => {
   const LOCAL_CONFIG_KEY = "toeic_reading_time_config";

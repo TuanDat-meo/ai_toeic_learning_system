@@ -129,15 +129,17 @@ export default function ReadingLearningPage() {
   const [auditCard, setAuditCard] = useState<ExerciseCardData | null>(null);
   const [showImportModal, setShowImportModal] = useState(false);
   const [highlightedCardId, setHighlightedCardId] = useState<string | null>(null);
+  const [highlightedCardIds, setHighlightedCardIds] = useState<string[]>([]);
   const [deleteAllDraftsList, setDeleteAllDraftsList] = useState<ExerciseCardData[] | null>(null);
 
   const handleToggleCardStatus = async (card: ExerciseCardData) => {
     const nextStatus: "draft" | "published" = card.status === "draft" ? "published" : "draft";
-    const updatedCard: ExerciseCardData = {
-      ...card,
-      status: nextStatus,
-    };
     try {
+      const fullCard = await ensureCardDetails(card);
+      const updatedCard: ExerciseCardData = {
+        ...fullCard,
+        status: nextStatus,
+      };
       const savedCard = await updateAdminReadingCard(card.id, updatedCard);
       updateCardsState((prev) => prev.map((c) => (c.id === card.id ? savedCard : c)));
     } catch (err) {
@@ -179,9 +181,10 @@ export default function ReadingLearningPage() {
     let updatedCards: ExerciseCardData[];
     try {
       updatedCards = await Promise.all(
-        draftCards.map((card) =>
-          updateAdminReadingCard(card.id, { ...card, status: "published" })
-        )
+        draftCards.map(async (card) => {
+          const fullCard = await ensureCardDetails(card);
+          return updateAdminReadingCard(card.id, { ...fullCard, status: "published" });
+        })
       );
     } catch (err) {
       window.dispatchEvent(new CustomEvent("toeic-reading-cards-updated"));
@@ -674,6 +677,7 @@ export default function ReadingLearningPage() {
           cards={filteredCards}
           viewMode={viewMode}
           highlightedCardId={highlightedCardId}
+          highlightedCardIds={highlightedCardIds}
           onStartPractice={(card) => {
             void ensureCardDetails(card).then((hydrated) => setAuditCard(hydrated));
           }}
@@ -708,7 +712,10 @@ export default function ReadingLearningPage() {
       )}
 
       {activeMainTab === "reading_analytics" && (
-        <ReadingAnalyticsView />
+        <ReadingAnalyticsView
+          cards={cards}
+          onOpenPracticeCard={(card) => setActivePracticeCard(card)}
+        />
       )}
 
       {activeMainTab === "curriculum" && (
@@ -791,9 +798,14 @@ export default function ReadingLearningPage() {
           });
 
           if (savedCards.length > 0) {
-            setHighlightedCardId(savedCards[0].id);
+            const savedIds = savedCards.map((c) => c.id);
+            setHighlightedCardId(savedIds[0]);
+            setHighlightedCardIds(savedIds);
             setTimeout(() => {
-              setHighlightedCardId((current) => (savedCards.some((c) => c.id === current) ? null : current));
+              setHighlightedCardId((current) => (savedIds.includes(current ?? "") ? null : current));
+              setHighlightedCardIds((current) =>
+                current.filter((id) => !savedIds.includes(id))
+              );
             }, 8000);
           }
 

@@ -27,8 +27,10 @@ public class AdminDashboardController {
                     (SELECT count(*) FROM vocabulary_items item
                      JOIN vocabulary_test_sets vocab_set ON vocab_set.id = item.set_id
                      WHERE vocab_set.status = 'PUBLISHED') AS published_vocabularies,
-                    (SELECT count(*) FROM reading_passages) AS total_reading_passages,
-                    (SELECT count(*) FROM reading_passages WHERE status = 'PUBLISHED') AS published_reading_passages,
+                    (SELECT count(*) FROM reading_exercise_cards) AS total_reading_passages,
+                    (SELECT count(*) FROM reading_exercise_cards WHERE status = 'published') AS published_reading_passages,
+                    (SELECT count(*) FROM mock_test_items) AS total_mock_tests,
+                    (SELECT count(*) FROM mock_test_items WHERE status = 'PUBLISHED') AS published_mock_tests,
                     ((SELECT count(*) FROM reading_passages WHERE status = 'PENDING_REVIEW')
                      + (SELECT count(*) FROM questions WHERE status = 'PENDING_REVIEW')
                      + (SELECT count(*) FROM grammar_topics WHERE status = 'IN_REVIEW')) AS pending_reviews,
@@ -36,7 +38,34 @@ public class AdminDashboardController {
                      WHERE created_at >= now() - interval '7 days') AS imports_last_7_days,
                     (SELECT count(*) FROM import_batches
                      WHERE created_at >= now() - interval '7 days'
-                       AND status IN ('FAILED', 'NO_VALID_ROWS')) AS failed_import_batches_last_7_days
+                       AND status IN ('FAILED', 'NO_VALID_ROWS')) AS failed_import_batches_last_7_days,
+                    (SELECT count(*) FROM (
+                        SELECT completed_at AS created_at FROM user_mock_test_attempts
+                        UNION ALL
+                        SELECT updated_at AS created_at FROM user_reading_progress WHERE studied_questions > 0
+                        UNION ALL
+                        SELECT updated_at AS created_at FROM user_listening_progress WHERE completed_questions > 0
+                        UNION ALL
+                        SELECT updated_at AS created_at FROM user_grammar_progress WHERE completed_questions > 0
+                    ) attempts_all) AS total_test_attempts,
+                    (SELECT count(*) FROM (
+                        SELECT completed_at AS created_at FROM user_mock_test_attempts
+                        UNION ALL
+                        SELECT updated_at AS created_at FROM user_reading_progress WHERE studied_questions > 0
+                        UNION ALL
+                        SELECT updated_at AS created_at FROM user_listening_progress WHERE completed_questions > 0
+                        UNION ALL
+                        SELECT updated_at AS created_at FROM user_grammar_progress WHERE completed_questions > 0
+                    ) attempts_7d WHERE created_at >= now() - interval '7 days') AS test_attempts_last_7_days,
+                    (SELECT count(*) FROM (
+                        SELECT completed_at AS created_at FROM user_mock_test_attempts
+                        UNION ALL
+                        SELECT updated_at AS created_at FROM user_reading_progress WHERE studied_questions > 0
+                        UNION ALL
+                        SELECT updated_at AS created_at FROM user_listening_progress WHERE completed_questions > 0
+                        UNION ALL
+                        SELECT updated_at AS created_at FROM user_grammar_progress WHERE completed_questions > 0
+                    ) attempts_30d WHERE created_at >= now() - interval '30 days') AS test_attempts_last_30_days
                 """, (rs, rowNum) -> new SummaryBase(
                 rs.getInt("active_students"),
                 rs.getInt("new_students_last_7_days"),
@@ -44,9 +73,16 @@ public class AdminDashboardController {
                 rs.getInt("published_vocabularies"),
                 rs.getInt("total_reading_passages"),
                 rs.getInt("published_reading_passages"),
+                rs.getInt("total_mock_tests"),
+                rs.getInt("published_mock_tests"),
                 rs.getInt("pending_reviews"),
                 rs.getInt("imports_last_7_days"),
-                rs.getInt("failed_import_batches_last_7_days")));
+                rs.getInt("failed_import_batches_last_7_days"),
+                rs.getInt("total_test_attempts"),
+                rs.getInt("test_attempts_last_7_days"),
+                rs.getInt("test_attempts_last_30_days")));
+        List<AttemptCount> weeklyAttempts = loadDailyTestAttempts(7);
+        List<AttemptCount> monthlyAttempts = loadDailyTestAttempts(30);
         Summary summary = new Summary(
                 base.activeStudents(),
                 base.newStudentsLast7Days(),
@@ -54,15 +90,44 @@ public class AdminDashboardController {
                 base.publishedVocabularies(),
                 base.totalReadingPassages(),
                 base.publishedReadingPassages(),
+                base.totalMockTests(),
+                base.publishedMockTests(),
                 base.pendingReviews(),
                 base.importsLast7Days(),
                 base.failedImportBatchesLast7Days(),
+                base.totalTestAttempts(),
+                base.testAttemptsLast7Days(),
+                base.testAttemptsLast30Days(),
+                weeklyAttempts,
+                monthlyAttempts,
                 loadWeeklyRegistrations(),
                 loadRecentImports());
         return new AdminDashboard(
                 OffsetDateTime.now().toString(),
                 new SystemStatus("UP", "UP"),
                 summary);
+    }
+
+    private List<AttemptCount> loadDailyTestAttempts(int days) {
+        int offsetDays = Math.max(0, days - 1);
+        return jdbc.query("""
+                SELECT calendar.day::date AS attempt_date, count(attempts.created_at) AS attempt_count
+                FROM generate_series(current_date - CAST(? AS integer), current_date, interval '1 day') calendar(day)
+                LEFT JOIN (
+                    SELECT completed_at AS created_at FROM user_mock_test_attempts
+                    UNION ALL
+                    SELECT updated_at AS created_at FROM user_reading_progress WHERE studied_questions > 0
+                    UNION ALL
+                    SELECT updated_at AS created_at FROM user_listening_progress WHERE completed_questions > 0
+                    UNION ALL
+                    SELECT updated_at AS created_at FROM user_grammar_progress WHERE completed_questions > 0
+                ) attempts ON attempts.created_at >= calendar.day
+                    AND attempts.created_at < calendar.day + interval '1 day'
+                GROUP BY calendar.day
+                ORDER BY calendar.day
+                """, (rs, rowNum) -> new AttemptCount(
+                rs.getDate("attempt_date").toLocalDate().toString(),
+                rs.getInt("attempt_count")), offsetDays);
     }
 
     private List<RegistrationCount> loadWeeklyRegistrations() {
@@ -81,11 +146,11 @@ public class AdminDashboardController {
 
     private List<RecentImport> loadRecentImports() {
         return jdbc.query("""
-                SELECT COALESCE(NULLIF(batch.file_name, ''), source.name) AS file_name,
+                SELECT COALESCE(NULLIF(batch.file_name, ''), source.name, 'Lô nhập dữ liệu') AS file_name,
                        batch.status, batch.total_records, batch.success_count, batch.failed_count,
                        batch.created_at
                 FROM import_batches batch
-                JOIN content_sources source ON source.id = batch.source_id
+                LEFT JOIN content_sources source ON source.id = batch.source_id
                 ORDER BY batch.created_at DESC
                 LIMIT 5
                 """, (rs, rowNum) -> new RecentImport(
@@ -112,11 +177,20 @@ public class AdminDashboardController {
             int publishedVocabularies,
             int totalReadingPassages,
             int publishedReadingPassages,
+            int totalMockTests,
+            int publishedMockTests,
             int pendingReviews,
             int importsLast7Days,
             int failedImportBatchesLast7Days,
+            int totalTestAttempts,
+            int testAttemptsLast7Days,
+            int testAttemptsLast30Days,
+            List<AttemptCount> weeklyTestAttempts,
+            List<AttemptCount> monthlyTestAttempts,
             List<RegistrationCount> weeklyRegistrations,
             List<RecentImport> recentImports) { }
+
+    public record AttemptCount(String date, int count) { }
 
     public record RegistrationCount(String date, int count) { }
 
@@ -135,7 +209,12 @@ public class AdminDashboardController {
             int publishedVocabularies,
             int totalReadingPassages,
             int publishedReadingPassages,
+            int totalMockTests,
+            int publishedMockTests,
             int pendingReviews,
             int importsLast7Days,
-            int failedImportBatchesLast7Days) { }
+            int failedImportBatchesLast7Days,
+            int totalTestAttempts,
+            int testAttemptsLast7Days,
+            int testAttemptsLast30Days) { }
 }

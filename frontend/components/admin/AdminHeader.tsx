@@ -404,12 +404,12 @@ export function AdminHeader({ onMenuClick }: { onMenuClick: () => void }) {
           type="button"
           aria-label="Mở điều hướng"
           onClick={onMenuClick}
-          className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg text-slate-600 hover:bg-slate-100 md:hidden"
+          className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg text-slate-600 hover:bg-slate-100 lg:hidden"
         >
           <Menu aria-hidden="true" className="h-5 w-5" />
         </button>
 
-        <div className="flex min-w-0 flex-1 items-center gap-3 md:w-[19rem] md:flex-none">
+        <div className="flex min-w-0 flex-1 items-center gap-3 lg:w-[15rem] xl:w-[17rem] lg:flex-none">
           <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-gradient-to-tr from-blue-700 to-blue-500 text-sm font-bold text-white shadow-md shadow-blue-500/20">AI</span>
           <span className="min-w-0">
             <span className="flex items-center gap-2">

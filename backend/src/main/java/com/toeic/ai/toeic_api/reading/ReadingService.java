@@ -286,7 +286,29 @@ public class ReadingService {
         NormalizedReadingCard card = normalizeCardData(data, forcedId);
         if (card == null) return null;
 
-        String upsert = """
+        // Guard: when updating an existing card with a summary-only payload (empty questions/passages/passageText),
+        // preserve existing DB sample_questions, passages, passage_text and theory instead of wiping them.
+        boolean summaryPayload = forcedId != null
+                && card.sampleQuestions().isEmpty()
+                && card.passages().isEmpty()
+                && (card.passageText() == null || card.passageText().isBlank());
+
+        String upsert = summaryPayload ? """
+                INSERT INTO reading_exercise_cards (
+                    id, title, category, sub_category, subtitle, tag, status,
+                    total_questions, passage_text, passage_text_vi,
+                    passages, theory, sample_questions, order_index, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?::jsonb, ?::jsonb, ?::jsonb, 0, now())
+                ON CONFLICT (id) DO UPDATE SET
+                    title = EXCLUDED.title,
+                    category = EXCLUDED.category,
+                    sub_category = EXCLUDED.sub_category,
+                    subtitle = EXCLUDED.subtitle,
+                    tag = EXCLUDED.tag,
+                    status = EXCLUDED.status,
+                    total_questions = CASE WHEN jsonb_array_length(reading_exercise_cards.sample_questions) > 0 THEN reading_exercise_cards.total_questions ELSE EXCLUDED.total_questions END,
+                    updated_at = now()
+                """ : """
                 INSERT INTO reading_exercise_cards (
                     id, title, category, sub_category, subtitle, tag, status,
                     total_questions, passage_text, passage_text_vi,

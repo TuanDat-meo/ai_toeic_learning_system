@@ -98,7 +98,7 @@ public class SecurityConfig {
                         .requestMatchers("/api/community/**").authenticated()
                         .requestMatchers("/api/announcements/**").authenticated()
                         .requestMatchers("/api/question-corrections/**").authenticated()
-                        .requestMatchers("/api/admin/support/**", "/api/admin/chat/support",
+                        .requestMatchers("/api/admin/dashboard", "/api/admin/support/**", "/api/admin/chat/support",
                             "/api/admin/announcements", "/api/admin/announcements/**",
                             "/api/admin/settings", "/api/admin/settings/**",
                             "/api/admin/mock-tests/**", "/api/admin/reading/**",
