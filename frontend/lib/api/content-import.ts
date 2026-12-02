@@ -233,10 +233,17 @@ export function downloadContentImportReviewReport(batchId: string) {
   );
 }
 
-export function publishContentImport(batchId: string, options?: { alsoSyncListeningQuestionsToBank?: boolean }) {
+export function publishContentImport(
+  batchId: string,
+  options?: { alsoSyncListeningQuestionsToBank?: boolean; overwriteDuplicates?: boolean }
+) {
+  const params = new URLSearchParams();
+  if (options?.alsoSyncListeningQuestionsToBank) params.set('alsoSyncListeningQuestionsToBank', 'true');
+  if (options?.overwriteDuplicates) params.set('overwriteDuplicates', 'true');
+  const qs = params.toString();
   return writeAuthRequest<ImportBatchSummary>(
     'POST',
-    `/api/admin/data/import/batches/${encodeURIComponent(batchId)}/publish${options?.alsoSyncListeningQuestionsToBank ? '?alsoSyncListeningQuestionsToBank=true' : ''}`,
+    `/api/admin/data/import/batches/${encodeURIComponent(batchId)}/publish${qs ? `?${qs}` : ''}`,
   );
 }
 

@@ -14,6 +14,10 @@ import { getQuestionCorrection, type QuestionCorrection } from "@/lib/api/suppor
 import { saveItemProgress } from "@/lib/practiceProgress";
 import { getEnrichedVocabDetail } from "@/lib/toeicVocabDetailEnricher";
 import {
+  extractYearAndTestFromText,
+  normalizeMockMediaUrl,
+} from "@/lib/mockTestImportParser";
+import {
   ArrowLeft,
   Languages,
   Sparkles,
@@ -49,7 +53,6 @@ import {
 } from "lucide-react";
 import { AudioWaveformPlayer } from "@/components/common/AudioWaveformPlayer";
 import { ListeningAiTutorModal } from "@/components/admin/content/listening/ListeningStudyToolsModals";
-import { recordListeningAttempt } from "@/lib/api/listening";
 
 interface MockTestPracticeModalProps {
   test: TestItem;
@@ -1068,7 +1071,12 @@ export const MockTestPracticeModal: React.FC<MockTestPracticeModalProps> = ({
                 {currentQ && currentQ.imageUrl && (
                   <div className="bg-white rounded-2xl border border-slate-200/90 p-4 shadow-xs flex items-center justify-center overflow-hidden">
                     <img
-                      src={currentQ.imageUrl}
+                      src={
+                        normalizeMockMediaUrl(
+                          currentQ.imageUrl,
+                          extractYearAndTestFromText(test.volId, test.title)
+                        ) || currentQ.imageUrl
+                      }
                       alt="Question stimulus"
                       className="max-h-[380px] w-auto max-w-full rounded-xl object-contain"
                     />
@@ -1078,7 +1086,12 @@ export const MockTestPracticeModal: React.FC<MockTestPracticeModalProps> = ({
                 {/* Âm thanh bài nghe */}
                 {currentQ && currentQ.audioUrl && (
                   <AudioWaveformPlayer
-                    audioUrl={currentQ.audioUrl}
+                    audioUrl={
+                      normalizeMockMediaUrl(
+                        currentQ.audioUrl,
+                        extractYearAndTestFromText(test.volId, test.title)
+                      ) || currentQ.audioUrl
+                    }
                     isPlaying={isPlayingAudio}
                     onPlayPauseChange={(playing) => setIsPlayingAudio(playing)}
                     showSpeedControl={true}
@@ -1317,29 +1330,6 @@ export const MockTestPracticeModal: React.FC<MockTestPracticeModalProps> = ({
                               undefined,
                               answeredIds
                             );
-
-                            if (isListeningPart) {
-                              void recordListeningAttempt({
-                                targetType: "UNIT",
-                                targetId: `mock-practice-${test.id}-${qPart.toLowerCase().replace(/\s+/g, "")}`,
-                                targetTitle: `${test.title} · ${qPart} (Luyện tập)`,
-                                part: qPart,
-                                mode: "PART_PRACTICE",
-                                totalQuestions: 1,
-                                completedQuestions: 1,
-                                correctCount: isCurrentCorrect ? 1 : 0,
-                                wrongCount: isCurrentCorrect ? 0 : 1,
-                                durationSeconds: practiceTimerSeconds,
-                                xpEarned: isCurrentCorrect ? 10 : 0,
-                                details: {
-                                  source: "MOCK_TEST_PRACTICE",
-                                  testId: test.id,
-                                  questionId: currentQ.id,
-                                  chosenOption: optKey,
-                                  correctAnswer: currentQ.correctAnswer,
-                                },
-                              });
-                            }
                           }}
                           className={`p-3.5 sm:p-4 rounded-2xl border transition-all cursor-pointer ${cardStyle}`}
                         >

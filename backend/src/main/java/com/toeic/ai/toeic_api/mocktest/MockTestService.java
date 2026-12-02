@@ -2,8 +2,11 @@ package com.toeic.ai.toeic_api.mocktest;
 
 import java.sql.ResultSet;
 import java.sql.SQLException;
+import java.util.ArrayList;
 import java.util.Collections;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.UUID;
 
@@ -11,6 +14,7 @@ import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
@@ -18,6 +22,8 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
 
 import com.toeic.ai.toeic_api.learning.StudyPlanService;
+import com.toeic.ai.toeic_api.listening.ListeningService;
+import com.toeic.ai.toeic_api.reading.ReadingService;
 
 @Service
 public class MockTestService {
@@ -27,10 +33,60 @@ public class MockTestService {
     private final JdbcTemplate jdbc;
     private final ObjectMapper objectMapper = new ObjectMapper();
     private final StudyPlanService studyPlanService;
+    private final ReadingService readingService;
+    private final ListeningService listeningService;
 
     public MockTestService(JdbcTemplate jdbc, StudyPlanService studyPlanService) {
+        this(jdbc, studyPlanService, null, null);
+    }
+
+    @Autowired
+    public MockTestService(
+            JdbcTemplate jdbc,
+            StudyPlanService studyPlanService,
+            @Autowired(required = false) ReadingService readingService,
+            @Autowired(required = false) ListeningService listeningService) {
         this.jdbc = jdbc;
         this.studyPlanService = studyPlanService;
+        this.readingService = readingService;
+        this.listeningService = listeningService;
+    }
+
+    public List<MockTestItem> listPublishedTests(String volId, UUID userId) {
+        String sql = """
+                SELECT t.id, t.vol_id, t.title, t.difficulty, t.description,
+                       t.duration_minutes, t.status,
+                       (SELECT COUNT(*) FROM mock_test_question_links ql WHERE ql.test_id = t.id) AS total_questions,
+                       t.key_vocab::text AS key_vocab,
+                       latest.score, latest.listening_score, latest.reading_score,
+                       latest.completed_at::text AS completed_at,
+                       stats.avg_score, stats.attempt_count
+                FROM mock_test_items t
+                LEFT JOIN mock_test_collections c ON c.id = t.vol_id
+                LEFT JOIN LATERAL (
+                    SELECT score, listening_score, reading_score, completed_at
+                    FROM user_mock_test_attempts a
+                    WHERE a.test_id = t.id AND a.user_id = ?
+                    ORDER BY a.completed_at DESC
+                    LIMIT 1
+                ) latest ON true
+                LEFT JOIN LATERAL (
+                    SELECT COALESCE(LEAST(990, GREATEST(0, ROUND(AVG(score)::numeric / 5.0) * 5)), 0) AS avg_score,
+                           COUNT(id) AS attempt_count
+                    FROM user_mock_test_attempts a
+                    WHERE a.test_id = t.id
+                ) stats ON true
+                WHERE t.status = 'PUBLISHED'
+                  AND COALESCE(c.is_visible_to_students, true) = true
+                """;
+
+        if (volId != null && !volId.isBlank() && !"all".equalsIgnoreCase(volId)) {
+            sql += " AND t.vol_id = ? ORDER BY t.id ASC";
+            return jdbc.query(sql, (rs, rowNum) -> mapTestSummary(rs, userId), userId, volId);
+        } else {
+            sql += " ORDER BY t.id ASC";
+            return jdbc.query(sql, (rs, rowNum) -> mapTestSummary(rs, userId), userId);
+        }
     }
 
     public List<MockTestItem> listTests(String volId, UUID userId) {
@@ -51,7 +107,7 @@ public class MockTestService {
                     LIMIT 1
                 ) latest ON true
                 LEFT JOIN LATERAL (
-                    SELECT COALESCE(ROUND(AVG(score)::numeric, 1), 0) AS avg_score,
+                    SELECT COALESCE(LEAST(990, GREATEST(0, ROUND(AVG(score)::numeric / 5.0) * 5)), 0) AS avg_score,
                            COUNT(id) AS attempt_count
                     FROM user_mock_test_attempts a
                     WHERE a.test_id = t.id
@@ -138,6 +194,445 @@ public class MockTestService {
         }
     }
 
+    public MockTestDuplicateCheckResponse checkImportDuplicates(MockTestImportRequest request) {
+        if (request == null || request.title() == null || request.title().isBlank()) {
+            return new MockTestDuplicateCheckResponse(false, null, null, null, List.of(), List.of(), "");
+        }
+        String normalizedTitle = normalizeWhitespace(request.title());
+        List<Map<String, Object>> existingTests = jdbc.queryForList(
+                "SELECT id, title, status FROM mock_test_items WHERE lower(trim(regexp_replace(title, '\\s+', ' ', 'g'))) = lower(?) ORDER BY id ASC LIMIT 1",
+                normalizedTitle);
+        Integer existingTestId = null;
+        String existingTestTitle = null;
+        String existingTestStatus = null;
+        if (!existingTests.isEmpty()) {
+            Map<String, Object> row = existingTests.getFirst();
+            existingTestId = ((Number) row.get("id")).intValue();
+            existingTestTitle = String.valueOf(row.get("title"));
+            existingTestStatus = String.valueOf(row.get("status"));
+        }
+
+        boolean shouldCheckSubModules = request.syncToReadingAndListening() == null || request.syncToReadingAndListening();
+        List<String> dupListening = new ArrayList<>();
+        List<String> dupReading = new ArrayList<>();
+
+        if (shouldCheckSubModules) {
+            String baseTitle = cleanBaseMockTitle(normalizedTitle);
+            boolean hasP1 = hasPartQuestions(request.questions(), "PART_1", 1, 6);
+            boolean hasP2 = hasPartQuestions(request.questions(), "PART_2", 7, 31);
+            boolean hasP3 = hasPartQuestions(request.questions(), "PART_3", 32, 70);
+            boolean hasP4 = hasPartQuestions(request.questions(), "PART_4", 71, 100);
+            boolean hasP5 = hasPartQuestions(request.questions(), "PART_5", 101, 130);
+            boolean hasP6 = hasPartQuestions(request.questions(), "PART_6", 131, 146);
+            boolean hasP7 = hasPartQuestions(request.questions(), "PART_7", 147, 200);
+            boolean noQuestionsProvided = request.questions() == null || request.questions().isEmpty();
+
+            if (listeningService != null) {
+                for (String part : List.of("Part 1", "Part 2", "Part 3", "Part 4")) {
+                    boolean active = noQuestionsProvided
+                            || ("Part 1".equals(part) && hasP1)
+                            || ("Part 2".equals(part) && hasP2)
+                            || ("Part 3".equals(part) && hasP3)
+                            || ("Part 4".equals(part) && hasP4);
+                    if (active) {
+                        String lTitle = baseTitle + " - " + part;
+                        if (listeningService.findDictationCardIdByTitleAndPart(lTitle, part) != null) {
+                            dupListening.add(lTitle);
+                        }
+                    }
+                }
+            }
+            if (readingService != null) {
+                Map<String, String> rCandidates = new LinkedHashMap<>();
+                if (noQuestionsProvided || hasP5) rCandidates.put("part5", baseTitle + " - Part 5 (Câu 101 - 130)");
+                if (noQuestionsProvided || hasP6) rCandidates.put("part6", baseTitle + " - Part 6 (Câu 131 - 146)");
+                if (noQuestionsProvided || hasP7) rCandidates.put("part7", baseTitle + " - Part 7 (Câu 147 - 200)");
+                for (Map.Entry<String, String> entry : rCandidates.entrySet()) {
+                    if (readingService.findExistingCardIdByTitleAndCategory(entry.getValue(), entry.getKey()) != null) {
+                        dupReading.add(entry.getValue());
+                    }
+                }
+            }
+        }
+
+        boolean hasDup = existingTestId != null || !dupListening.isEmpty() || !dupReading.isEmpty();
+        List<String> partsMsg = new ArrayList<>();
+        if (existingTestTitle != null) partsMsg.add("Đề thi \"" + existingTestTitle + "\"");
+        if (!dupListening.isEmpty()) partsMsg.add("Listening (" + String.join(", ", dupListening) + ")");
+        if (!dupReading.isEmpty()) partsMsg.add("Reading (" + String.join(", ", dupReading) + ")");
+        String msg = hasDup
+                ? "Dữ liệu đã tồn tại trong hệ thống: " + String.join(" | ", partsMsg) + ". Bấm \"Cập nhật lại bản mới\" để ghi đè."
+                : "";
+        return new MockTestDuplicateCheckResponse(
+                hasDup, existingTestId, existingTestTitle, existingTestStatus, dupListening, dupReading, msg);
+    }
+
+    @Transactional
+    public MockTestImportResult importMockTest(MockTestImportRequest request) {
+        if (request == null || request.volId() == null || request.volId().isBlank()
+                || request.title() == null || request.title().isBlank()) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Bộ đề và tên đề thi là bắt buộc.");
+        }
+        if (request.questions() == null || request.questions().isEmpty()) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Vui lòng nạp ít nhất 1 câu hỏi cho đề thi.");
+        }
+        Map<String, Integer> partCounts = new LinkedHashMap<>();
+        List<String> requiredParts = List.of("PART_1", "PART_2", "PART_3", "PART_4", "PART_5", "PART_6", "PART_7");
+        for (String reqPart : requiredParts) {
+            partCounts.put(reqPart, 0);
+        }
+        for (int i = 0; i < request.questions().size(); i++) {
+            MockTestImportRequest.MockTestImportQuestionItem q = request.questions().get(i);
+            int qNum = q.questionNum() != null && q.questionNum() >= 1 ? q.questionNum() : (i + 1);
+            String bp = toBankPart(q.part(), qNum);
+            partCounts.computeIfPresent(bp, (k, v) -> v + 1);
+        }
+        List<String> missingParts = requiredParts.stream()
+                .filter(p -> partCounts.getOrDefault(p, 0) <= 0)
+                .map(p -> p.replace("PART_", "Part "))
+                .toList();
+        if (!missingParts.isEmpty()) {
+            throw new ResponseStatusException(
+                    HttpStatus.BAD_REQUEST,
+                    "Bộ đề thi thử bắt buộc phải có đủ cả 7 Part (Part 1 – Part 7). Đang thiếu: "
+                            + String.join(", ", missingParts)
+                            + ". Không thể lưu hoặc xóa bớt Part; vui lòng cập nhật bộ mới đầy đủ 7 Part.");
+        }
+        String dbDifficulty = toDatabaseDifficulty(request.difficulty() != null ? request.difficulty() : "Trung bình");
+        String bankDifficultyBand = toBankDifficultyBand(dbDifficulty);
+        int duration = request.durationMinutes() != null && request.durationMinutes() >= 1 && request.durationMinutes() <= 600
+                ? request.durationMinutes()
+                : 120;
+        String status = request.status() != null && List.of("DRAFT", "PUBLISHED", "ARCHIVED").contains(request.status())
+                ? request.status()
+                : "DRAFT";
+        boolean overwrite = Boolean.TRUE.equals(request.overwriteExisting());
+        boolean syncSubModules = request.syncToReadingAndListening() == null || request.syncToReadingAndListening();
+
+        MockTestDuplicateCheckResponse dup = checkImportDuplicates(request);
+        if (dup.hasDuplicate() && !overwrite) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, dup.message());
+        }
+
+        String normalizedTitle = normalizeWhitespace(request.title());
+        String targetVolId = request.volId().trim();
+        ensureCollectionExists(targetVolId);
+        String description = request.description() != null && !request.description().isBlank()
+                ? request.description().trim()
+                : "Đề thi thử TOEIC đầy đủ 7 Part (" + request.questions().size() + " câu · 120 phút: 45p Listening + 75p Reading).";
+        String keyVocab = toJson(request.keyVocab() == null ? List.of() : request.keyVocab());
+
+        Integer testId = dup.existingTestId();
+        if (testId != null) {
+            jdbc.update("""
+                    UPDATE mock_test_items
+                    SET vol_id = ?, title = ?, difficulty = ?, description = ?,
+                        duration_minutes = ?, status = ?, key_vocab = ?::jsonb, updated_at = now()
+                    WHERE id = ?
+                    """, request.volId().trim(), normalizedTitle, dbDifficulty, description, duration, status, keyVocab, testId);
+            jdbc.update("DELETE FROM mock_test_question_links WHERE test_id = ?", testId);
+        } else {
+            testId = jdbc.queryForObject("""
+                    INSERT INTO mock_test_items
+                        (vol_id, title, difficulty, description, duration_minutes, status, key_vocab)
+                    VALUES (?, ?, ?, ?, ?, ?, ?::jsonb)
+                    RETURNING id
+                    """, Integer.class, request.volId().trim(), normalizedTitle, dbDifficulty, description, duration, status, keyVocab);
+        }
+
+        // Normalize and persist every question into toeic_question_bank + mock_test_question_links
+        java.util.Set<Integer> usedNums = new java.util.HashSet<>();
+        int fallbackNum = 1;
+        List<MockTestImportRequest.MockTestImportQuestionItem> normalizedItems = new ArrayList<>();
+        for (int i = 0; i < request.questions().size(); i++) {
+            MockTestImportRequest.MockTestImportQuestionItem q = request.questions().get(i);
+            int qNum = q.questionNum() != null && q.questionNum() >= 1 ? q.questionNum() : fallbackNum;
+            while (usedNums.contains(qNum)) {
+                qNum++;
+            }
+            usedNums.add(qNum);
+            fallbackNum = Math.max(fallbackNum, qNum + 1);
+            String bankPart = toBankPart(q.part(), qNum);
+            String qText = q.questionText() != null && !q.questionText().isBlank()
+                    ? q.questionText().trim()
+                    : ("PART_1".equals(bankPart) ? "Look at the picture and listen to the four statements."
+                    : "PART_2".equals(bankPart) ? "Listen to the question and the three responses."
+                    : "Question " + qNum);
+            Map<String, String> cleanOpts = new LinkedHashMap<>();
+            if (q.options() != null) {
+                for (String key : List.of("A", "B", "C", "D")) {
+                    String val = q.options().getOrDefault(key, q.options().getOrDefault(key.toLowerCase(Locale.ROOT), ""));
+                    if (val != null && (!"PART_2".equals(bankPart) || !"D".equals(key))) {
+                        cleanOpts.put(key, val);
+                    }
+                }
+            }
+            if (cleanOpts.isEmpty()) {
+                cleanOpts.put("A", "(A)");
+                cleanOpts.put("B", "(B)");
+                cleanOpts.put("C", "(C)");
+                if (!"PART_2".equals(bankPart)) cleanOpts.put("D", "(D)");
+            }
+            String ans = q.correctAnswer() != null ? q.correctAnswer().trim().toUpperCase(Locale.ROOT) : "A";
+            if (!List.of("A", "B", "C", "D").contains(ans)) ans = "A";
+            boolean isListeningPart = bankPart.matches("PART_[1-4]");
+            String skill = isListeningPart ? "Listening (Nghe hiểu)" : "Reading (Đọc hiểu)";
+            String externalCode = "MOCK-" + testId + "-Q" + qNum;
+
+            Long questionId = jdbc.queryForObject("""
+                    INSERT INTO toeic_question_bank (
+                        external_code, part, question_text, passage, bilingual_passage,
+                        audio_url, image_url, options, option_translations, correct_answer,
+                        explanation, transcript, translation, trap_note, vocab_list,
+                        difficulty, status, skill, updated_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?::jsonb, ?::jsonb, ?, ?, ?, ?, ?, ?::jsonb, ?, ?, ?, now())
+                    ON CONFLICT (external_code) DO UPDATE SET
+                        part = EXCLUDED.part,
+                        question_text = EXCLUDED.question_text,
+                        passage = EXCLUDED.passage,
+                        bilingual_passage = EXCLUDED.bilingual_passage,
+                        audio_url = EXCLUDED.audio_url,
+                        image_url = EXCLUDED.image_url,
+                        options = EXCLUDED.options,
+                        option_translations = EXCLUDED.option_translations,
+                        correct_answer = EXCLUDED.correct_answer,
+                        explanation = EXCLUDED.explanation,
+                        transcript = EXCLUDED.transcript,
+                        translation = EXCLUDED.translation,
+                        trap_note = EXCLUDED.trap_note,
+                        vocab_list = EXCLUDED.vocab_list,
+                        difficulty = EXCLUDED.difficulty,
+                        status = EXCLUDED.status,
+                        skill = EXCLUDED.skill,
+                        updated_at = now()
+                    RETURNING id
+                    """, Long.class,
+                    externalCode, bankPart, qText,
+                    blankToNull(q.passage()), blankToNull(q.bilingualPassage()),
+                    blankToNull(q.audioUrl()), blankToNull(q.imageUrl()),
+                    toJson(cleanOpts), toJson(q.optionTranslations() == null ? Map.of() : q.optionTranslations()),
+                    ans, blankToNull(q.explanation()),
+                    blankToNull(q.transcript()), blankToNull(q.translation()), blankToNull(q.trapNote()),
+                    toJson(q.vocabList() == null ? List.of() : q.vocabList()),
+                    bankDifficultyBand,
+                    "PUBLISHED".equals(status) ? "PUBLISHED" : "DRAFT",
+                    skill);
+
+            jdbc.update("""
+                    INSERT INTO mock_test_question_links (test_id, question_id, question_num)
+                    VALUES (?, ?, ?)
+                    ON CONFLICT (test_id, question_id) DO UPDATE SET question_num = EXCLUDED.question_num
+                    """, testId, questionId, qNum);
+
+            normalizedItems.add(new MockTestImportRequest.MockTestImportQuestionItem(
+                    qNum, bankPart, qText, q.passage(), q.bilingualPassage(),
+                    q.audioUrl(), q.imageUrl(), cleanOpts, q.optionTranslations(),
+                    ans, q.explanation(), q.transcript(), q.translation(), q.trapNote(), q.vocabList()));
+        }
+
+        List<String> syncedListeningTitles = new ArrayList<>();
+        List<String> syncedReadingTitles = new ArrayList<>();
+
+        if (syncSubModules) {
+            String baseTitle = cleanBaseMockTitle(normalizedTitle);
+            String year = inferYear(request.volId(), normalizedTitle);
+            int testNumber = inferTestNumber(normalizedTitle);
+            String listeningPubStatus = "PUBLISHED".equals(status) ? "PUBLISHED" : "DRAFT";
+            String readingStatus = "PUBLISHED".equals(status) ? "published" : "draft";
+
+            if (listeningService != null) {
+                for (String bankPart : List.of("PART_1", "PART_2", "PART_3", "PART_4")) {
+                    String displayPart = bankPart.replace("PART_", "Part ");
+                    List<MockTestImportRequest.MockTestImportQuestionItem> partQs = normalizedItems.stream()
+                            .filter(item -> bankPart.equals(item.part()))
+                            .toList();
+                    if (partQs.isEmpty()) continue;
+
+                    String lTitle = baseTitle + " - " + displayPart;
+                    List<Map<String, Object>> lQuestions = new ArrayList<>();
+                    int idx = 1;
+                    for (MockTestImportRequest.MockTestImportQuestionItem item : partQs) {
+                        Map<String, Object> lq = new LinkedHashMap<>();
+                        lq.put("id", idx++);
+                        lq.put("part", displayPart);
+                        lq.put("question", item.questionText());
+                        lq.put("audioUrl", item.audioUrl() == null ? "" : item.audioUrl());
+                        if (item.imageUrl() != null && !item.imageUrl().isBlank()) lq.put("imageUrl", item.imageUrl());
+                        String tr = item.transcript() != null && !item.transcript().isBlank()
+                                ? item.transcript()
+                                : (item.passage() != null && !item.passage().isBlank() ? item.passage() : item.questionText());
+                        lq.put("fullTranscript", tr);
+                        lq.put("vietnameseTranslation", item.translation() != null && !item.translation().isBlank()
+                                ? item.translation()
+                                : (item.bilingualPassage() != null ? item.bilingualPassage() : ""));
+                        lq.put("options", item.options());
+                        if (item.optionTranslations() != null) lq.put("optionTranslations", item.optionTranslations());
+                        lq.put("correctAnswer", item.correctAnswer());
+                        lq.put("explanation", item.explanation() != null ? item.explanation() : "");
+                        if (item.trapNote() != null) lq.put("trapNote", item.trapNote());
+                        if (item.vocabList() != null) lq.put("vocabList", item.vocabList());
+                        lQuestions.add(lq);
+                    }
+
+                    Map<String, Object> cardPayload = new LinkedHashMap<>();
+                    cardPayload.put("recordType", "DICTATION");
+                    cardPayload.put("title", lTitle);
+                    cardPayload.put("part", displayPart);
+                    cardPayload.put("testNumber", testNumber);
+                    cardPayload.put("year", year);
+                    cardPayload.put("totalQuestions", lQuestions.size());
+                    cardPayload.put("publicationStatus", listeningPubStatus);
+                    cardPayload.put("questions", lQuestions);
+                    listeningService.syncDictationCardFromMockTest(cardPayload);
+                    syncedListeningTitles.add(lTitle);
+                }
+            }
+
+            if (readingService != null) {
+                Map<String, String> readingMeta = Map.of(
+                        "PART_5", "part5",
+                        "PART_6", "part6",
+                        "PART_7", "part7"
+                );
+                for (String bankPart : List.of("PART_5", "PART_6", "PART_7")) {
+                    List<MockTestImportRequest.MockTestImportQuestionItem> partQs = normalizedItems.stream()
+                            .filter(item -> bankPart.equals(item.part()))
+                            .toList();
+                    if (partQs.isEmpty()) continue;
+
+                    String rCat = readingMeta.get(bankPart);
+                    String rTitle = switch (rCat) {
+                        case "part5" -> baseTitle + " - Part 5 (Câu 101 - 130)";
+                        case "part6" -> baseTitle + " - Part 6 (Câu 131 - 146)";
+                        default -> baseTitle + " - Part 7 (Câu 147 - 200)";
+                    };
+
+                    List<Map<String, Object>> sampleQuestions = new ArrayList<>();
+                    StringBuilder sharedPassage = new StringBuilder();
+                    StringBuilder sharedPassageVi = new StringBuilder();
+                    for (MockTestImportRequest.MockTestImportQuestionItem item : partQs) {
+                        if (item.passage() != null && !item.passage().isBlank() && sharedPassage.isEmpty()) {
+                            sharedPassage.append(item.passage());
+                        }
+                        if (item.bilingualPassage() != null && !item.bilingualPassage().isBlank() && sharedPassageVi.isEmpty()) {
+                            sharedPassageVi.append(item.bilingualPassage());
+                        }
+                        Map<String, Object> sq = new LinkedHashMap<>();
+                        sq.put("questionNum", String.valueOf(item.questionNum()));
+                        sq.put("question", item.questionText());
+                        if (item.translation() != null && !item.translation().isBlank()) sq.put("bilingual", item.translation());
+                        List<String> optsArr = List.of(
+                                item.options().getOrDefault("A", ""),
+                                item.options().getOrDefault("B", ""),
+                                item.options().getOrDefault("C", ""),
+                                item.options().getOrDefault("D", "")
+                        );
+                        sq.put("options", optsArr);
+                        int correctIdx = Math.max(0, List.of("A", "B", "C", "D").indexOf(item.correctAnswer()));
+                        sq.put("correctIndex", correctIdx);
+                        sq.put("explanation", item.explanation() != null ? item.explanation() : "");
+                        if (item.passage() != null && !item.passage().isBlank()) sq.put("passageText", item.passage());
+                        if (item.bilingualPassage() != null && !item.bilingualPassage().isBlank()) sq.put("passageTextVi", item.bilingualPassage());
+                        if (item.vocabList() != null && !item.vocabList().isEmpty()) sq.put("vocabList", item.vocabList());
+                        sampleQuestions.add(sq);
+                    }
+
+                    Map<String, Object> readingPayload = new LinkedHashMap<>();
+                    readingPayload.put("title", rTitle);
+                    readingPayload.put("category", rCat);
+                    readingPayload.put("subCategory", "part5".equals(rCat) ? "word_types" : "text_types");
+                    readingPayload.put("tag", "part5".equals(rCat) ? "Part 5 - Câu đơn" : "part6".equals(rCat) ? "Part 6 - Điền đoạn" : "Part 7 - Đọc hiểu");
+                    readingPayload.put("status", readingStatus);
+                    readingPayload.put("totalQuestions", sampleQuestions.size());
+                    if (!sharedPassage.isEmpty()) readingPayload.put("passageText", sharedPassage.toString());
+                    if (!sharedPassageVi.isEmpty()) readingPayload.put("passageTextVi", sharedPassageVi.toString());
+                    readingPayload.put("sampleQuestions", sampleQuestions);
+                    Map<String, Object> theory = new LinkedHashMap<>();
+                    theory.put("summary", "Chuyên đề " + rCat.toUpperCase(Locale.ROOT) + " đồng bộ từ đề thi " + baseTitle + " (" + sampleQuestions.size() + " câu).");
+                    theory.put("rules", List.of("Nắm chắc ngữ pháp và từ vựng theo ngữ cảnh.", "Đọc kỹ câu hỏi và loại trừ phương án nhiễu."));
+                    theory.put("example", partQs.getFirst().questionText());
+                    readingPayload.put("theory", theory);
+
+                    readingService.syncCardFromMockTest(readingPayload);
+                    syncedReadingTitles.add(rTitle);
+                }
+            }
+        }
+
+        return new MockTestImportResult(
+                findTest(testId),
+                normalizedItems.size(),
+                syncedListeningTitles.size(),
+                syncedReadingTitles.size(),
+                syncedListeningTitles,
+                syncedReadingTitles
+        );
+    }
+
+    private boolean hasPartQuestions(
+            List<MockTestImportRequest.MockTestImportQuestionItem> questions,
+            String targetBankPart,
+            int minNum,
+            int maxNum) {
+        if (questions == null) return false;
+        for (MockTestImportRequest.MockTestImportQuestionItem q : questions) {
+            int qNum = q.questionNum() != null ? q.questionNum() : 0;
+            String bp = toBankPart(q.part(), qNum);
+            if (targetBankPart.equals(bp) || (qNum >= minNum && qNum <= maxNum)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private String toBankPart(String rawPart, int questionNum) {
+        if (rawPart != null && !rawPart.isBlank()) {
+            String cleaned = rawPart.toUpperCase(Locale.ROOT).replaceAll("[\\s_-]+", "");
+            if (cleaned.contains("PART1") || "1".equals(cleaned)) return "PART_1";
+            if (cleaned.contains("PART2") || "2".equals(cleaned)) return "PART_2";
+            if (cleaned.contains("PART3") || "3".equals(cleaned)) return "PART_3";
+            if (cleaned.contains("PART4") || "4".equals(cleaned)) return "PART_4";
+            if (cleaned.contains("PART5") || "5".equals(cleaned)) return "PART_5";
+            if (cleaned.contains("PART6") || "6".equals(cleaned)) return "PART_6";
+            if (cleaned.contains("PART7") || "7".equals(cleaned)) return "PART_7";
+        }
+        if (questionNum >= 1 && questionNum <= 6) return "PART_1";
+        if (questionNum >= 7 && questionNum <= 31) return "PART_2";
+        if (questionNum >= 32 && questionNum <= 70) return "PART_3";
+        if (questionNum >= 71 && questionNum <= 100) return "PART_4";
+        if (questionNum >= 101 && questionNum <= 130) return "PART_5";
+        if (questionNum >= 131 && questionNum <= 146) return "PART_6";
+        return "PART_7";
+    }
+
+    private String cleanBaseMockTitle(String raw) {
+        if (raw == null) return "ETS TOEIC";
+        return raw.replaceAll("(?i)\\s*-\\s*(?:Full\\s*Test|Full\\s*7\\s*Part|Part\\s*[1-7]).*$", "")
+                .replaceAll("\\s+", " ")
+                .trim();
+    }
+
+    private String normalizeWhitespace(String value) {
+        return value == null ? "" : value.trim().replaceAll("\\s+", " ");
+    }
+
+    private String blankToNull(String value) {
+        return value == null || value.isBlank() ? null : value.trim();
+    }
+
+    private String inferYear(String volId, String title) {
+        String combined = ((volId == null ? "" : volId) + " " + (title == null ? "" : title)).toLowerCase(Locale.ROOT);
+        if (combined.contains("2022") || combined.contains("vol3")) return "2022";
+        if (combined.contains("2023") || combined.contains("vol2")) return "2023";
+        return "2024";
+    }
+
+    private int inferTestNumber(String title) {
+        if (title == null) return 1;
+        java.util.regex.Matcher m = java.util.regex.Pattern.compile("(?i)test\\s*0?(\\d+)").matcher(title);
+        return m.find() ? Math.max(1, Integer.parseInt(m.group(1))) : 1;
+    }
+
     private MockTestItem findTest(int testId) {
         return listTests(null, null).stream()
                 .filter(test -> test.id() == testId)
@@ -171,11 +666,19 @@ public class MockTestService {
         if (difficulty == null) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Mức độ đề thi là bắt buộc.");
         }
-        return switch (difficulty) {
-            case "Dễ", "EASY" -> "EASY";
-            case "Vừa sức", "Trung bình", "MEDIUM" -> "MEDIUM";
-            case "Khó", "HARD" -> "HARD";
+        return switch (difficulty.trim()) {
+            case "Dễ", "EASY", "450-550" -> "EASY";
+            case "Vừa sức", "Trung bình", "MEDIUM", "550-650", "650-750" -> "MEDIUM";
+            case "Khó", "HARD", "750-850", "850-900+" -> "HARD";
             default -> throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Mức độ đề thi không hợp lệ.");
+        };
+    }
+
+    private String toBankDifficultyBand(String dbDifficulty) {
+        return switch (dbDifficulty) {
+            case "EASY" -> "450-550";
+            case "HARD" -> "750-850";
+            default -> "650-750";
         };
     }
 
@@ -308,6 +811,306 @@ public class MockTestService {
                 attempts,
                 avgScore,
                 attemptCount
+        );
+    }
+
+    // =====================================================
+    // QUẢN LÝ BỘ SƯU TẬP (COLLECTIONS) & THANG QUY ĐỔI ĐIỂM
+    // =====================================================
+
+    public List<MockTestCollectionDto> listAllCollections() {
+        return queryCollections(false);
+    }
+
+    public List<MockTestCollectionDto> listVisibleCollections() {
+        return queryCollections(true);
+    }
+
+    private List<MockTestCollectionDto> queryCollections(boolean visibleOnly) {
+        String whereClause = visibleOnly ? "WHERE c.is_visible_to_students = true " : "";
+        String sql = """
+                SELECT c.id, c.name, c.description, c.release_year, c.badge_color,
+                       c.display_order, c.is_visible_to_students,
+                       COUNT(t.id) AS total_tests,
+                       COUNT(t.id) FILTER (WHERE t.status = 'PUBLISHED') AS published_tests,
+                       COUNT(t.id) FILTER (WHERE t.status <> 'PUBLISHED') AS draft_tests,
+                       COALESCE((
+                           SELECT COUNT(*)
+                           FROM user_mock_test_attempts a
+                           JOIN mock_test_items mt ON mt.id = a.test_id
+                           WHERE mt.vol_id = c.id
+                       ), 0) AS attempt_count
+                FROM mock_test_collections c
+                LEFT JOIN mock_test_items t ON t.vol_id = c.id
+                """ + whereClause + """
+                GROUP BY c.id, c.name, c.description, c.release_year, c.badge_color, c.display_order, c.is_visible_to_students
+                ORDER BY c.display_order ASC, c.release_year DESC NULLS LAST, c.id ASC
+                """;
+        return jdbc.query(sql, (rs, rowNum) -> new MockTestCollectionDto(
+                rs.getString("id"),
+                rs.getString("name"),
+                rs.getString("description"),
+                rs.getObject("release_year") != null ? rs.getInt("release_year") : null,
+                rs.getString("badge_color"),
+                rs.getInt("display_order"),
+                rs.getBoolean("is_visible_to_students"),
+                rs.getInt("total_tests"),
+                rs.getInt("published_tests"),
+                rs.getInt("draft_tests"),
+                rs.getInt("attempt_count")
+        ));
+    }
+
+    @Transactional
+    public MockTestCollectionDto createCollection(MockTestCollectionUpsertRequest request) {
+        if (request == null || request.name() == null || request.name().isBlank()) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Tên bộ sưu tập không được để trống.");
+        }
+        String rawId = (request.id() != null && !request.id().isBlank()) ? request.id() : request.name();
+        String slugId = normalizeCollectionId(rawId);
+        Integer exists = jdbc.queryForObject(
+                "SELECT COUNT(*) FROM mock_test_collections WHERE id = ?", Integer.class, slugId);
+        if (exists != null && exists > 0) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "Mã bộ sưu tập \"" + slugId + "\" đã tồn tại.");
+        }
+        String name = normalizeWhitespace(request.name());
+        String desc = request.description() != null ? request.description().trim() : "";
+        String badge = normalizeBadgeColor(request.badgeColor());
+        int order = request.displayOrder() != null ? request.displayOrder() : 10;
+        boolean visible = request.visibleToStudents() == null || request.visibleToStudents();
+
+        jdbc.update("""
+                INSERT INTO mock_test_collections
+                    (id, name, description, release_year, badge_color, display_order, is_visible_to_students)
+                VALUES (?, ?, ?, ?, ?, ?, ?)
+                """, slugId, name, desc, request.releaseYear(), badge, order, visible);
+
+        return findCollection(slugId);
+    }
+
+    @Transactional
+    public MockTestCollectionDto updateCollection(String id, MockTestCollectionUpsertRequest request) {
+        if (id == null || id.isBlank() || request == null || request.name() == null || request.name().isBlank()) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Thông tin bộ sưu tập không hợp lệ.");
+        }
+        String name = normalizeWhitespace(request.name());
+        String desc = request.description() != null ? request.description().trim() : "";
+        String badge = normalizeBadgeColor(request.badgeColor());
+        int order = request.displayOrder() != null ? request.displayOrder() : 10;
+        boolean visible = request.visibleToStudents() == null || request.visibleToStudents();
+
+        int updated = jdbc.update("""
+                UPDATE mock_test_collections
+                SET name = ?, description = ?, release_year = ?, badge_color = ?,
+                    display_order = ?, is_visible_to_students = ?, updated_at = now()
+                WHERE id = ?
+                """, name, desc, request.releaseYear(), badge, order, visible, id.trim());
+        if (updated == 0) {
+            throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Không tìm thấy bộ sưu tập.");
+        }
+        return findCollection(id.trim());
+    }
+
+    @Transactional
+    public void deleteCollection(String id, String moveTestsToVolId) {
+        if (id == null || id.isBlank()) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Mã bộ sưu tập không hợp lệ.");
+        }
+        String trimmedId = id.trim();
+        Integer count = jdbc.queryForObject(
+                "SELECT COUNT(*) FROM mock_test_items WHERE vol_id = ?", Integer.class, trimmedId);
+        int linkedTests = count != null ? count : 0;
+        if (linkedTests > 0) {
+            if (moveTestsToVolId == null || moveTestsToVolId.isBlank() || trimmedId.equals(moveTestsToVolId.trim())) {
+                throw new ResponseStatusException(
+                        HttpStatus.CONFLICT,
+                        "Bộ sưu tập đang chứa " + linkedTests + " đề thi. Vui lòng chọn bộ sưu tập đích để chuyển đề trước khi xóa.");
+            }
+            String target = moveTestsToVolId.trim();
+            Integer targetExists = jdbc.queryForObject(
+                    "SELECT COUNT(*) FROM mock_test_collections WHERE id = ?", Integer.class, target);
+            if (targetExists == null || targetExists == 0) {
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Bộ sưu tập đích không tồn tại.");
+            }
+            jdbc.update("UPDATE mock_test_items SET vol_id = ?, updated_at = now() WHERE vol_id = ?", target, trimmedId);
+        }
+        int deleted = jdbc.update("DELETE FROM mock_test_collections WHERE id = ?", trimmedId);
+        if (deleted == 0) {
+            throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Không tìm thấy bộ sưu tập.");
+        }
+    }
+
+    private MockTestCollectionDto findCollection(String id) {
+        return listAllCollections().stream()
+                .filter(c -> c.id().equals(id))
+                .findFirst()
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Không tìm thấy bộ sưu tập."));
+    }
+
+    private void ensureCollectionExists(String volId) {
+        if (volId == null || volId.isBlank()) return;
+        String clean = volId.trim();
+        Integer existing = jdbc.queryForObject(
+                "SELECT COUNT(*) FROM mock_test_collections WHERE id = ?", Integer.class, clean);
+        if (existing != null && existing > 0) return;
+        String label = switch (clean) {
+            case "vol1", "ets2024" -> "ETS 2024";
+            case "vol2", "ets2023" -> "ETS 2023";
+            case "vol3", "ets2022" -> "ETS 2022";
+            default -> clean.toUpperCase(Locale.ROOT);
+        };
+        Integer year = null;
+        try {
+            year = Integer.valueOf(inferYear(clean, clean));
+        } catch (Exception ignored) {}
+        jdbc.update("""
+                INSERT INTO mock_test_collections (id, name, description, release_year, badge_color, display_order, is_visible_to_students)
+                VALUES (?, ?, ?, ?, 'blue', 10, true)
+                ON CONFLICT (id) DO NOTHING
+                """, clean, label, "Bộ sưu tập đề thi thử TOEIC.", year);
+    }
+
+    private String normalizeCollectionId(String raw) {
+        String slug = raw.trim().toLowerCase(Locale.ROOT)
+                .replaceAll("[^a-z0-9_-]+", "_")
+                .replaceAll("^_+|_+$", "");
+        return slug.isBlank() ? "col_" + System.currentTimeMillis() : slug.substring(0, Math.min(slug.length(), 60));
+    }
+
+    private String normalizeBadgeColor(String color) {
+        if (color == null) return "blue";
+        String c = color.trim().toLowerCase(Locale.ROOT);
+        return List.of("blue", "indigo", "emerald", "amber", "rose", "violet", "slate").contains(c) ? c : "blue";
+    }
+
+    public MockTestScoringConfigDto getScoringConfig() {
+        List<MockTestScoringConfigDto> rows = jdbc.query("""
+                SELECT scoring_mode, points_per_correct, listening_max_score, reading_max_score,
+                       total_max_score, listening_conversion::text AS lc_json,
+                       reading_conversion::text AS rc_json, updated_at
+                FROM mock_test_scoring_config
+                WHERE id = 1
+                """, (rs, rowNum) -> new MockTestScoringConfigDto(
+                rs.getString("scoring_mode"),
+                rs.getInt("points_per_correct"),
+                rs.getInt("listening_max_score"),
+                rs.getInt("reading_max_score"),
+                rs.getInt("total_max_score"),
+                parseScoreTable(rs.getString("lc_json"), true),
+                parseScoreTable(rs.getString("rc_json"), false),
+                rs.getTimestamp("updated_at") != null ? rs.getTimestamp("updated_at").toInstant() : java.time.Instant.now()
+        ));
+        if (!rows.isEmpty()) {
+            return rows.getFirst();
+        }
+        return new MockTestScoringConfigDto(
+                "FIXED_5_PT",
+                5,
+                495,
+                495,
+                990,
+                defaultEtsConversion(true),
+                defaultEtsConversion(false),
+                java.time.Instant.now()
+        );
+    }
+
+    @Transactional
+    public MockTestScoringConfigDto updateScoringConfig(MockTestScoringConfigDto req) {
+        if (req == null) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Cấu hình thang điểm không hợp lệ.");
+        }
+        String mode = "ETS_CONVERSION_TABLE".equalsIgnoreCase(req.scoringMode())
+                ? "ETS_CONVERSION_TABLE"
+                : "FIXED_5_PT";
+        int pts = Math.max(1, Math.min(20, req.pointsPerCorrect() > 0 ? req.pointsPerCorrect() : 5));
+        int lcMax = Math.max(100, Math.min(500, req.listeningMaxScore() > 0 ? req.listeningMaxScore() : 495));
+        int rcMax = Math.max(100, Math.min(500, req.readingMaxScore() > 0 ? req.readingMaxScore() : 495));
+        int totalMax = Math.max(200, Math.min(1000, req.totalMaxScore() > 0 ? req.totalMaxScore() : (lcMax + rcMax)));
+
+        List<Integer> lcTable = sanitizeConversionTable(req.listeningConversion(), true, lcMax);
+        List<Integer> rcTable = sanitizeConversionTable(req.readingConversion(), false, rcMax);
+        String lcJson = toJson(lcTable);
+        String rcJson = toJson(rcTable);
+
+        jdbc.update("""
+                INSERT INTO mock_test_scoring_config
+                    (id, scoring_mode, points_per_correct, listening_max_score, reading_max_score, total_max_score, listening_conversion, reading_conversion, updated_at)
+                VALUES (1, ?, ?, ?, ?, ?, ?::jsonb, ?::jsonb, now())
+                ON CONFLICT (id) DO UPDATE SET
+                    scoring_mode = EXCLUDED.scoring_mode,
+                    points_per_correct = EXCLUDED.points_per_correct,
+                    listening_max_score = EXCLUDED.listening_max_score,
+                    reading_max_score = EXCLUDED.reading_max_score,
+                    total_max_score = EXCLUDED.total_max_score,
+                    listening_conversion = EXCLUDED.listening_conversion,
+                    reading_conversion = EXCLUDED.reading_conversion,
+                    updated_at = now()
+                """, mode, pts, lcMax, rcMax, totalMax, lcJson, rcJson);
+
+        return getScoringConfig();
+    }
+
+    @Transactional
+    public void deleteSubmission(UUID submissionId) {
+        if (submissionId == null) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Mã bài nộp không hợp lệ.");
+        }
+        int deleted = jdbc.update("DELETE FROM user_mock_test_attempts WHERE id = ?", submissionId);
+        if (deleted == 0) {
+            throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Không tìm thấy bài nộp để xóa.");
+        }
+    }
+
+    private List<Integer> parseScoreTable(String json, boolean listening) {
+        if (json == null || json.isBlank()) return defaultEtsConversion(listening);
+        try {
+            List<Integer> parsed = objectMapper.readValue(json, new TypeReference<>() {});
+            return sanitizeConversionTable(parsed, listening, 495);
+        } catch (Exception e) {
+            return defaultEtsConversion(listening);
+        }
+    }
+
+    private List<Integer> sanitizeConversionTable(List<Integer> raw, boolean listening, int maxCap) {
+        List<Integer> fallback = defaultEtsConversion(listening);
+        List<Integer> out = new ArrayList<>(101);
+        for (int i = 0; i <= 100; i++) {
+            int val = (raw != null && i < raw.size() && raw.get(i) != null) ? raw.get(i) : fallback.get(i);
+            int snapped = Math.max(5, Math.min(maxCap, Math.round(val / 5f) * 5));
+            out.add(snapped);
+        }
+        return out;
+    }
+
+    private List<Integer> defaultEtsConversion(boolean listening) {
+        if (listening) {
+            return List.of(
+                    5, 5, 5, 5, 5, 5, 5, 10, 15, 20,
+                    25, 30, 35, 40, 45, 50, 55, 60, 65, 70,
+                    75, 80, 85, 90, 95, 100, 105, 110, 115, 120,
+                    125, 135, 140, 145, 150, 155, 160, 165, 170, 175,
+                    180, 185, 190, 195, 200, 205, 215, 220, 225, 230,
+                    235, 240, 245, 255, 260, 265, 270, 275, 280, 285,
+                    295, 300, 305, 310, 315, 325, 330, 335, 340, 345,
+                    350, 360, 365, 370, 375, 380, 390, 395, 400, 405,
+                    410, 420, 425, 430, 435, 440, 450, 455, 460, 465,
+                    470, 475, 480, 485, 490, 495, 495, 495, 495, 495,
+                    495
+            );
+        }
+        return List.of(
+                5, 5, 5, 5, 5, 5, 5, 5, 5, 5,
+                10, 15, 20, 25, 30, 35, 40, 45, 50, 55,
+                60, 65, 70, 75, 80, 85, 90, 95, 100, 105,
+                110, 115, 120, 125, 130, 135, 140, 145, 150, 155,
+                160, 165, 170, 175, 180, 185, 190, 195, 200, 205,
+                210, 215, 220, 225, 230, 235, 240, 245, 250, 255,
+                260, 265, 270, 275, 280, 285, 290, 295, 300, 305,
+                310, 315, 320, 325, 330, 335, 340, 345, 350, 355,
+                360, 365, 370, 375, 380, 385, 395, 400, 405, 415,
+                420, 430, 435, 445, 455, 460, 470, 480, 485, 490,
+                495
         );
     }
 

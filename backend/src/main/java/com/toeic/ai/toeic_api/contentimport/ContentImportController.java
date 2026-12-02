@@ -281,12 +281,20 @@ public class ContentImportController {
         return result;
     }
 
+    ContentImportService.BatchSummary publish(UUID batchId, Authentication authentication,
+            boolean alsoSyncListeningQuestionsToBank, HttpServletRequest servletRequest) {
+        return publish(batchId, authentication, alsoSyncListeningQuestionsToBank, false, servletRequest);
+    }
+
     @PostMapping("/batches/{batchId}/publish")
     ContentImportService.BatchSummary publish(@PathVariable UUID batchId, Authentication authentication,
             @RequestParam(defaultValue = "false") boolean alsoSyncListeningQuestionsToBank,
+            @RequestParam(defaultValue = "false") boolean overwriteDuplicates,
             HttpServletRequest servletRequest) {
         ManagedUser actor = userAccountService.findManagedUser(authentication.getName());
-        ContentImportService.BatchSummary result = importService.publish(batchId, actor.id(), alsoSyncListeningQuestionsToBank);
+        ContentImportService.BatchSummary result = overwriteDuplicates
+                ? importService.publish(batchId, actor.id(), alsoSyncListeningQuestionsToBank, true)
+                : importService.publish(batchId, actor.id(), alsoSyncListeningQuestionsToBank);
         auditLogService.record(actor.id(), "PUBLISH_IMPORT", "IMPORT_BATCH", batchId,
                 "Publish lô import " + result.fileName() + ": " + result.publishedCount() + " dòng.",
                 servletRequest.getRemoteAddr());
