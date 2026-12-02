@@ -245,17 +245,22 @@ export const ListeningBulkImportModal: React.FC<ListeningBulkImportModalProps> =
     }
   };
 
-  const handlePublish = async () => {
+  const handlePublish = async (overwriteDuplicates = false) => {
     if (!preview) return;
     setPublishing(true);
     setError(null);
     try {
       const summary = await publishContentImport(preview.batch.id, {
         alsoSyncListeningQuestionsToBank: alsoSyncQuestionsToQuestionBank,
+        overwriteDuplicates,
       });
-      triggerToast(alsoSyncQuestionsToQuestionBank
-        ? `🎉 Đã import ${summary.publishedCount} mục Listening và đồng bộ câu hỏi vào ngân hàng!`
-        : `🎉 Đã import & xuất bản thành công ${summary.publishedCount} mục bài nghe vào PostgreSQL!`);
+      triggerToast(
+        overwriteDuplicates
+          ? `🎉 Đã cập nhật lại bản mới thành công cho ${summary.publishedCount} mục Listening!`
+          : alsoSyncQuestionsToQuestionBank
+          ? `🎉 Đã import ${summary.publishedCount} mục Listening và đồng bộ câu hỏi vào ngân hàng!`
+          : `🎉 Đã import & xuất bản thành công ${summary.publishedCount} mục bài nghe vào PostgreSQL!`
+      );
       onImported();
       setRawFile(null);
       setUploadedMedia([]);
@@ -273,6 +278,13 @@ export const ListeningBulkImportModal: React.FC<ListeningBulkImportModalProps> =
   const hasMissingAudioErrors = Boolean(
     preview?.items.some((it) => (it.errors || []).some((e) => e.includes("audioUrl")))
   );
+  const duplicatePreviewItems = (preview?.items || []).filter((it) => it.status === "DUPLICATE");
+  const updatableDuplicateCount = duplicatePreviewItems.filter(
+    (it) => !it.errors || it.errors.length === 0
+  ).length;
+  const duplicateTitles = duplicatePreviewItems
+    .map((it) => String(it.duplicateOfTitle || (it.normalizedData?.title as string) || `#${it.rowNumber}`))
+    .filter(Boolean);
 
   return (
     <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4">
@@ -490,6 +502,37 @@ export const ListeningBulkImportModal: React.FC<ListeningBulkImportModalProps> =
           </div>
         )}
 
+        {duplicatePreviewItems.length > 0 && (
+          <div className="p-4 rounded-2xl bg-rose-50 border-2 border-rose-300 text-xs text-rose-950 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div className="flex items-start gap-2.5">
+              <AlertCircle className="w-5 h-5 text-rose-600 shrink-0 mt-0.5" />
+              <div className="space-y-1">
+                <p className="font-extrabold text-sm text-rose-900">
+                  Lỗi trùng lặp: Phát hiện {duplicatePreviewItems.length} bài nghe đã có trong hệ thống!
+                </p>
+                <p className="text-rose-800">
+                  Mục đã tồn tại: <strong>{duplicateTitles.join(", ")}</strong>. Không thể tạo thêm bản sao trùng lặp — bấm nút bên cạnh nếu bạn muốn cập nhật lại bản mới.
+                </p>
+              </div>
+            </div>
+            {updatableDuplicateCount > 0 && (
+              <button
+                type="button"
+                onClick={() => void handlePublish(true)}
+                disabled={publishing}
+                className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-amber-600 hover:bg-amber-700 text-white text-xs font-extrabold shadow-md transition cursor-pointer shrink-0 disabled:opacity-60"
+              >
+                {publishing ? (
+                  <Loader2 className="w-4 h-4 animate-spin" />
+                ) : (
+                  <CheckCircle2 className="w-4 h-4" />
+                )}
+                <span>Cập nhật lại bản mới</span>
+              </button>
+            )}
+          </div>
+        )}
+
         {error && (
           <div className="p-3.5 rounded-2xl bg-red-50 border border-red-200 text-xs font-semibold text-red-700 flex items-center gap-2">
             <AlertCircle className="w-4 h-4 shrink-0" />
@@ -585,7 +628,7 @@ export const ListeningBulkImportModal: React.FC<ListeningBulkImportModalProps> =
         )}
 
         {/* Footer */}
-        <div className="flex items-center justify-end gap-3 pt-3 border-t border-slate-100">
+        <div className="flex flex-wrap items-center justify-end gap-3 pt-3 border-t border-slate-100">
           <button
             type="button"
             onClick={onClose}
@@ -593,10 +636,30 @@ export const ListeningBulkImportModal: React.FC<ListeningBulkImportModalProps> =
           >
             Đóng
           </button>
+          {preview && updatableDuplicateCount > 0 && (
+            <button
+              type="button"
+              onClick={() => void handlePublish(true)}
+              disabled={publishing}
+              className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-amber-600 hover:bg-amber-700 text-white text-xs font-extrabold shadow-sm cursor-pointer disabled:opacity-60"
+            >
+              {publishing ? (
+                <>
+                  <Loader2 className="w-4 h-4 animate-spin" />
+                  <span>Đang cập nhật bản mới...</span>
+                </>
+              ) : (
+                <>
+                  <CheckCircle2 className="w-4 h-4" />
+                  <span>Cập nhật lại bản mới ({preview.batch.validCount + updatableDuplicateCount} mục)</span>
+                </>
+              )}
+            </button>
+          )}
           {preview && preview.batch.validCount > 0 && (
             <button
               type="button"
-              onClick={() => void handlePublish()}
+              onClick={() => void handlePublish(false)}
               disabled={publishing}
               className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold shadow-sm cursor-pointer disabled:opacity-60"
             >

@@ -455,7 +455,7 @@ export const ReadingBulkImportModal: React.FC<ReadingBulkImportModalProps> = ({
   >("word_types");
   const [tag, setTag] = useState("");
   const [importStatus, setImportStatus] = useState<"draft" | "published">("draft");
-  const [overwriteExisting, setOverwriteExisting] = useState(true);
+  const [overwriteExisting, setOverwriteExisting] = useState(false);
 
   // Passage Data (optional for Part 6/7)
   const [passageText, setPassageText] = useState("");
@@ -513,7 +513,7 @@ export const ReadingBulkImportModal: React.FC<ReadingBulkImportModalProps> = ({
     setCategory("part5");
     setTag("");
     setImportStatus("draft");
-    setOverwriteExisting(true);
+    setOverwriteExisting(false);
     setPassageText("");
     setPassageTextVi("");
     setRawText("");
@@ -539,12 +539,16 @@ export const ReadingBulkImportModal: React.FC<ReadingBulkImportModalProps> = ({
     return getAvailablePartsInSource(source);
   }, [allLoadedQuestions, parsedQuestions]);
 
+  const availablePartsInActive = useMemo(() => {
+    return getAvailablePartsInSource(parsedQuestions);
+  }, [parsedQuestions]);
+
   // Phát hiện bài đọc trùng lặp thông minh trong hệ thống theo chữ ký bộ đề và part
   const duplicateCheck = useMemo(() => {
-    if (category === "all_parts" && availablePartsInSource.length >= 2 && title.trim()) {
+    if (category === "all_parts" && availablePartsInActive.length >= 2 && title.trim()) {
       const cleanBase = buildCleanReadingBaseTitle(title);
       const matches: { partLabel: string; card: ExerciseCardData }[] = [];
-      availablePartsInSource.forEach((p) => {
+      availablePartsInActive.forEach((p) => {
         const partTitle =
           p.key === "part5"
             ? `${cleanBase} - Part 5 (Câu 101 - 130)`
@@ -561,13 +565,19 @@ export const ReadingBulkImportModal: React.FC<ReadingBulkImportModalProps> = ({
         allMatches: matches,
       };
     }
-    const singleMatch =
-      category === "all_parts" ? null : findDuplicateReadingCard(title, category, existingCards);
+    const resolvedSingleCat =
+      category === "all_parts" ? availablePartsInActive[0]?.key || null : category;
+    const singleMatch = resolvedSingleCat
+      ? findDuplicateReadingCard(title, resolvedSingleCat, existingCards)
+      : null;
     return {
       primary: singleMatch,
-      allMatches: singleMatch ? [{ partLabel: category.toUpperCase(), card: singleMatch }] : [],
+      allMatches:
+        singleMatch && resolvedSingleCat
+          ? [{ partLabel: resolvedSingleCat.toUpperCase(), card: singleMatch }]
+          : [],
     };
-  }, [title, category, existingCards, availablePartsInSource]);
+  }, [title, category, existingCards, availablePartsInActive]);
 
   const existingDuplicate = duplicateCheck.primary;
 
@@ -698,13 +708,12 @@ export const ReadingBulkImportModal: React.FC<ReadingBulkImportModalProps> = ({
     modalBodyRef.current?.scrollTo({ top: 0, behavior: "smooth" });
   };
 
-  // Kiểm tra xem dữ liệu có phải là bộ đề đa Part (chứa từ 2 Part trở lên) có thể tách được không
+  // Chỉ bật chế độ "Tách & Lưu cả 3 Part" khi đang ở chế độ đa Part (all_parts)
+  // và danh sách câu hỏi hiện hành (parsedQuestions) chứa từ 2 Part trở lên.
+  // Khi đã chọn/lọc riêng Part 5, Part 6 hoặc Part 7 thì chỉ lưu đúng 1 bài của Part đó.
   const isMultiPartDataset = useMemo(() => {
-    const source = allLoadedQuestions.length > 0 ? allLoadedQuestions : parsedQuestions;
-    if (source.length === 0) return false;
-    const parts = getAvailablePartsInSource(source);
-    return parts.length >= 2;
-  }, [allLoadedQuestions, parsedQuestions, passageText]);
+    return category === "all_parts" && availablePartsInActive.length >= 2;
+  }, [category, availablePartsInActive]);
 
   // Helper trích xuất hoặc tự động sinh bộ từ vựng cho một nhóm câu hỏi
   const extractVocabsForQuestionSet = (
@@ -732,6 +741,32 @@ export const ReadingBulkImportModal: React.FC<ReadingBulkImportModalProps> = ({
     return list;
   };
 
+  // Áp dụng bộ câu hỏi của 1 Part đơn lẻ vào form (dùng chung cho lọc nhanh và đổi dropdown Part)
+  const applySinglePartSelection = (
+    part: "part5" | "part6" | "part7",
+    matching: SampleQuestion[],
+    buildSuccessMsg: (vocabCount: number) => string
+  ) => {
+    setParsedQuestions(matching);
+    setCategory(part);
+    setPreviewPartFilter("all");
+
+    const partVocabs = extractVocabsForQuestionSet(
+      matching,
+      part === "part5" ? undefined : passageText
+    );
+    setCardVocabList(partVocabs);
+
+    if (part === "part5") {
+      setPassageText("");
+      setPassageTextVi("");
+    }
+
+    setTitle(normalizeReadingCardTitle(title, part, matching.length));
+    setSuccessMsg(buildSuccessMsg(partVocabs.length));
+    setErrorMsg(null);
+  };
+
   // Lọc giữ riêng từng Part
   const handleFilterPart = (part: "part5" | "part6" | "part7") => {
     const source = allLoadedQuestions.length > 0 ? allLoadedQuestions : parsedQuestions;
@@ -742,25 +777,22 @@ export const ReadingBulkImportModal: React.FC<ReadingBulkImportModalProps> = ({
     const filtered = extractQuestionsForPart(source, part);
 
     if (filtered.length > 0) {
-      setParsedQuestions(filtered);
-      setCategory(part);
-
-      const partVocabs = extractVocabsForQuestionSet(filtered, passageText);
-      setCardVocabList(partVocabs);
-
       const startNum = part === "part5" ? 101 : part === "part6" ? 131 : 147;
-      setSuccessMsg(
-        `Đã lọc và giữ lại ${filtered.length} câu hỏi chuẩn của ${part.toUpperCase()} (Câu #${startNum} - #${startNum + filtered.length - 1}) cùng ${partVocabs.length} từ vựng! ✨`
+      applySinglePartSelection(
+        part,
+        filtered,
+        (vocabCount) =>
+          `Đã lọc và giữ lại ${filtered.length} câu hỏi chuẩn của ${part.toUpperCase()} (Câu #${startNum} - #${startNum + filtered.length - 1}) cùng ${vocabCount} từ vựng! ✨`
       );
-      setErrorMsg(null);
     } else {
       triggerError(`Không tìm thấy câu hỏi phù hợp cho ${part.toUpperCase()} trong dữ liệu vừa nạp!`);
     }
   };
 
   // Tính năng 1-Click: Tự động bóc tách & Lưu cả 3 Part (Part 5, Part 6, Part 7) vào kho
-  const handleSaveAllThreeParts = () => {
-    const source = allLoadedQuestions.length > 0 ? allLoadedQuestions : parsedQuestions;
+  const handleSaveAllThreeParts = (forceOverwrite = false) => {
+    const canOverwrite = forceOverwrite || overwriteExisting;
+    const source = parsedQuestions.length > 0 ? parsedQuestions : allLoadedQuestions;
     if (source.length === 0) {
       triggerError("Chưa có câu hỏi nào để phân tách!");
       return;
@@ -802,14 +834,14 @@ export const ReadingBulkImportModal: React.FC<ReadingBulkImportModalProps> = ({
     const dupP6 = p6Qs.length > 0 ? findDuplicateReadingCard(p6Title, "part6", existingCards) : null;
     const dupP7 = p7Qs.length > 0 ? findDuplicateReadingCard(p7Title, "part7", existingCards) : null;
 
-    if ((dupP5 || dupP6 || dupP7) && !overwriteExisting) {
+    if ((dupP5 || dupP6 || dupP7) && !canOverwrite) {
       const duplicatedParts = [
         dupP5 ? `Part 5 ("${dupP5.title}")` : "",
         dupP6 ? `Part 6 ("${dupP6.title}")` : "",
         dupP7 ? `Part 7 ("${dupP7.title}")` : "",
       ].filter(Boolean).join(", ");
       triggerError(
-        `❌ Trùng lặp đề thi: Bộ đề này đã có bài đọc tồn tại trong hệ thống [${duplicatedParts}]. Do bạn chưa chọn "Thay thế & Cập nhật bài cũ", hệ thống KHÔNG cho phép tải lên để tránh tạo bản sao trùng lặp. Vui lòng tick chọn "Thay thế & Cập nhật bài cũ" hoặc đổi tên đề thi!`
+        `❌ Lỗi trùng lặp đề thi: Đã tồn tại trong hệ thống [${duplicatedParts}]. Bấm nút "Cập nhật lại bản mới" nếu muốn ghi đè bản mới!`
       );
       return;
     }
@@ -818,7 +850,7 @@ export const ReadingBulkImportModal: React.FC<ReadingBulkImportModalProps> = ({
 
     // 1. Tạo Card Part 5
     if (p5Qs.length > 0) {
-      const isOverwritingP5 = overwriteExisting && !!dupP5;
+      const isOverwritingP5 = canOverwrite && !!dupP5;
       const p5Vocabs = extractVocabsForQuestionSet(p5Qs);
 
       cardsToSave.push({
@@ -848,7 +880,7 @@ export const ReadingBulkImportModal: React.FC<ReadingBulkImportModalProps> = ({
 
     // 2. Tạo Card Part 6
     if (p6Qs.length > 0) {
-      const isOverwritingP6 = overwriteExisting && !!dupP6;
+      const isOverwritingP6 = canOverwrite && !!dupP6;
       const p6Vocabs = extractVocabsForQuestionSet(p6Qs, passageText);
 
       cardsToSave.push({
@@ -880,7 +912,7 @@ export const ReadingBulkImportModal: React.FC<ReadingBulkImportModalProps> = ({
 
     // 3. Tạo Card Part 7
     if (p7Qs.length > 0) {
-      const isOverwritingP7 = overwriteExisting && !!dupP7;
+      const isOverwritingP7 = canOverwrite && !!dupP7;
       const p7Vocabs = extractVocabsForQuestionSet(p7Qs, passageText);
 
       cardsToSave.push({
@@ -943,25 +975,13 @@ export const ReadingBulkImportModal: React.FC<ReadingBulkImportModalProps> = ({
     const matchingQs = extractQuestionsForPart(source, newCategory);
 
     if (matchingQs.length > 0) {
-      setParsedQuestions(matchingQs);
-      setCategory(newCategory);
-
-      const partVocabs = extractVocabsForQuestionSet(matchingQs, newCategory === "part5" ? undefined : passageText);
-      setCardVocabList(partVocabs);
-
-      if (newCategory === "part5") {
-        setPassageText("");
-        setPassageTextVi("");
-      }
-
-      const updatedTitle = normalizeReadingCardTitle(title, newCategory, matchingQs.length);
-      setTitle(updatedTitle);
-
       const startNum = newCategory === "part5" ? 101 : newCategory === "part6" ? 131 : 147;
-      setSuccessMsg(
-        `Đã tự động chuyển và hiển thị ${matchingQs.length} câu hỏi chuẩn của ${PART_SPECIFICATIONS[newCategory]?.name || newCategory.toUpperCase()} (Câu #${startNum} - #${startNum + matchingQs.length - 1})! ✨`
+      applySinglePartSelection(
+        newCategory,
+        matchingQs,
+        () =>
+          `Đã tự động chuyển và hiển thị ${matchingQs.length} câu hỏi chuẩn của ${PART_SPECIFICATIONS[newCategory]?.name || newCategory.toUpperCase()} (Câu #${startNum} - #${startNum + matchingQs.length - 1})! ✨`
       );
-      setErrorMsg(null);
     } else {
       setParsedQuestions([]);
       setRawText("");
@@ -1030,23 +1050,13 @@ export const ReadingBulkImportModal: React.FC<ReadingBulkImportModalProps> = ({
     const matching = extractQuestionsForPart(source, target);
 
     if (matching.length > 0) {
-      setParsedQuestions(matching);
       const startNum = target === "part5" ? 101 : target === "part6" ? 131 : 147;
-      const partVocabs = extractVocabsForQuestionSet(matching, target === "part5" ? undefined : passageText);
-      setCardVocabList(partVocabs);
-
-      if (target === "part5") {
-        setPassageText("");
-        setPassageTextVi("");
-      }
-
-      const updatedTitle = normalizeReadingCardTitle(title, target, matching.length);
-      setTitle(updatedTitle);
-
-      setSuccessMsg(
-        `Đã chuyển sang ${PART_SPECIFICATIONS[target]?.name || target.toUpperCase()}! Đã nạp ${matching.length} câu hỏi chuẩn (Câu #${startNum} - #${startNum + matching.length - 1}) cùng ${partVocabs.length} từ vựng trọng tâm. ✨`
+      applySinglePartSelection(
+        target,
+        matching,
+        (vocabCount) =>
+          `Đã chuyển sang ${PART_SPECIFICATIONS[target]?.name || target.toUpperCase()}! Đã nạp ${matching.length} câu hỏi chuẩn (Câu #${startNum} - #${startNum + matching.length - 1}) cùng ${vocabCount} từ vựng trọng tâm. ✨`
       );
-      setErrorMsg(null);
     } else {
       // YÊU CẦU 3: Khi qua part khác thì part hiện tại bị hủy bỏ và thay thế bằng bộ part mới
       setParsedQuestions([]);
@@ -2006,15 +2016,16 @@ Từ vựng: consecutive (adj): liên tiếp, infrastructure (n): cơ sở hạ 
   };
 
   // Lưu chuyên đề vào kho
-  const handleSaveToBank = () => {
+  const handleSaveToBank = (forceOverwrite = false) => {
+    const canOverwrite = forceOverwrite || overwriteExisting;
     if (!title.trim()) {
       setErrorMsg("Vui lòng nhập tên bài đọc hoặc chuyên đề.");
       return;
     }
 
-    if (existingDuplicate && !overwriteExisting) {
+    if (existingDuplicate && !canOverwrite) {
       triggerError(
-        `❌ Trùng lặp đề thi: Bài đọc "${existingDuplicate.title}" (${existingDuplicate.category.toUpperCase()}) đã có trong hệ thống. Do bạn chưa chọn "Thay thế & Cập nhật bài cũ", hệ thống KHÔNG cho phép tải lên để tránh tạo bản sao trùng lặp. Vui lòng tick chọn "Thay thế & Cập nhật bài cũ" hoặc đổi tên đề bài khác!`
+        `❌ Lỗi trùng lặp dữ liệu: Bài đọc "${existingDuplicate.title}" (${existingDuplicate.category.toUpperCase()}) đã có trong hệ thống. Bấm nút "Cập nhật lại bản mới" nếu muốn ghi đè dữ liệu mới!`
       );
       return;
     }
@@ -2026,11 +2037,17 @@ Từ vựng: consecutive (adj): liên tiếp, infrastructure (n): cơ sở hạ 
 
     // Nếu bộ câu hỏi gồm nhiều part (từ 2 Part trở lên): Tự động tách và lưu cả 3 Part riêng biệt!
     if (isMultiPartDataset) {
-      handleSaveAllThreeParts();
+      handleSaveAllThreeParts(canOverwrite);
       return;
     }
 
-    const hasAnyPassage = !!passageText.trim() || parsedQuestions.some((q) => !!q.passageText?.trim());
+    const hasAnyPassage =
+      !!passageText.trim() ||
+      parsedQuestions.some(
+        (q) =>
+          !!q.passageText?.trim() ||
+          (Array.isArray(q.passages) && q.passages.some((p) => !!p?.text?.trim()))
+      );
 
     // 1. Kiểm tra định dạng nếu chọn Part 5:
     if (category === "part5") {
@@ -2107,20 +2124,22 @@ Từ vựng: consecutive (adj): liên tiếp, infrastructure (n): cơ sở hạ 
       }
     }
 
-    if (existingDuplicate && !overwriteExisting) {
+    if (existingDuplicate && !canOverwrite) {
       triggerError(
-        `❌ Trùng lặp đề thi: Bài đọc "${existingDuplicate.title}" đã có trong hệ thống. Do bạn chưa chọn "Thay thế & Cập nhật bài cũ", hệ thống KHÔNG cho phép tải lên. Vui lòng tick chọn "Thay thế & Cập nhật bài cũ" hoặc đổi tên đề bài khác!`
+        `❌ Lỗi trùng lặp đề thi: Bài đọc "${existingDuplicate.title}" đã có trong hệ thống. Bấm nút "Cập nhật lại bản mới" nếu muốn ghi đè bản mới!`
       );
       return;
     }
 
-    const isOverwriting = overwriteExisting && !!existingDuplicate;
+    const isOverwriting = canOverwrite && !!existingDuplicate;
     const finalId = isOverwriting
       ? existingDuplicate.id
       : `reading-import-${Date.now().toString().slice(-6)}`;
 
     const singleCategory: "part5" | "part6" | "part7" | "grammar" =
-      category === "all_parts" ? "part7" : category;
+      category === "all_parts"
+        ? availablePartsInActive[0]?.key || detectReadingCategory(parsedQuestions, passageText, title)
+        : category;
     const rawTitle = title.trim() || `Chuyên đề Reading TOEIC ${parsedQuestions.length} câu`;
     const finalTitle = normalizeReadingCardTitle(rawTitle, singleCategory, parsedQuestions.length);
 
@@ -2226,7 +2245,7 @@ Từ vựng: consecutive (adj): liên tiếp, infrastructure (n): cơ sở hạ 
                 onChange={(e) => handleCategoryDropdownSelect(e.target.value as ReadingImportCategory)}
                 className="w-full h-10 px-3 rounded-xl border border-slate-200 bg-white text-sm font-semibold text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600 cursor-pointer"
               >
-                {(isMultiPartDataset || category === "all_parts") && (
+                {(availablePartsInSource.length >= 2 || category === "all_parts") && (
                   <option value="all_parts">
                     Tự động tách cả {availablePartsInSource.length} Part ({availablePartsInSource.map((p) => p.key.toUpperCase()).join(" · ")})
                   </option>
@@ -2288,7 +2307,7 @@ Từ vựng: consecutive (adj): liên tiếp, infrastructure (n): cơ sở hạ 
           {PART_SPECIFICATIONS[category] && (() => {
             const spec = PART_SPECIFICATIONS[category];
             const isAllPartsMode = category === "all_parts";
-            const partsBreakdown = availablePartsInSource
+            const partsBreakdown = availablePartsInActive
               .map((p) => `${p.key.replace("part", "Part ")}: ${p.count} câu`)
               .join(" · ");
             const isMatch = parsedQuestions.length === spec.standardQuestions;
@@ -2383,7 +2402,7 @@ Từ vựng: consecutive (adj): liên tiếp, infrastructure (n): cơ sở hạ 
             );
           })()}
 
-          {/* Cảnh báo đề thi trùng lặp & tùy chọn thay thế nội dung */}
+          {/* Cảnh báo đề thi trùng lặp & nút Cập nhật lại bản mới */}
           {existingDuplicate && (
             <div className={`p-4 rounded-2xl border-2 flex flex-col gap-3 text-xs shadow-sm animate-in fade-in transition-all ${
               overwriteExisting
@@ -2396,7 +2415,9 @@ Từ vựng: consecutive (adj): liên tiếp, infrastructure (n): cơ sở hạ 
                   <div>
                     <div className="flex items-center gap-2 flex-wrap">
                       <span className="font-extrabold text-sm text-slate-900">
-                        Bài đọc này đã tồn tại trong hệ thống:
+                        {overwriteExisting
+                          ? "Chế độ cập nhật bài đọc hiện có:"
+                          : "Lỗi trùng lặp: Bài đọc này đã tồn tại trong hệ thống!"}
                       </span>
                       <span className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10.5px] font-bold border ${
                         existingDuplicate.status === "published"
@@ -2425,31 +2446,40 @@ Từ vựng: consecutive (adj): liên tiếp, infrastructure (n): cơ sở hạ 
                     )}
                     <p className="text-[11.5px] text-slate-600 mt-1 leading-relaxed">
                       {overwriteExisting
-                        ? "Khi chấp nhận thay thế, toàn bộ câu hỏi và nội dung của bài đọc cũ sẽ được làm mới hoàn toàn. Học viên sẽ được học theo bộ câu hỏi mới sau khi phát hành."
-                        : "⚠️ Đang từ chối thay thế: Hệ thống sẽ khóa tính năng tải lên để ngăn ngừa tạo bài đọc trùng lặp. Vui lòng tick chọn thay thế hoặc đổi tên đề thi khác."}
+                        ? "Khi cập nhật lại bản mới, toàn bộ câu hỏi và nội dung của bài đọc cũ sẽ được làm mới hoàn toàn."
+                        : "Dữ liệu trùng tên đã tồn tại nên không thể tạo mới thêm bản sao. Bạn hãy đổi tên khác hoặc bấm nút \"Cập nhật lại bản mới\" để ghi đè."}
                     </p>
                   </div>
                 </div>
-                <label className={`flex items-center gap-2.5 font-bold cursor-pointer px-4 py-2.5 rounded-xl border-2 shadow-sm self-start sm:self-auto transition shrink-0 ${
-                  overwriteExisting
-                    ? "bg-white border-blue-500 text-blue-900 hover:bg-blue-50/50"
-                    : "bg-white border-rose-400 text-rose-800 hover:bg-rose-50/50"
-                }`}>
-                  <input
-                    type="checkbox"
-                    checked={overwriteExisting}
-                    onChange={(e) => setOverwriteExisting(e.target.checked)}
-                    className="w-4 h-4 text-blue-600 rounded cursor-pointer"
-                  />
-                  <span className="text-xs sm:text-sm">Thay thế &amp; Cập nhật bài cũ (Khuyên dùng)</span>
-                </label>
-              </div>
-              {!overwriteExisting && (
-                <div className="p-2.5 rounded-xl bg-white border border-rose-200 text-rose-700 text-[11.5px] font-semibold flex items-center gap-2">
-                  <AlertCircle className="w-4 h-4 text-rose-600 shrink-0" />
-                  <span>Hệ thống đang KHÓA tính năng tải lên: Hãy tick chọn &quot;Thay thế &amp; Cập nhật bài cũ&quot; hoặc đổi tên đề thi trước khi tải lên.</span>
+                <div className="flex flex-wrap items-center gap-2 self-start sm:self-auto shrink-0">
+                  <button
+                    type="button"
+                    disabled={parsedQuestions.length === 0}
+                    onClick={() => {
+                      setOverwriteExisting(true);
+                      if (isMultiPartDataset) handleSaveAllThreeParts(true);
+                      else handleSaveToBank(true);
+                    }}
+                    className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-amber-600 hover:bg-amber-700 disabled:opacity-50 text-white font-extrabold text-xs sm:text-sm shadow-md transition cursor-pointer"
+                  >
+                    <RotateCcw className="w-4 h-4 shrink-0" />
+                    <span>Cập nhật lại bản mới</span>
+                  </button>
+                  <label className={`flex items-center gap-2 font-bold cursor-pointer px-3 py-2.5 rounded-xl border transition ${
+                    overwriteExisting
+                      ? "bg-white border-blue-500 text-blue-900"
+                      : "bg-white border-rose-300 text-rose-800"
+                  }`}>
+                    <input
+                      type="checkbox"
+                      checked={overwriteExisting}
+                      onChange={(e) => setOverwriteExisting(e.target.checked)}
+                      className="w-4 h-4 text-blue-600 rounded cursor-pointer"
+                    />
+                    <span className="text-xs">Cho phép ghi đè</span>
+                  </label>
                 </div>
-              )}
+              </div>
             </div>
           )}
 
@@ -2653,7 +2683,7 @@ Từ vựng: consecutive (adj): liên tiếp, infrastructure (n): cơ sở hạ 
                 <div className="flex flex-wrap items-center gap-2">
                   <button
                     type="button"
-                    onClick={handleSaveAllThreeParts}
+                    onClick={() => handleSaveAllThreeParts(false)}
                     className="px-4 py-2.5 rounded-xl bg-gradient-to-r from-emerald-600 via-emerald-600 to-teal-600 hover:from-emerald-700 hover:to-teal-700 text-white text-xs font-bold shadow-md shadow-emerald-600/20 cursor-pointer flex items-center gap-2 transition-all transform hover:-translate-y-0.5"
                     title="Tự động bóc tách thành 3 chuyên đề độc lập chuẩn ETS: Part 5 (30 câu), Part 6 (16 câu), Part 7 (54 câu) và lưu ngay vào kho"
                   >
@@ -3245,7 +3275,7 @@ Từ vựng: consecutive (adj): liên tiếp, infrastructure (n): cơ sở hạ 
                 <div className="flex flex-wrap items-center gap-2">
                   <button
                     type="button"
-                    onClick={handleSaveAllThreeParts}
+                    onClick={() => handleSaveAllThreeParts(false)}
                     className="px-4 py-2 rounded-xl bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-700 hover:to-teal-700 text-white font-bold text-xs shadow-md shadow-emerald-600/20 transition-all cursor-pointer flex items-center gap-1.5"
                     title="Tự động bóc tách thành 3 chuyên đề độc lập chuẩn ETS: Part 5 (30 câu), Part 6 (16 câu), Part 7 (54 câu)"
                   >
@@ -3294,9 +3324,24 @@ Từ vựng: consecutive (adj): liên tiếp, infrastructure (n): cơ sở hạ 
             >
               Hủy bỏ
             </button>
+            {existingDuplicate && (
+              <button
+                type="button"
+                disabled={parsedQuestions.length === 0}
+                onClick={() => {
+                  setOverwriteExisting(true);
+                  if (isMultiPartDataset) handleSaveAllThreeParts(true);
+                  else handleSaveToBank(true);
+                }}
+                className="inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-xl text-xs font-extrabold text-white bg-amber-600 hover:bg-amber-700 disabled:opacity-50 transition cursor-pointer shadow-md whitespace-nowrap"
+              >
+                <RotateCcw className="w-4 h-4 shrink-0" />
+                <span>Cập nhật lại bản mới</span>
+              </button>
+            )}
             <button
               type="button"
-              onClick={isMultiPartDataset ? handleSaveAllThreeParts : handleSaveToBank}
+              onClick={() => (isMultiPartDataset ? handleSaveAllThreeParts(false) : handleSaveToBank(false))}
               disabled={parsedQuestions.length === 0 || (!!existingDuplicate && !overwriteExisting)}
               className={`flex-1 sm:flex-initial inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-xl text-xs font-bold text-white transition cursor-pointer shadow-md whitespace-nowrap ${
                 parsedQuestions.length === 0 || (!!existingDuplicate && !overwriteExisting)
@@ -3316,8 +3361,13 @@ Từ vựng: consecutive (adj): liên tiếp, infrastructure (n): cơ sở hạ 
                 {!!existingDuplicate && !overwriteExisting
                   ? "Đang khóa tải lên (Cần chấp nhận thay thế)"
                   : isMultiPartDataset
-                    ? `⚡ Tách & Lưu cả 3 Part (${parsedQuestions.length} câu)`
-                    : `Lưu ${parsedQuestions.length} câu ${PART_SPECIFICATIONS[category]?.name.split(" - ")[0] || category.toUpperCase()} vào Kho (${importStatus === "draft" ? "Bản nháp" : "Phát hành"})`}
+                    ? `⚡ Tách & Lưu cả ${availablePartsInActive.length} Part (${parsedQuestions.length} câu)`
+                    : (() => {
+                        const displayCat =
+                          category === "all_parts" ? availablePartsInActive[0]?.key || category : category;
+                        const label = PART_SPECIFICATIONS[displayCat]?.name.split(" - ")[0] || displayCat.toUpperCase();
+                        return `Lưu ${parsedQuestions.length} câu ${label} vào Kho (${importStatus === "draft" ? "Bản nháp" : "Phát hành"})`;
+                      })()}
               </span>
             </button>
           </div>
@@ -3365,7 +3415,7 @@ Từ vựng: consecutive (adj): liên tiếp, infrastructure (n): cơ sở hạ 
                   type="button"
                   onClick={() => {
                     setSplitWarningModal(null);
-                    handleSaveToBank();
+                    handleSaveToBank(false);
                   }}
                   className="flex-1 py-2.5 px-4 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold shadow-md shadow-emerald-600/20 transition cursor-pointer flex items-center justify-center gap-1.5"
                 >

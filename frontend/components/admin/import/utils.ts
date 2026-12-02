@@ -27,10 +27,10 @@ export function formatGuidance(type: ContentTypeConfig): string {
 
 export function statusLabel(status: ImportBatchSummary['status']): string {
   switch (status) {
-    case 'PREVIEW': return 'Chờ publish';
+    case 'PREVIEW': return 'Chờ xuất bản';
     case 'SCHEDULED': return 'Đã lên lịch';
-    case 'PUBLISHED': return 'Đã publish';
-    case 'PARTIAL': return 'Đã publish một phần';
+    case 'PUBLISHED': return 'Đã xuất bản';
+    case 'PARTIAL': return 'Xuất bản một phần';
     case 'PARTIAL_DELETED': return 'Đã xóa một phần';
     case 'NO_VALID_ROWS': return 'Không có dòng hợp lệ';
     case 'DELETED': return 'Đã xóa dữ liệu';
@@ -39,7 +39,7 @@ export function statusLabel(status: ImportBatchSummary['status']): string {
 
 export function itemStatus(status: string): { label: string; classes: string } {
   if (status === 'VALID') return { label: 'Hợp lệ', classes: 'border-emerald-200 bg-emerald-50 text-emerald-700' };
-  if (status === 'PUBLISHED') return { label: 'Đã publish', classes: 'border-blue-200 bg-blue-50 text-blue-700' };
+  if (status === 'PUBLISHED') return { label: 'Đã xuất bản', classes: 'border-blue-200 bg-blue-50 text-blue-700' };
   if (status === 'DUPLICATE') return { label: 'Trùng lặp', classes: 'border-amber-200 bg-amber-50 text-amber-700' };
   if (status === 'DELETED') return { label: 'Đã xóa vĩnh viễn', classes: 'border-slate-200 bg-slate-100 text-slate-600' };
   return { label: 'Lỗi dữ liệu', classes: 'border-red-200 bg-red-50 text-red-700' };
