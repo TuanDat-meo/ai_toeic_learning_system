@@ -302,6 +302,39 @@ public class ReadingService {
         upsertFromNode(data, null);
     }
 
+    public String findExistingCardIdByTitleAndCategory(String title, String category) {
+        if (title == null || title.isBlank() || category == null || category.isBlank()) {
+            return null;
+        }
+        String cleanTitle = title.trim().replaceAll("\\s+", " ");
+        List<String> exact = jdbc.queryForList(
+                "SELECT id FROM reading_exercise_cards WHERE category = ? AND lower(trim(regexp_replace(title, '\\s+', ' ', 'g'))) = lower(?) LIMIT 1",
+                String.class, category.trim().toLowerCase(Locale.ROOT), cleanTitle);
+        if (!exact.isEmpty()) {
+            return exact.getFirst();
+        }
+        String baseOnly = cleanTitle.replaceAll("(?i)\\s*\\(c[âa]u\\s*\\d+\\s*-\\s*\\d+\\)\\s*$", "").trim();
+        if (!baseOnly.isBlank()) {
+            List<String> byPrefix = jdbc.queryForList(
+                    "SELECT id FROM reading_exercise_cards WHERE category = ? AND lower(trim(regexp_replace(title, '\\s+', ' ', 'g'))) LIKE lower(?) LIMIT 1",
+                    String.class, category.trim().toLowerCase(Locale.ROOT), baseOnly + "%");
+            if (!byPrefix.isEmpty()) {
+                return byPrefix.getFirst();
+            }
+        }
+        return null;
+    }
+
+    @Transactional
+    public String syncCardFromMockTest(Map<String, Object> body) {
+        if (body == null) return null;
+        JsonNode node = objectMapper.valueToTree(body);
+        String title = firstText(node, "title");
+        String category = firstText(node, "category").toLowerCase(Locale.ROOT);
+        String existingId = findExistingCardIdByTitleAndCategory(title, category);
+        return upsertFromNode(node, existingId);
+    }
+
     private String upsertFromNode(JsonNode data, String forcedId) {
         NormalizedReadingCard card = normalizeCardData(data, forcedId);
         if (card == null) return null;

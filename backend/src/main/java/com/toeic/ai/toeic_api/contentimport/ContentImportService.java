@@ -1049,6 +1049,12 @@ public class ContentImportService {
 
     @Transactional
     public BatchSummary publish(UUID batchId, UUID publishedBy, boolean alsoSyncListeningQuestionsToBank) {
+        return publish(batchId, publishedBy, alsoSyncListeningQuestionsToBank, false);
+    }
+
+    @Transactional
+    public BatchSummary publish(UUID batchId, UUID publishedBy, boolean alsoSyncListeningQuestionsToBank,
+            boolean overwriteDuplicates) {
         BatchForPublish batch;
         try {
             batch = jdbcTemplate.queryForObject(
@@ -1114,9 +1120,12 @@ public class ContentImportService {
                     toJson(targetRaw), toJson(targetNormalized), targetId);
         }
 
+        String itemsFilterClause = overwriteDuplicates
+                ? "(status = 'VALID' OR (status = 'DUPLICATE' AND COALESCE(jsonb_array_length(validation_errors), 0) = 0)) "
+                : "status = 'VALID' ";
         List<PublishableItem> validItems = jdbcTemplate.query(
                 "SELECT id, dedupe_key, title, normalized_data FROM import_items "
-                        + "WHERE import_batch_id = ? AND status = 'VALID' "
+                        + "WHERE import_batch_id = ? AND " + itemsFilterClause
                         + "AND duplicate_resolution IS DISTINCT FROM 'ADD_MEANING' "
                         + "ORDER BY row_number FOR UPDATE",
                 (rs, rowNum) -> new PublishableItem(rs.getObject("id", UUID.class), rs.getString("dedupe_key"),
