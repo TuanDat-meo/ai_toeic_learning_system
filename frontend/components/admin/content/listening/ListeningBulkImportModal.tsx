@@ -23,6 +23,8 @@ import {
   uploadListeningMediaBatch,
   uploadListeningMediaFile,
   prepareBulkListeningImportFile,
+  normalizeCleanMediaUrl,
+  verifyListeningMediaUrls,
   type UploadedMediaItem,
 } from "@/lib/api/listening";
 
@@ -139,6 +141,7 @@ export const ListeningBulkImportModal: React.FC<ListeningBulkImportModalProps> =
   const [autoBindBanner, setAutoBindBanner] = useState<string | null>(null);
 
   const [preview, setPreview] = useState<ImportBatchDetails | null>(null);
+  const [brokenAudioSet, setBrokenAudioSet] = useState<Set<string>>(() => new Set());
   const [loading, setLoading] = useState(false);
   const [uploadingMediaMode, setUploadingMediaMode] = useState<"batch" | "long" | null>(null);
   const [publishing, setPublishing] = useState(false);
@@ -184,6 +187,21 @@ export const ListeningBulkImportModal: React.FC<ListeningBulkImportModalProps> =
       }
 
       const details = await previewContentImport("LISTENING", prepared.preparedFile);
+      const urlsToVerify: string[] = [];
+      for (const item of details.items) {
+        const norm = item.normalizedData || {};
+        if (typeof norm.audioUrl === "string" && norm.audioUrl.trim()) {
+          urlsToVerify.push(norm.audioUrl);
+        }
+        if (Array.isArray(norm.questions)) {
+          for (const q of norm.questions) {
+            const qa = String((q as Record<string, unknown>)?.audioUrl || "").trim();
+            if (qa) urlsToVerify.push(qa);
+          }
+        }
+      }
+      const brokenList = await verifyListeningMediaUrls(urlsToVerify);
+      setBrokenAudioSet(new Set(brokenList));
       setPreview(details);
     } catch (err) {
       setPreview(null);
@@ -271,7 +289,18 @@ export const ListeningBulkImportModal: React.FC<ListeningBulkImportModalProps> =
   };
 
   const hasMissingAudioErrors = Boolean(
-    preview?.items.some((it) => (it.errors || []).some((e) => e.includes("audioUrl")))
+    preview?.items.some((it) => {
+      if ((it.errors || []).some((e) => e.includes("audioUrl"))) return true;
+      const topUrl = normalizeCleanMediaUrl(String(it.normalizedData?.audioUrl || ""));
+      if (topUrl && brokenAudioSet.has(topUrl)) return true;
+      const qList = Array.isArray(it.normalizedData?.questions)
+        ? (it.normalizedData.questions as Array<Record<string, unknown>>)
+        : [];
+      return qList.some((q) => {
+        const qa = normalizeCleanMediaUrl(String(q?.audioUrl || ""));
+        return !qa || brokenAudioSet.has(qa);
+      });
+    })
   );
 
   return (
@@ -540,8 +569,28 @@ export const ListeningBulkImportModal: React.FC<ListeningBulkImportModalProps> =
                       Boolean(norm.unitType) ||
                       Boolean(norm.theorySummary);
                     const qList = Array.isArray(norm.questions) ? norm.questions : [];
+                    const brokenSubAudioCount =
+                      qList.length > 0
+                        ? qList.filter((q) => {
+                            const qa = normalizeCleanMediaUrl(String((q as Record<string, unknown>)?.audioUrl || ""));
+                            return Boolean(qa && brokenAudioSet.has(qa));
+                          }).length
+                        : (() => {
+                            const top = normalizeCleanMediaUrl(String(norm.audioUrl || ""));
+                            return top && brokenAudioSet.has(top) ? 1 : 0;
+                          })();
+                    const missingSubAudioCount =
+                      qList.length > 0
+                        ? qList.filter((q) => !String((q as Record<string, unknown>)?.audioUrl || "").trim()).length
+                        : !String(norm.audioUrl || "").trim()
+                        ? 1
+                        : 0;
+                    const hasAudioIssue = brokenSubAudioCount > 0 || missingSubAudioCount > 0;
                     return (
-                      <tr key={item.id} className="hover:bg-slate-50/70">
+                      <tr
+                        key={item.id}
+                        className={hasAudioIssue ? "bg-rose-50/35 hover:bg-rose-50/60" : "hover:bg-slate-50/70"}
+                      >
                         <td className="py-2.5 px-3 font-mono text-slate-400">{item.rowNumber}</td>
                         <td className="py-2.5 px-3">
                           <span
@@ -565,15 +614,29 @@ export const ListeningBulkImportModal: React.FC<ListeningBulkImportModalProps> =
                           {String(norm.transcript || norm.theorySummary || "")}
                         </td>
                         <td className="py-2.5 px-3">
-                          {item.status === "VALID" ? (
-                            <span className="text-emerald-700 font-bold">Hợp lệ</span>
-                          ) : item.status === "DUPLICATE" ? (
-                            <span className="text-amber-700 font-bold">Đã có (Cập nhật)</span>
-                          ) : (
-                            <span className="text-rose-600 font-bold" title={(item.errors || []).join(", ")}>
-                              Lỗi: {(item.errors || [])[0] || "Không hợp lệ"}
-                            </span>
-                          )}
+                          <div className="flex flex-col gap-1">
+                            {item.status === "VALID" ? (
+                              <span className="text-emerald-700 font-bold">Hợp lệ</span>
+                            ) : item.status === "DUPLICATE" ? (
+                              <span className="text-amber-700 font-bold">Đã có (Cập nhật)</span>
+                            ) : (
+                              <span className="text-rose-600 font-bold" title={(item.errors || []).join(", ")}>
+                                Lỗi: {(item.errors || [])[0] || "Không hợp lệ"}
+                              </span>
+                            )}
+                            {brokenSubAudioCount > 0 && (
+                              <span className="inline-flex items-center gap-1 w-fit px-2 py-0.5 rounded-md bg-rose-100 text-rose-800 border border-rose-300 text-[10px] font-bold">
+                                ❌ Không tìm thấy file Audio{" "}
+                                {qList.length > 0 ? `(${brokenSubAudioCount}/${qList.length} câu)` : ""}
+                              </span>
+                            )}
+                            {missingSubAudioCount > 0 && (
+                              <span className="inline-flex items-center gap-1 w-fit px-2 py-0.5 rounded-md bg-amber-100 text-amber-800 border border-amber-300 text-[10px] font-bold">
+                                ⚠️ Chưa điền Audio{" "}
+                                {qList.length > 0 ? `${missingSubAudioCount}/${qList.length} câu` : "bài nghe"}
+                              </span>
+                            )}
+                          </div>
                         </td>
                       </tr>
                     );

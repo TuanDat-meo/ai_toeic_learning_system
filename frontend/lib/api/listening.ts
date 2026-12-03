@@ -368,10 +368,13 @@ export async function uploadListeningPackageOrExcel(
 }
 
 export interface AiListeningAssistResponse {
+  transcript?: string;
   vietnameseTranslation: string;
   question?: string;
   options?: { A: string; B: string; C: string; D: string };
   optionTranslations?: { A: string; B: string; C: string; D: string };
+  correctAnswer?: 'A' | 'B' | 'C' | 'D';
+  answerConfidenceNote?: string;
   explanation: string;
   trapNote: string;
   source: string;
@@ -380,9 +383,13 @@ export interface AiListeningAssistResponse {
 export async function requestAiListeningAssist(req: {
   part: string;
   transcript: string;
+  segments?: string[];
+  knownAnswerSentenceHint?: string;
   question?: string;
   options?: { A?: string; B?: string; C?: string; D?: string };
   correctAnswer?: string;
+  autoDetectAnswer?: boolean;
+  hasImage?: boolean;
 }): Promise<AiListeningAssistResponse> {
   const res = await fetch('/api/listening/ai-assist', {
     method: 'POST',
@@ -394,6 +401,94 @@ export async function requestAiListeningAssist(req: {
     throw new Error(payload?.error || 'AI không thể phân tích nội dung lúc này.');
   }
   return payload as AiListeningAssistResponse;
+}
+
+let cachedClipClassifierPromise: Promise<
+  (
+    image: string,
+    candidateLabels: string[]
+  ) => Promise<Array<{ label: string; score: number }>>
+> | null = null;
+let isClipClassifierReady = false;
+
+export function isPart1VisionModelReady(): boolean {
+  return isClipClassifierReady;
+}
+
+/**
+ * Dùng mô hình AI Vision (CLIP zero-shot) ngay trên trình duyệt để đối chiếu bức tranh Part 1
+ * với 4 câu mô tả A, B, C, D và chọn ra đáp án khớp hình ảnh nhất (0đ token).
+ */
+export async function predictPart1AnswerFromImageInBrowser(
+  imageUrl: string,
+  options: { A?: string; B?: string; C?: string; D?: string },
+  onProgress?: (statusText: string) => void
+): Promise<{ bestKey: 'A' | 'B' | 'C' | 'D'; confidencePercent: number } | null> {
+  if (typeof window === 'undefined') return null;
+  const cleanImg = (imageUrl || '').trim().split('#')[0].trim();
+  if (!cleanImg || !isSyntacticallyValidMediaUrl(cleanImg)) return null;
+
+  const entries = (['A', 'B', 'C', 'D'] as const)
+    .map((k) => ({ key: k, text: (options[k] || '').trim() }))
+    .filter((item) => item.text.length > 0);
+  if (entries.length < 2) return null;
+
+  try {
+    onProgress?.('Đang tải AI Vision (CLIP) để nhìn bức tranh Part 1 và chấm đáp án A/B/C/D...');
+    if (!cachedClipClassifierPromise) {
+      const transformersUrl = 'https://cdn.jsdelivr.net/npm/@xenova/transformers@2.17.2';
+      cachedClipClassifierPromise = import(/* webpackIgnore: true */ transformersUrl).then(
+        async (mod: {
+          pipeline: (
+            task: string,
+            model: string,
+            opts?: Record<string, unknown>
+          ) => Promise<
+            (
+              image: string,
+              candidateLabels: string[]
+            ) => Promise<Array<{ label: string; score: number }>>
+          >;
+          env: { allowLocalModels: boolean; useBrowserCache: boolean };
+        }) => {
+          mod.env.allowLocalModels = false;
+          mod.env.useBrowserCache = true;
+          const loaded = await mod.pipeline(
+            'zero-shot-image-classification',
+            'Xenova/clip-vit-base-patch32',
+            { quantized: true }
+          );
+          isClipClassifierReady = true;
+          return loaded;
+        }
+      );
+    }
+
+    const classifier = await cachedClipClassifierPromise;
+    const fullImgUrl = cleanImg.startsWith('/')
+      ? `${window.location.origin}${cleanImg}`
+      : cleanImg;
+
+    onProgress?.('AI Vision đang đối chiếu chi tiết trong tranh với 4 phương án A, B, C, D...');
+    const results = await classifier(
+      fullImgUrl,
+      entries.map((e) => e.text)
+    );
+    if (!Array.isArray(results) || results.length === 0) return null;
+
+    const top = results[0];
+    const matched = entries.find((e) => e.text === top.label);
+    if (!matched) return null;
+
+    return {
+      bestKey: matched.key,
+      confidencePercent: Math.round((top.score || 0) * 100),
+    };
+  } catch (err) {
+    console.warn('CLIP Vision Part 1 matching skipped:', err);
+    cachedClipClassifierPromise = null;
+    return null;
+  }
 }
 
 function getAudioDurationFromUrl(url: string): Promise<number> {
@@ -452,6 +547,81 @@ function stripLeadingId3OrFindMp3Sync(buf: ArrayBuffer): ArrayBuffer {
   return startOffset > 0 && startOffset < bytes.length ? buf.slice(startOffset) : buf;
 }
 
+type WhisperTranscriberFn = (
+  audio: Float32Array,
+  params?: Record<string, unknown>
+) => Promise<{
+  text?: string;
+  chunks?: Array<{ text?: string; timestamp?: [number, number | null] }>;
+}>;
+
+let cachedWhisperTranscriberPromise: Promise<WhisperTranscriberFn> | null = null;
+const whisperResultMemoryCache = new Map<
+  string,
+  { fullTranscript: string; durationSeconds: number; segments: TranscriptSegment[] }
+>();
+
+function getOrLoadWhisperTranscriber(): Promise<WhisperTranscriberFn> {
+  if (!cachedWhisperTranscriberPromise) {
+    const transformersUrl = 'https://cdn.jsdelivr.net/npm/@xenova/transformers@2.17.2';
+    cachedWhisperTranscriberPromise = import(/* webpackIgnore: true */ transformersUrl)
+      .then(
+        async (transformers: {
+          pipeline: (
+            task: string,
+            model: string,
+            opts?: Record<string, unknown>
+          ) => Promise<WhisperTranscriberFn>;
+          env: {
+            allowLocalModels: boolean;
+            useBrowserCache: boolean;
+            backends?: {
+              onnx?: { wasm?: { simd?: boolean; numThreads?: number } };
+            };
+          };
+        }) => {
+          transformers.env.allowLocalModels = false;
+          transformers.env.useBrowserCache = true;
+          if (transformers.env.backends?.onnx?.wasm) {
+            transformers.env.backends.onnx.wasm.simd = true;
+            if (typeof window !== 'undefined' && window.crossOriginIsolated) {
+              transformers.env.backends.onnx.wasm.numThreads = Math.min(
+                4,
+                navigator.hardwareConcurrency || 2
+              );
+            }
+          }
+          return transformers.pipeline('automatic-speech-recognition', 'Xenova/whisper-tiny.en', {
+            quantized: true,
+          });
+        }
+      )
+      .catch((err) => {
+        cachedWhisperTranscriberPromise = null;
+        throw err;
+      });
+  }
+  return cachedWhisperTranscriberPromise;
+}
+
+/**
+ * Khởi động ngầm mô hình Whisper ngay khi Admin mở cửa sổ Tạo/Sửa bài nghe,
+ * giúp lần bấm nút AI đầu tiên phản hồi tức thì (không mất 4–6 giây nạp lại ONNX).
+ */
+export function warmupWhisperModelInBrowser(): void {
+  if (typeof window === 'undefined' || cachedWhisperTranscriberPromise) return;
+  const trigger = () => {
+    void getOrLoadWhisperTranscriber().catch(() => {});
+  };
+  if ('requestIdleCallback' in window) {
+    (window as Window & { requestIdleCallback: (cb: () => void) => number }).requestIdleCallback(
+      trigger
+    );
+  } else {
+    setTimeout(trigger, 500);
+  }
+}
+
 /**
  * Nhận diện giọng nói tiếng Anh trực tiếp từ URL Audio hoặc File Audio bằng mô hình Whisper (Transformers.js WebAssembly)
  * và trả về cả toàn bộ Transcript lẫn từng đoạn Timestamp (segments).
@@ -464,7 +634,16 @@ export async function transcribeAudioWithWhisperInBrowser(
   durationSeconds: number;
   segments: TranscriptSegment[];
 }> {
-  onProgress?.('Đang tải và giải mã sóng âm 16kHz...');
+  if (typeof audioSource === 'string') {
+    const cacheKey = audioSource.trim();
+    const cachedHit = whisperResultMemoryCache.get(cacheKey);
+    if (cachedHit) {
+      onProgress?.('Đã lấy ngay lời thoại từ bộ nhớ đệm Audio siêu tốc!');
+      return cachedHit;
+    }
+  }
+
+  onProgress?.('Đang giải mã sóng âm 16kHz & nạp bộ nhớ AI Whisper...');
   let clipStart: number | undefined;
   let clipEnd: number | undefined;
   let cleanUrl = '';
@@ -580,35 +759,20 @@ export async function transcribeAudioWithWhisperInBrowser(
   const renderedBuffer = await offlineCtx.startRendering();
   const pcmData = renderedBuffer.getChannelData(0);
 
-  onProgress?.('Đang tải mô hình AI Whisper (nhận diện giọng nói tiếng Anh)...');
-  // Nạp động Transformers.js từ CDN để không làm nặng bundle Next.js
-  const transformersUrl = 'https://cdn.jsdelivr.net/npm/@xenova/transformers@2.17.2';
-  const transformers = (await import(/* webpackIgnore: true */ transformersUrl)) as {
-    pipeline: (
-      task: string,
-      model: string,
-      opts?: Record<string, unknown>
-    ) => Promise<
-      (
-        audio: Float32Array,
-        params?: Record<string, unknown>
-      ) => Promise<{
-        text?: string;
-        chunks?: Array<{ text?: string; timestamp?: [number, number | null] }>;
-      }>
-    >;
-    env: { allowLocalModels: boolean; useBrowserCache: boolean };
-  };
-  transformers.env.allowLocalModels = false;
-  transformers.env.useBrowserCache = true;
-
-  const transcriber = await transformers.pipeline('automatic-speech-recognition', 'Xenova/whisper-tiny.en');
-  onProgress?.('AI đang nghe và chép lời thoại kèm mốc thời gian...');
-  const output = await transcriber(pcmData, {
-    chunk_length_s: 30,
-    stride_length_s: 5,
-    return_timestamps: true,
-  });
+  onProgress?.('AI Whisper đang nghe và chép lời thoại kèm mốc thời gian...');
+  const transcriber = await getOrLoadWhisperTranscriber();
+  const output = await transcriber(
+    pcmData,
+    durationSeconds > 28
+      ? {
+          chunk_length_s: 30,
+          stride_length_s: 4,
+          return_timestamps: true,
+        }
+      : {
+          return_timestamps: true,
+        }
+  );
 
   const fullTranscript = (output?.text || '').trim();
   const rawChunks = Array.isArray(output?.chunks) ? output.chunks : [];
@@ -627,7 +791,7 @@ export async function transcribeAudioWithWhisperInBrowser(
     })
     .filter((s) => Boolean(s.text));
 
-  return {
+  const finalResult = {
     fullTranscript,
     durationSeconds,
     segments:
@@ -635,6 +799,12 @@ export async function transcribeAudioWithWhisperInBrowser(
         ? segments
         : buildTranscriptSegmentsFromText(fullTranscript, '', durationSeconds),
   };
+
+  if (typeof audioSource === 'string' && fullTranscript) {
+    whisperResultMemoryCache.set(audioSource.trim(), finalResult);
+  }
+
+  return finalResult;
 }
 
 /**
@@ -1750,4 +1920,64 @@ export function buildTranscriptSegmentsFromText(
       translation: viLines[idx] ?? (enLines.length === 1 ? cleanVi : ''),
     };
   });
+}
+
+const verifiedValidMediaCache = new Set<string>();
+
+export function normalizeCleanMediaUrl(rawUrl?: string | null): string {
+  return (rawUrl || '').trim().split('#')[0].trim();
+}
+
+export function isSyntacticallyValidMediaUrl(rawUrl?: string | null): boolean {
+  const clean = normalizeCleanMediaUrl(rawUrl);
+  if (!clean) return false;
+  if (clean.includes('..')) return false;
+  return /^(https?:\/\/|blob:|data:|\/)/i.test(clean);
+}
+
+export async function verifyListeningMediaUrls(
+  urls: Array<string | undefined | null>,
+  year?: string
+): Promise<string[]> {
+  const uniqueClean = Array.from(
+    new Set(urls.map((u) => normalizeCleanMediaUrl(u)).filter(Boolean))
+  );
+  if (uniqueClean.length === 0) return [];
+
+  const immediatelyBroken: string[] = [];
+  const toCheckOnServer: string[] = [];
+
+  for (const clean of uniqueClean) {
+    if (!isSyntacticallyValidMediaUrl(clean)) {
+      immediatelyBroken.push(clean);
+    } else if (/^(blob:|data:|https?:\/\/)/i.test(clean)) {
+      // External/blob URLs are checked by HTML5 media elements in browser
+      continue;
+    } else if (!verifiedValidMediaCache.has(`${year || ''}|${clean}`)) {
+      toCheckOnServer.push(clean);
+    }
+  }
+
+  if (toCheckOnServer.length === 0) {
+    return immediatelyBroken;
+  }
+
+  try {
+    const res = await fetch('/api/media/verify', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ urls: toCheckOnServer, year }),
+    });
+    if (!res.ok) return immediatelyBroken;
+    const data = (await res.json()) as { brokenUrls?: string[] };
+    const serverBroken = new Set(Array.isArray(data.brokenUrls) ? data.brokenUrls : []);
+    for (const checked of toCheckOnServer) {
+      if (!serverBroken.has(checked)) {
+        verifiedValidMediaCache.add(`${year || ''}|${checked}`);
+      }
+    }
+    return Array.from(new Set([...immediatelyBroken, ...serverBroken]));
+  } catch {
+    return immediatelyBroken;
+  }
 }
