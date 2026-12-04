@@ -275,7 +275,7 @@ export default function ListeningPage() {
           : q.part || (dictationFormPart as DictationCardData["part"]);
       return {
         ...q,
-        id: idx + 1,
+        id: q.id && q.id > 0 ? q.id : idx + 1,
         part: resolvedPart,
         audioUrl: (q.audioUrl || "").trim(),
         fullTranscript: (q.fullTranscript || "").trim(),
@@ -334,7 +334,7 @@ export default function ListeningPage() {
         dictationFormPart === "ALL" ? firstQ?.part || "Part 1" : dictationFormPart;
       const singlePartQuestions = normalizedQuestions.map((q, idx) => ({
         ...q,
-        id: idx + 1,
+        id: q.id && q.id > 0 ? q.id : idx + 1,
         part: targetSinglePart,
       }));
 

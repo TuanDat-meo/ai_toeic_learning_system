@@ -14,7 +14,14 @@ import { ReadingBulkImportModal } from "@/components/admin/content/reading/Readi
 import type { ExerciseCardData } from "@/app/admin/content/reading/types";
 import { exportToExcel } from "@/lib/exportExcel";
 import { playUnifiedAnswerSound } from "@/lib/sound";
-import { ChevronLeft, ChevronRight } from "lucide-react";
+import { ChevronLeft, ChevronRight, Download, Plus, Upload } from "lucide-react";
+import { QuestionBankQuestionsTab } from "@/components/admin/content/questions/QuestionBankQuestionsTab";
+import { QuestionBankStimuliTab } from "@/components/admin/content/questions/QuestionBankStimuliTab";
+import { QuestionBankSourcesAndSyncTab } from "@/components/admin/content/questions/QuestionBankSourcesAndSyncTab";
+import {
+  QuestionBankDuplicatesTab,
+  QuestionBankTrashTab,
+} from "@/components/admin/content/questions/QuestionBankDuplicatesAndTrashTabs";
 import {
   createQuestionBankQuestion,
   deleteQuestionBankQuestion,
@@ -31,6 +38,23 @@ export default function QuestionsPage() {
   const [isLoading, setIsLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [isSaving, setIsSaving] = useState(false);
+
+  // Step 4 Admin Tabs
+  type AdminTabKey = "questions" | "stimuli" | "sources" | "duplicates" | "trash";
+  const [activeTab, setActiveTab] = useState<AdminTabKey>("questions");
+  const [v2RefreshTrigger, setV2RefreshTrigger] = useState(0);
+  const [initialLinkedVocabularyId, setInitialLinkedVocabularyId] = useState("");
+
+  useEffect(() => {
+    if (typeof window !== "undefined") {
+      const sp = new URLSearchParams(window.location.search);
+      const vocabId = sp.get("linkedVocabularyId") || "";
+      if (vocabId) {
+        setInitialLinkedVocabularyId(vocabId);
+        setActiveTab("questions");
+      }
+    }
+  }, []);
 
   // Toast Notification
   const [toastMessage, setToastMessage] = useState<string | null>(null);
@@ -390,8 +414,119 @@ export default function QuestionsPage() {
         </div>
       )}
 
-      {/* Header & Filter Bar */}
-      <QuestionFilterBar
+      {/* Step 4 Header & Navigation Tabs */}
+      <div className="rounded-3xl border border-slate-200 bg-white p-5 space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h1 className="text-xl font-bold text-slate-900">Ngân hàng câu hỏi (Quản trị)</h1>
+            <p className="text-xs text-slate-500 mt-0.5">
+              Kho tổng hợp từ Reading, Listening, Đề thi thử & Từ vựng liên kết (chuẩn bị tạo đề).
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center gap-2 text-xs">
+            <button
+              type="button"
+              onClick={openAddModal}
+              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-blue-600 text-white font-semibold hover:bg-blue-700 cursor-pointer"
+            >
+              <Plus className="w-4 h-4" /> Thêm câu thủ công
+            </button>
+            <button
+              type="button"
+              onClick={handleImportListeningClick}
+              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-slate-200 bg-white text-slate-700 font-semibold hover:bg-slate-50 cursor-pointer"
+            >
+              <Upload className="w-3.5 h-3.5" /> Nhập Listening
+            </button>
+            <button
+              type="button"
+              onClick={handleImportReadingClick}
+              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-slate-200 bg-white text-slate-700 font-semibold hover:bg-slate-50 cursor-pointer"
+            >
+              <Upload className="w-3.5 h-3.5" /> Nhập Reading
+            </button>
+            <button
+              type="button"
+              onClick={handleExportCsv}
+              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-slate-200 bg-white text-slate-700 font-semibold hover:bg-slate-50 cursor-pointer"
+            >
+              <Download className="w-3.5 h-3.5" /> Xuất Excel
+            </button>
+          </div>
+        </div>
+
+        <div className="flex flex-wrap gap-2 border-t border-slate-100 pt-3 text-xs font-semibold">
+          {(
+            [
+              { key: "questions", label: "Câu hỏi" },
+              { key: "stimuli", label: "Nhóm (Stimulus)" },
+              { key: "sources", label: "Nguồn và đồng bộ" },
+              { key: "duplicates", label: "Trùng lặp" },
+              { key: "trash", label: "Thùng rác" },
+            ] as const
+          ).map((tab) => (
+            <button
+              key={tab.key}
+              type="button"
+              onClick={() => setActiveTab(tab.key)}
+              className={`px-3.5 py-2 rounded-xl transition cursor-pointer ${
+                activeTab === tab.key
+                  ? "bg-slate-900 text-white"
+                  : "bg-slate-100 text-slate-600 hover:bg-slate-200"
+              }`}
+            >
+              {tab.label}
+            </button>
+          ))}
+        </div>
+      </div>
+
+      {activeTab === "questions" && (
+        <QuestionBankQuestionsTab
+          refreshTrigger={v2RefreshTrigger}
+          initialLinkedVocabularyId={initialLinkedVocabularyId}
+          onNotify={showToast}
+          onContentChanged={() => setV2RefreshTrigger((n) => n + 1)}
+        />
+      )}
+
+      {activeTab === "stimuli" && (
+        <QuestionBankStimuliTab
+          refreshTrigger={v2RefreshTrigger}
+          onNotify={showToast}
+          onContentChanged={() => setV2RefreshTrigger((n) => n + 1)}
+        />
+      )}
+
+      {activeTab === "sources" && (
+        <QuestionBankSourcesAndSyncTab
+          refreshTrigger={v2RefreshTrigger}
+          onNotify={showToast}
+          onContentChanged={() => setV2RefreshTrigger((n) => n + 1)}
+        />
+      )}
+
+      {activeTab === "duplicates" && (
+        <QuestionBankDuplicatesTab
+          refreshTrigger={v2RefreshTrigger}
+          onNotify={showToast}
+          onContentChanged={() => setV2RefreshTrigger((n) => n + 1)}
+        />
+      )}
+
+      {activeTab === "trash" && (
+        <QuestionBankTrashTab
+          refreshTrigger={v2RefreshTrigger}
+          onNotify={showToast}
+          onContentChanged={() => setV2RefreshTrigger((n) => n + 1)}
+        />
+      )}
+
+      {/* Legacy client-side view kept hidden unless needed; modals below remain active */}
+      {false && (
+        <>
+          {/* Header & Filter Bar */}
+          <QuestionFilterBar
         selectedPartTab={selectedPart}
         setSelectedPartTab={setSelectedPart}
         keyword={searchQuery}
@@ -488,6 +623,8 @@ export default function QuestionsPage() {
             </button>
           </div>
         </nav>
+      )}
+        </>
       )}
 
       {/* Preview Fullscreen Quiz Modal */}

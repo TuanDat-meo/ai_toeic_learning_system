@@ -64,6 +64,8 @@ class MockTestServiceTest {
     void updateTestPersistsChangesAndReturnsUpdatedItem() {
         MockTestItem expected = new MockTestItem(42, "vol2", "Practice 1", "Trung bình",
                 "Instructions", 90, 0, null, null, null, "PUBLISHED", null, List.of(), List.of());
+        when(jdbc.query(startsWith("SELECT creation_source"), ArgumentMatchers.<RowMapper<String>>any(), eq(42)))
+                .thenReturn(List.of("MANUAL"));
         when(jdbc.update(startsWith("UPDATE mock_test_items"), eq("vol2"), eq("Practice 1"),
                 eq("MEDIUM"), eq("Instructions"), eq(90), eq("PUBLISHED"), eq("[]"), eq(42))).thenReturn(1);
         when(jdbc.query(anyString(), ArgumentMatchers.<RowMapper<MockTestItem>>any(),
@@ -118,12 +120,25 @@ class MockTestServiceTest {
 
     @Test
     void returnsNotFoundWhenUpdatingOrDeletingMissingTests() {
-        when(jdbc.update(startsWith("UPDATE mock_test_items"), anyString(), anyString(), anyString(),
-                any(), any(), anyString(), anyString(), eq(99))).thenReturn(0);
+        when(jdbc.query(startsWith("SELECT creation_source"), ArgumentMatchers.<RowMapper<String>>any(), eq(99)))
+                .thenReturn(List.of());
         when(jdbc.update("DELETE FROM mock_test_items WHERE id = ?", 99)).thenReturn(0);
 
         assertThrows(ResponseStatusException.class, () -> service.updateTest(99, request("DRAFT")));
         assertThrows(ResponseStatusException.class, () -> service.deleteTest(99));
+    }
+
+    @Test
+    void legacyUpdateRejectsQuestionBankTestsWithConflict() {
+        when(jdbc.query(startsWith("SELECT creation_source"), ArgumentMatchers.<RowMapper<String>>any(), eq(42)))
+                .thenReturn(List.of("QUESTION_BANK"));
+
+        ResponseStatusException error = assertThrows(ResponseStatusException.class,
+                () -> service.updateTest(42, request("DRAFT")));
+
+        assertEquals(org.springframework.http.HttpStatus.CONFLICT, error.getStatusCode());
+        verify(jdbc, org.mockito.Mockito.never()).update(startsWith("UPDATE mock_test_items"),
+                any(), any(), any(), any(), any(), any(), any(), any());
     }
 
     @Test
@@ -188,12 +203,12 @@ class MockTestServiceTest {
 
         when(jdbc.queryForObject("SELECT COUNT(*) FROM mock_test_collections WHERE id = ?", Integer.class, "vol1"))
                 .thenReturn(1);
-        when(jdbc.update("UPDATE mock_test_items SET vol_id = ?, updated_at = now() WHERE vol_id = ?", "vol1", "vol3"))
+        when(jdbc.update("UPDATE mock_test_items SET vol_id = ?, version = version + 1, updated_at = now() WHERE vol_id = ?", "vol1", "vol3"))
                 .thenReturn(2);
         when(jdbc.update("DELETE FROM mock_test_collections WHERE id = ?", "vol3")).thenReturn(1);
 
         service.deleteCollection("vol3", "vol1");
-        verify(jdbc).update("UPDATE mock_test_items SET vol_id = ?, updated_at = now() WHERE vol_id = ?", "vol1", "vol3");
+        verify(jdbc).update("UPDATE mock_test_items SET vol_id = ?, version = version + 1, updated_at = now() WHERE vol_id = ?", "vol1", "vol3");
         verify(jdbc).update("DELETE FROM mock_test_collections WHERE id = ?", "vol3");
     }
 

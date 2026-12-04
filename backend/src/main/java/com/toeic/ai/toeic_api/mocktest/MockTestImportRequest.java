@@ -13,8 +13,24 @@ public record MockTestImportRequest(
         Boolean overwriteExisting,
         Boolean syncToReadingAndListening,
         List<MockTestImportQuestionItem> questions,
-        List<Map<String, Object>> keyVocab
+        List<Map<String, Object>> keyVocab,
+        Boolean overrideEdited
 ) {
+    public MockTestImportRequest(
+            String volId,
+            String title,
+            String difficulty,
+            String description,
+            Integer durationMinutes,
+            String status,
+            Boolean overwriteExisting,
+            Boolean syncToReadingAndListening,
+            List<MockTestImportQuestionItem> questions,
+            List<Map<String, Object>> keyVocab) {
+        this(volId, title, difficulty, description, durationMinutes, status,
+                overwriteExisting, syncToReadingAndListening, questions, keyVocab, Boolean.FALSE);
+    }
+
     public record MockTestImportQuestionItem(
             Integer questionNum,
             String part,

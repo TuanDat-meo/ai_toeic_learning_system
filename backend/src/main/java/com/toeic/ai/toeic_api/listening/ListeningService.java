@@ -4,18 +4,24 @@ import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.toeic.ai.toeic_api.vocabulary.VocabularyExtractionRequestedEvent;
+import com.toeic.ai.toeic_api.vocabulary.VocabularyExtractionService;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.context.event.ApplicationReadyEvent;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.context.event.EventListener;
 import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -30,6 +36,15 @@ public class ListeningService {
 
     private final JdbcTemplate jdbc;
     private final ObjectMapper objectMapper = new ObjectMapper();
+
+    @Autowired(required = false)
+    private ApplicationEventPublisher eventPublisher;
+
+    @Autowired(required = false)
+    private VocabularyExtractionService vocabularyExtractionService;
+
+    @Autowired(required = false)
+    private com.toeic.ai.toeic_api.questionbank.QuestionBankAggregationService questionBankAggregationService;
 
     public ListeningService(JdbcTemplate jdbc) {
         this.jdbc = jdbc;
@@ -46,7 +61,7 @@ public class ListeningService {
                 if (rawJson == null || rawJson.isBlank()) continue;
                 try {
                     JsonNode node = objectMapper.readTree(rawJson);
-                    syncFromImportItem(node);
+                    syncFromImportItem(node, true);
                 } catch (Exception ex) {
                     log.warn("Skipped syncing listening import payload: {}", ex.getMessage());
                 }
@@ -58,6 +73,11 @@ public class ListeningService {
 
     @Transactional
     public void syncFromImportItem(JsonNode node) {
+        syncFromImportItem(node, false);
+    }
+
+    @Transactional
+    public void syncFromImportItem(JsonNode node, boolean skipIfCardExists) {
         if (node == null || !node.isObject()) return;
 
         String recordType = firstText(node, "recordType", "mode").toUpperCase(Locale.ROOT);
@@ -72,7 +92,7 @@ public class ListeningService {
         if (isUnit) {
             upsertListeningUnitFromJson(node);
         } else {
-            upsertDictationCardFromJson(node);
+            upsertDictationCardFromJson(node, true, skipIfCardExists);
         }
     }
 
@@ -94,7 +114,7 @@ public class ListeningService {
     @Transactional
     public void syncDictationCardFromMockTest(Map<String, Object> payload) {
         if (payload == null) return;
-        upsertDictationCardFromJson(objectMapper.valueToTree(payload));
+        upsertDictationCardFromJson(objectMapper.valueToTree(payload), false);
     }
 
     private void upsertListeningUnitFromJson(JsonNode node) {
@@ -166,6 +186,7 @@ public class ListeningService {
                     WHERE id = ?
                     """, part, unitType, title, targetLevel, totalQuestions,
                     theorySummary, toJson(rules), toJson(vocabBag), toJson(finalQuestions), existingId);
+            publishListeningUnitVocabExtraction(existingId, title, vocabBag, finalQuestions);
         } else {
             String newId = !requestedId.isBlank() ? clampId(requestedId) : UUID.randomUUID().toString();
             jdbc.update("""
@@ -174,10 +195,15 @@ public class ListeningService {
                     VALUES (?, ?, ?, ?, ?, ?, ?, ?::jsonb, ?::jsonb, ?::jsonb, 'PUBLISHED')
                     """, newId, part, unitType, title, targetLevel, totalQuestions,
                     theorySummary, toJson(rules), toJson(vocabBag), toJson(questions));
+            publishListeningUnitVocabExtraction(newId, title, vocabBag, questions);
         }
     }
 
-    private void upsertDictationCardFromJson(JsonNode node) {
+    private void upsertDictationCardFromJson(JsonNode node, boolean publishVocabExtraction) {
+        upsertDictationCardFromJson(node, publishVocabExtraction, false);
+    }
+
+    private void upsertDictationCardFromJson(JsonNode node, boolean publishVocabExtraction, boolean skipIfCardExists) {
         String part = canonicalPartLabel(firstText(node, "part"));
         String year = firstText(node, "year");
         if (year.isBlank()) {
@@ -233,6 +259,9 @@ public class ListeningService {
                     VALUES (?, ?, ?, ?, ?, ?, 'NOT_STARTED', ?)
                     """, cardId, title, testNumber, part, year, totalQuestions, pubStatus);
             replaceQuestionsForCard(cardId, part, questions);
+        } else if (skipIfCardExists) {
+            // Startup seed must never overwrite existing cards (which may have been edited by admin)
+            return;
         } else {
             if (isMultiQuestionPayload) {
                 jdbc.update("""
@@ -261,6 +290,13 @@ public class ListeningService {
                 }
             }
         }
+        if (node.hasNonNull("originTestId") && node.path("originTestId").isInt()) {
+            jdbc.update("UPDATE listening_dictation_cards SET origin_test_id = ? WHERE id = ?",
+                    node.path("originTestId").asInt(), cardId);
+        }
+        if (publishVocabExtraction) {
+            publishListeningCardVocabExtraction(cardId, title, questions);
+        }
     }
 
     private List<Map<String, Object>> extractQuestionsListFromNode(JsonNode node, String defaultPart) {
@@ -284,6 +320,10 @@ public class ListeningService {
         Map<String, Object> map = new LinkedHashMap<>();
         int qId = qNode.path("id").asInt(fallbackId);
         map.put("id", qId);
+        String stableKey = firstText(qNode, "stableKey", "stable_key");
+        if (!stableKey.isBlank()) {
+            map.put("stableKey", stableKey);
+        }
         String qPart = canonicalPartLabel(firstText(qNode, "part"));
         map.put("part", qPart.isBlank() ? defaultPart : qPart);
         String questionPrompt = firstText(qNode, "question", "questionText");
@@ -423,12 +463,158 @@ public class ListeningService {
         return segments;
     }
 
-    private void replaceQuestionsForCard(String cardId, String cardPart, List<Map<String, Object>> questions) {
-        jdbc.update("DELETE FROM listening_dictation_questions WHERE card_id = ?", cardId);
-        int idx = 0;
-        for (Map<String, Object> q : questions) {
-            insertSingleQuestionForCard(cardId, idx++, cardPart, q);
+    private record ExistingDictationRow(
+            long id,
+            String stableKey,
+            int questionIndex,
+            String fingerprint) {}
+
+    private String canonicalOptionsString(String optionsJson) {
+        if (optionsJson == null || optionsJson.isBlank()) return "{}";
+        try {
+            Map<String, Object> parsed = objectMapper.readValue(optionsJson, new TypeReference<Map<String, Object>>() {});
+            return objectMapper.writeValueAsString(new java.util.TreeMap<>(parsed));
+        } catch (Exception e) {
+            return optionsJson.trim();
         }
+    }
+
+    private String computeDictationFingerprint(
+            String part, String questionText, String audioUrl, String imageUrl, String optionsJson, String correctAnswer) {
+        return String.join("|",
+                canonicalPartLabel(part),
+                questionText != null ? questionText.trim() : "",
+                audioUrl != null ? audioUrl.trim() : "",
+                imageUrl != null ? imageUrl.trim() : "",
+                canonicalOptionsString(optionsJson),
+                correctAnswer != null ? correctAnswer.trim().toUpperCase(Locale.ROOT) : "");
+    }
+
+    private void replaceQuestionsForCard(String cardId, String cardPart, List<Map<String, Object>> questions) {
+        List<ExistingDictationRow> existing = jdbc.query("""
+                SELECT id, stable_key, question_index, part, question_text, audio_url, image_url,
+                       options::text AS options_json, correct_answer
+                FROM listening_dictation_questions
+                WHERE card_id = ?
+                ORDER BY question_index ASC, id ASC
+                """, (rs, rowNum) -> new ExistingDictationRow(
+                rs.getLong("id"),
+                rs.getString("stable_key"),
+                rs.getInt("question_index"),
+                computeDictationFingerprint(
+                        rs.getString("part"),
+                        rs.getString("question_text"),
+                        rs.getString("audio_url"),
+                        rs.getString("image_url"),
+                        rs.getString("options_json"),
+                        rs.getString("correct_answer"))), cardId);
+
+        Set<Long> matchedExistingIds = new HashSet<>();
+        ExistingDictationRow[] matchedForIncoming = new ExistingDictationRow[questions.size()];
+        String[] incomingFingerprints = new String[questions.size()];
+
+        for (int i = 0; i < questions.size(); i++) {
+            Map<String, Object> q = questions.get(i);
+            String part = canonicalPartLabel(String.valueOf(q.getOrDefault("part", cardPart)));
+            String questionText = q.get("question") != null ? String.valueOf(q.get("question")) : null;
+            String audioUrl = String.valueOf(q.getOrDefault("audioUrl", ""));
+            String imageUrl = q.get("imageUrl") != null ? String.valueOf(q.get("imageUrl")) : null;
+            String optionsJson = toJsonObject(q.get("options"));
+            String correctAnswer = q.get("correctAnswer") != null ? String.valueOf(q.get("correctAnswer")) : null;
+            incomingFingerprints[i] = computeDictationFingerprint(
+                    part, questionText, audioUrl, imageUrl, optionsJson, correctAnswer);
+        }
+
+        // Pass 1: match by stableKey or numeric id
+        for (int i = 0; i < questions.size(); i++) {
+            Map<String, Object> q = questions.get(i);
+            String incomingStableKey = q.get("stableKey") != null ? String.valueOf(q.get("stableKey")).trim() : "";
+            long incomingId = q.get("id") instanceof Number n ? n.longValue() : -1L;
+            for (ExistingDictationRow row : existing) {
+                if (matchedExistingIds.contains(row.id())) continue;
+                boolean keyMatch = !incomingStableKey.isBlank() && incomingStableKey.equals(row.stableKey());
+                boolean idMatch = incomingId > 0 && incomingId == row.id();
+                if (keyMatch || idMatch) {
+                    matchedForIncoming[i] = row;
+                    matchedExistingIds.add(row.id());
+                    break;
+                }
+            }
+        }
+
+        // Pass 2: match by (questionIndex, fingerprint)
+        for (int i = 0; i < questions.size(); i++) {
+            if (matchedForIncoming[i] != null) continue;
+            for (ExistingDictationRow row : existing) {
+                if (matchedExistingIds.contains(row.id())) continue;
+                if (row.questionIndex() == i && row.fingerprint().equals(incomingFingerprints[i])) {
+                    matchedForIncoming[i] = row;
+                    matchedExistingIds.add(row.id());
+                    break;
+                }
+            }
+        }
+
+        // Pass 3: match by fingerprint alone (reordering / insertion / deletion)
+        for (int i = 0; i < questions.size(); i++) {
+            if (matchedForIncoming[i] != null) continue;
+            for (ExistingDictationRow row : existing) {
+                if (matchedExistingIds.contains(row.id())) continue;
+                if (row.fingerprint().equals(incomingFingerprints[i])) {
+                    matchedForIncoming[i] = row;
+                    matchedExistingIds.add(row.id());
+                    break;
+                }
+            }
+        }
+
+        // Delete removed rows first
+        for (ExistingDictationRow row : existing) {
+            if (!matchedExistingIds.contains(row.id())) {
+                jdbc.update("DELETE FROM listening_dictation_questions WHERE id = ?", row.id());
+            }
+        }
+
+        // Update matched rows in-place (preserving id + stable_key), insert new ones
+        for (int i = 0; i < questions.size(); i++) {
+            ExistingDictationRow matched = matchedForIncoming[i];
+            if (matched != null) {
+                updateSingleQuestionForCard(matched.id(), i, cardPart, questions.get(i));
+            } else {
+                insertSingleQuestionForCard(cardId, i, cardPart, questions.get(i));
+            }
+        }
+    }
+
+    private void updateSingleQuestionForCard(long existingId, int questionIndex, String cardPart, Map<String, Object> q) {
+        String part = canonicalPartLabel(String.valueOf(q.getOrDefault("part", cardPart)));
+        String questionText = q.get("question") != null ? String.valueOf(q.get("question")) : null;
+        String audioUrl = String.valueOf(q.getOrDefault("audioUrl", ""));
+        String imageUrl = q.get("imageUrl") != null ? String.valueOf(q.get("imageUrl")) : null;
+        String fullTranscript = String.valueOf(q.getOrDefault("fullTranscript", ""));
+        String vietnameseTranslation = String.valueOf(q.getOrDefault("vietnameseTranslation", ""));
+        String optionsJson = toJsonObject(q.get("options"));
+        String optTransJson = toJsonObject(q.get("optionTranslations"));
+        String correctAnswer = q.get("correctAnswer") != null ? String.valueOf(q.get("correctAnswer")) : null;
+        String explanation = q.get("explanation") != null ? String.valueOf(q.get("explanation")) : "";
+        String trapNote = q.get("trapNote") != null ? String.valueOf(q.get("trapNote")) : null;
+        String vocabJson = toJson(q.get("vocabList"));
+        Object rawSegments = q.get("segments");
+        if (rawSegments == null || (rawSegments instanceof List<?> list && list.isEmpty())) {
+            rawSegments = buildDefaultSegments(fullTranscript, vietnameseTranslation);
+        }
+        String segmentsJson = toJson(rawSegments);
+
+        jdbc.update("""
+                UPDATE listening_dictation_questions
+                SET question_index = ?, part = ?, question_text = ?, audio_url = ?, image_url = ?,
+                    full_transcript = ?, vietnamese_translation = ?, options = ?::jsonb,
+                    option_translations = ?::jsonb, correct_answer = ?, explanation = ?,
+                    trap_note = ?, vocab_list = ?::jsonb, segments = ?::jsonb, updated_at = now()
+                WHERE id = ?
+                """, questionIndex, part, questionText, audioUrl, imageUrl,
+                fullTranscript, vietnameseTranslation, optionsJson, optTransJson,
+                correctAnswer, explanation, trapNote, vocabJson, segmentsJson, existingId);
     }
 
     private void insertSingleQuestionForCard(String cardId, int questionIndex, String cardPart, Map<String, Object> q) {
@@ -450,15 +636,18 @@ public class ListeningService {
         }
         String segmentsJson = toJson(rawSegments);
 
+        String incomingStableKey = q.get("stableKey") != null ? String.valueOf(q.get("stableKey")).trim() : "";
+        String stableKey = incomingStableKey.isBlank() ? UUID.randomUUID().toString() : incomingStableKey;
+
         jdbc.update("""
                 INSERT INTO listening_dictation_questions
                     (card_id, question_index, part, question_text, audio_url, image_url,
                      full_transcript, vietnamese_translation, options, option_translations,
-                     correct_answer, explanation, trap_note, vocab_list, segments)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?::jsonb, ?::jsonb, ?, ?, ?, ?::jsonb, ?::jsonb)
+                     correct_answer, explanation, trap_note, vocab_list, segments, stable_key)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?::jsonb, ?::jsonb, ?, ?, ?, ?::jsonb, ?::jsonb, ?)
                 """, cardId, questionIndex, part, questionText, audioUrl, imageUrl,
                 fullTranscript, vietnameseTranslation, optionsJson, optTransJson,
-                correctAnswer, explanation, trapNote, vocabJson, segmentsJson);
+                correctAnswer, explanation, trapNote, vocabJson, segmentsJson, stableKey);
     }
 
     public List<ListeningDictationCard> listCards(UUID userId) {
@@ -602,6 +791,14 @@ public class ListeningService {
                 VALUES (?, ?, ?, ?, ?, ?, 'NOT_STARTED', ?)
                 """, id, request.title().trim(), request.testNumber(), part, request.year(), totalQ, pubStatus);
         saveCardQuestions(id, part, request);
+        if (vocabularyExtractionService != null) {
+            vocabularyExtractionService.updateSourceTitleIfUnlocked(
+                    VocabularyExtractionService.SOURCE_LISTENING_CARD,
+                    id,
+                    request.title().trim()
+            );
+        }
+        publishListeningCardVocabExtraction(id, request.title().trim(), request.questions());
         return getCardForAdmin(id);
     }
 
@@ -622,6 +819,14 @@ public class ListeningService {
             throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Không tìm thấy bài nghe: " + id);
         }
         saveCardQuestions(id, part, request);
+        if (vocabularyExtractionService != null) {
+            vocabularyExtractionService.updateSourceTitleIfUnlocked(
+                    VocabularyExtractionService.SOURCE_LISTENING_CARD,
+                    id,
+                    request.title().trim()
+            );
+        }
+        publishListeningCardVocabExtraction(id, request.title().trim(), request.questions());
         return getCardForAdmin(id);
     }
 
@@ -641,6 +846,14 @@ public class ListeningService {
 
     @Transactional
     public void deleteCard(String id) {
+        if (vocabularyExtractionService != null) {
+            vocabularyExtractionService.markSourceOrphaned(VocabularyExtractionService.SOURCE_LISTENING_CARD, id);
+        }
+        if (questionBankAggregationService != null) {
+            questionBankAggregationService.markSourceOrphaned(
+                    com.toeic.ai.toeic_api.questionbank.QuestionBankAggregationService.SOURCE_LISTENING_DICTATION_CARD,
+                    id);
+        }
         if (jdbc.update("DELETE FROM listening_dictation_cards WHERE id = ?", id) == 0) {
             throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Không tìm thấy bài nghe: " + id);
         }
@@ -667,10 +880,10 @@ public class ListeningService {
         if (questionIds.isEmpty()) {
             jdbc.update("""
                     INSERT INTO listening_dictation_questions
-                        (card_id, question_index, part, audio_url, full_transcript, vietnamese_translation)
-                    VALUES (?, 0, ?, ?, ?, ?)
+                        (card_id, question_index, part, audio_url, full_transcript, vietnamese_translation, stable_key)
+                    VALUES (?, 0, ?, ?, ?, ?, ?)
                     """, cardId, part, request.audioUrl(), request.fullTranscript(),
-                    request.vietnameseTranslation());
+                    request.vietnameseTranslation(), UUID.randomUUID().toString());
         } else {
             jdbc.update("""
                     UPDATE listening_dictation_questions
@@ -743,6 +956,7 @@ public class ListeningService {
                 """, id, part, request.type(), request.title().trim(), request.targetLevel(),
                 totalQ, valueOrEmpty(request.theorySummary()), toJson(request.rules()),
                 toJson(request.vocabBag()), toJson(request.questions()), pubStatus);
+        publishListeningUnitVocabExtraction(id, request.title().trim(), request.vocabBag(), request.questions());
         return getUnit(id);
     }
 
@@ -766,6 +980,14 @@ public class ListeningService {
         if (updated == 0) {
             throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Không tìm thấy chủ điểm nghe: " + id);
         }
+        if (vocabularyExtractionService != null) {
+            vocabularyExtractionService.updateSourceTitleIfUnlocked(
+                    VocabularyExtractionService.SOURCE_LISTENING_UNIT,
+                    id,
+                    request.title().trim()
+            );
+        }
+        publishListeningUnitVocabExtraction(id, request.title().trim(), request.vocabBag(), request.questions());
         return getUnit(id);
     }
 
@@ -785,6 +1007,9 @@ public class ListeningService {
 
     @Transactional
     public void deleteUnit(String id) {
+        if (vocabularyExtractionService != null) {
+            vocabularyExtractionService.markSourceOrphaned(VocabularyExtractionService.SOURCE_LISTENING_UNIT, id);
+        }
         if (jdbc.update("DELETE FROM listening_part_units WHERE id = ?", id) == 0) {
             throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Không tìm thấy chủ điểm nghe: " + id);
         }
@@ -996,7 +1221,8 @@ public class ListeningService {
                        option_translations::text AS opt_trans_json,
                        correct_answer, explanation, trap_note,
                        vocab_list::text AS vocab_json,
-                       COALESCE(segments, '[]'::jsonb)::text AS segments_json
+                       COALESCE(segments, '[]'::jsonb)::text AS segments_json,
+                       stable_key
                 FROM listening_dictation_questions
                 WHERE card_id = ?
                 ORDER BY question_index ASC
@@ -1028,7 +1254,8 @@ public class ListeningService {
                 rs.getString("explanation"),
                 rs.getString("trap_note"),
                 parseList(rs.getString("vocab_json")),
-                parsedSegments
+                parsedSegments,
+                rs.getString("stable_key")
         );
     }
 
@@ -1759,4 +1986,78 @@ public class ListeningService {
             List<PartMasteryStat> partBreakdown,
             List<ListeningRecommendationItem> bktRecommendations
     ) {}
+
+    private void publishListeningCardVocabExtraction(
+            String cardId,
+            String title,
+            List<Map<String, Object>> questions) {
+        if (eventPublisher != null && questionBankAggregationService != null) {
+            List<com.toeic.ai.toeic_api.questionbank.QuestionBankAggregationService.SourceQuestion> qbQuestions =
+                    questionBankAggregationService.extractListeningQuestions(cardId);
+            if (!qbQuestions.isEmpty()) {
+                eventPublisher.publishEvent(new com.toeic.ai.toeic_api.questionbank.QuestionBankAggregationRequestedEvent(
+                        com.toeic.ai.toeic_api.questionbank.QuestionBankAggregationService.SOURCE_LISTENING_DICTATION_CARD,
+                        cardId,
+                        title,
+                        qbQuestions
+                ));
+            }
+        }
+        if (eventPublisher == null || vocabularyExtractionService == null || questions == null || questions.isEmpty()) {
+            return;
+        }
+        List<VocabularyExtractionService.ExtractedWord> extracted = new ArrayList<>();
+        for (Map<String, Object> q : questions) {
+            if (q == null) continue;
+            Object rawVocab = q.get("vocabList");
+            if (rawVocab instanceof List<?> list) {
+                @SuppressWarnings("unchecked")
+                List<Map<String, Object>> vocabMaps = (List<Map<String, Object>>) list;
+                String context = String.valueOf(q.getOrDefault("fullTranscript", q.getOrDefault("question", "")));
+                extracted.addAll(vocabularyExtractionService.extractFromMapList(vocabMaps, context));
+            }
+        }
+        if (!extracted.isEmpty()) {
+            eventPublisher.publishEvent(new VocabularyExtractionRequestedEvent(
+                    VocabularyExtractionService.SOURCE_LISTENING_CARD,
+                    cardId,
+                    title,
+                    extracted
+            ));
+        }
+    }
+
+    private void publishListeningUnitVocabExtraction(
+            String unitId,
+            String title,
+            List<Map<String, Object>> vocabBag,
+            List<Map<String, Object>> questions) {
+        if (eventPublisher == null || vocabularyExtractionService == null) {
+            return;
+        }
+        List<VocabularyExtractionService.ExtractedWord> extracted = new ArrayList<>();
+        if (vocabBag != null && !vocabBag.isEmpty()) {
+            extracted.addAll(vocabularyExtractionService.extractFromMapList(vocabBag, null));
+        }
+        if (questions != null) {
+            for (Map<String, Object> q : questions) {
+                if (q == null) continue;
+                Object rawVocab = q.get("vocabList");
+                if (rawVocab instanceof List<?> list) {
+                    @SuppressWarnings("unchecked")
+                    List<Map<String, Object>> vocabMaps = (List<Map<String, Object>>) list;
+                    String context = String.valueOf(q.getOrDefault("fullTranscript", q.getOrDefault("question", "")));
+                    extracted.addAll(vocabularyExtractionService.extractFromMapList(vocabMaps, context));
+                }
+            }
+        }
+        if (!extracted.isEmpty()) {
+            eventPublisher.publishEvent(new VocabularyExtractionRequestedEvent(
+                    VocabularyExtractionService.SOURCE_LISTENING_UNIT,
+                    unitId,
+                    title,
+                    extracted
+            ));
+        }
+    }
 }

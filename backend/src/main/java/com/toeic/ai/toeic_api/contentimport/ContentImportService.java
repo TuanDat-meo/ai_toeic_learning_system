@@ -219,7 +219,7 @@ public class ContentImportService {
         String existingSetName = "";
         if (!targetId.isEmpty()) {
             List<String> setNames = jdbcTemplate.query(
-                    "SELECT title FROM vocabulary_test_sets WHERE id = ?",
+                    "SELECT title FROM vocabulary_test_sets WHERE id = ? AND deleted_at IS NULL",
                     (rs, rowNum) -> rs.getString("title"), targetId);
             if (setNames.isEmpty()) {
                 throw new IllegalArgumentException("Không tìm thấy bộ từ vựng có mã " + targetId + ".");
@@ -1164,6 +1164,7 @@ public class ContentImportService {
                         WHERE NOT EXISTS (
                             SELECT 1 FROM vocabulary_items vi
                             WHERE lower(trim(vi.word)) = lower(trim(EXCLUDED.payload_json ->> 'word'))
+                              AND vi.deleted_at IS NULL
                         )
                         """,
                         batch.contentType().name(), item.dedupeKey(), item.title(),
@@ -1383,6 +1384,7 @@ public class ContentImportService {
                           AND EXISTS (
                               SELECT 1 FROM vocabulary_items vi
                               WHERE lower(trim(vi.word)) = lower(trim(ic.payload_json ->> 'word'))
+                                AND vi.deleted_at IS NULL
                           )
                         ORDER BY ic.published_at, ic.id
                         """,

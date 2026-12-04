@@ -41,6 +41,21 @@ class VocabularyLearningServiceIntegrationTest {
                 INSERT INTO vocabulary_items (id, set_id, word, part_of_speech, meaning, order_index)
                 VALUES (?, ?, 'invoice', 'Noun', 'hÃ³a Ä‘Æ¡n', 0)
                 """, wordId, setId);
+        syncTestSetWords(setId);
+    }
+
+    private void syncTestSetWords(String... setIds) {
+        String placeholders = String.join(",", java.util.Collections.nCopies(setIds.length, "?"));
+        String sql = """
+                INSERT INTO vocabulary_set_words (set_id, word_id, order_index)
+                SELECT set_id, id, order_index
+                FROM vocabulary_items
+                WHERE set_id IN (
+                """ + placeholders + """
+                )
+                ON CONFLICT (set_id, word_id) DO NOTHING
+                """;
+        jdbc.update(sql, (Object[]) setIds);
     }
 
     @Test
@@ -117,6 +132,7 @@ class VocabularyLearningServiceIntegrationTest {
                 INSERT INTO vocabulary_items (id, set_id, word, part_of_speech, meaning, order_index)
                 VALUES (?, ?, 'refund', 'Noun', 'hoÃ n tiá»n', 2)
                 """, thirdWordId, setId);
+        syncTestSetWords(setId);
         var session = vocabularyService.startGameSession(studentId,
                 new VocabularyService.StartVocabularyGameRequest(setId, "battle"));
         vocabularyService.recordAnswer(studentId, new VocabularyService.RecordVocabularyAnswerRequest(
@@ -168,6 +184,7 @@ class VocabularyLearningServiceIntegrationTest {
                     """, "test-word-" + UUID.randomUUID(), setId, distractor);
         }
 
+        syncTestSetWords(setId);
         var session = vocabularyService.startGameSession(studentId,
                 new VocabularyService.StartVocabularyGameRequest(setId, "SENTENCE", null, "CLASSIC", null, 10));
 
@@ -223,6 +240,7 @@ class VocabularyLearningServiceIntegrationTest {
                     """, "test-word-" + UUID.randomUUID(), setId, distractor);
         }
 
+        syncTestSetWords(setId);
         var session = vocabularyService.startGameSession(studentId,
                 new VocabularyService.StartVocabularyGameRequest(
                         setId, "SENTENCE", null, "CLASSIC", null, 10, "EASY"));
@@ -251,6 +269,7 @@ class VocabularyLearningServiceIntegrationTest {
                     """, "test-word-" + UUID.randomUUID(), secondSetId, distractor);
         }
 
+        syncTestSetWords(setId, secondSetId);
         var session = vocabularyService.startGameSession(studentId,
                 new VocabularyService.StartVocabularyGameRequest(
                         setId, "SENTENCE", java.util.List.of(setId, secondSetId), "CLASSIC", null, 10, "ALL"));
@@ -279,6 +298,7 @@ class VocabularyLearningServiceIntegrationTest {
                     """, "test-word-" + UUID.randomUUID(), setId, distractor);
         }
 
+        syncTestSetWords(setId);
         var session = vocabularyService.startGameSession(studentId,
                 new VocabularyService.StartVocabularyGameRequest(setId, "SENTENCE", null, "TIME_ATTACK", 60, null));
 
@@ -307,6 +327,7 @@ class VocabularyLearningServiceIntegrationTest {
                     """, "test-word-" + UUID.randomUUID(), setId, distractor);
         }
 
+        syncTestSetWords(setId);
         var session = vocabularyService.startGameSession(studentId,
                 new VocabularyService.StartVocabularyGameRequest(setId, "SENTENCE", null, "TIME_ATTACK", 60, null));
         var question = session.questions().getFirst();
@@ -357,6 +378,7 @@ class VocabularyLearningServiceIntegrationTest {
 
     @Test
     void acceptsMoreThanFortyAnswersIncludingInSessionWordReview() {
+        syncTestSetWords(setId);
         var session = vocabularyService.startGameSession(studentId,
                 new VocabularyService.StartVocabularyGameRequest(setId, "typing"));
 
@@ -379,6 +401,7 @@ class VocabularyLearningServiceIntegrationTest {
 
     @Test
     void recordsFlashcardRatingsAsOrderedGameAnswers() {
+        syncTestSetWords(setId);
         var session = vocabularyService.startGameSession(studentId,
                 new VocabularyService.StartVocabularyGameRequest(setId, "flashcard"));
         var answer = vocabularyService.recordAnswer(studentId, new VocabularyService.RecordVocabularyAnswerRequest(
@@ -398,6 +421,7 @@ class VocabularyLearningServiceIntegrationTest {
         jdbc.update("INSERT INTO vocabulary_items (id, set_id, word, part_of_speech, meaning, order_index) VALUES (?, ?, 'contract', 'Noun', 'há»£p Ä‘á»“ng', 1)", wordId2, setId);
         jdbc.update("INSERT INTO vocabulary_items (id, set_id, word, part_of_speech, meaning, order_index) VALUES (?, ?, 'payment', 'Noun', 'thanh toÃ¡n', 2)", wordId3, setId);
 
+        syncTestSetWords(setId);
         var session = vocabularyService.startGameSession(studentId,
                 new VocabularyService.StartVocabularyGameRequest(setId, "matching"));
 
@@ -424,6 +448,7 @@ class VocabularyLearningServiceIntegrationTest {
         String wordId2 = "test-word2-" + UUID.randomUUID();
         jdbc.update("INSERT INTO vocabulary_items (id, set_id, word, part_of_speech, meaning, order_index) VALUES (?, ?, 'contract', 'Noun', 'há»£p Ä‘á»“ng', 1)", wordId2, setId);
 
+        syncTestSetWords(setId);
         var session = vocabularyService.startGameSession(studentId,
                 new VocabularyService.StartVocabularyGameRequest(setId, "matching"));
 
@@ -456,6 +481,7 @@ class VocabularyLearningServiceIntegrationTest {
         String wordId2 = "test-word2-" + UUID.randomUUID();
         jdbc.update("INSERT INTO vocabulary_items (id, set_id, word, part_of_speech, meaning, order_index) VALUES (?, ?, 'invoices', 'Noun', 'cÃ¡c hÃ³a Ä‘Æ¡n', 1)", wordId2, setId);
 
+        syncTestSetWords(setId);
         var session = vocabularyService.startGameSession(studentId,
                 new VocabularyService.StartVocabularyGameRequest(setId, "matching"));
 
@@ -472,6 +498,7 @@ class VocabularyLearningServiceIntegrationTest {
         String wordId2 = "test-word2-" + UUID.randomUUID();
         jdbc.update("INSERT INTO vocabulary_items (id, set_id, word, part_of_speech, meaning, order_index) VALUES (?, ?, 'contract', 'Noun', 'há»£p Ä‘á»“ng', 1)", wordId2, setId);
 
+        syncTestSetWords(setId);
         var session = vocabularyService.startGameSession(studentId,
                 new VocabularyService.StartVocabularyGameRequest(setId, "matching"));
 
@@ -500,6 +527,7 @@ class VocabularyLearningServiceIntegrationTest {
         String wordId2 = "test-word2-" + UUID.randomUUID();
         jdbc.update("INSERT INTO vocabulary_items (id, set_id, word, part_of_speech, meaning, order_index) VALUES (?, ?, 'invoice', 'Noun', 'hÃ³a Ä‘Æ¡n', 2)", wordId2, setId);
 
+        syncTestSetWords(setId);
         var session = vocabularyService.startGameSession(studentId,
                 new VocabularyService.StartVocabularyGameRequest(setId, "matching", null, "CLASSIC", null, 2, "MEDIUM"));
 

@@ -23,10 +23,14 @@ public class AdminDashboardController {
                     (SELECT count(*) FROM users WHERE role = 'STUDENT' AND status = 'ACTIVE') AS active_students,
                     (SELECT count(*) FROM users
                      WHERE role = 'STUDENT' AND created_at >= now() - interval '7 days') AS new_students_last_7_days,
-                    (SELECT count(*) FROM vocabulary_items) AS total_vocabularies,
-                    (SELECT count(*) FROM vocabulary_items item
-                     JOIN vocabulary_test_sets vocab_set ON vocab_set.id = item.set_id
-                     WHERE vocab_set.status = 'PUBLISHED') AS published_vocabularies,
+                    (SELECT count(*) FROM vocabulary_items WHERE deleted_at IS NULL) AS total_vocabularies,
+                    (SELECT count(DISTINCT item.id) FROM vocabulary_items item
+                     JOIN vocabulary_set_words sw ON sw.word_id = item.id AND sw.deleted_at IS NULL
+                     JOIN vocabulary_test_sets vocab_set ON vocab_set.id = sw.set_id AND vocab_set.deleted_at IS NULL
+                     WHERE item.deleted_at IS NULL
+                       AND item.approval_status = 'APPROVED'
+                       AND vocab_set.status = 'PUBLISHED'
+                       AND (vocab_set.release_at IS NULL OR vocab_set.release_at <= now())) AS published_vocabularies,
                     (SELECT count(*) FROM reading_exercise_cards) AS total_reading_passages,
                     (SELECT count(*) FROM reading_exercise_cards WHERE status = 'published') AS published_reading_passages,
                     (SELECT count(*) FROM mock_test_items) AS total_mock_tests,

@@ -555,8 +555,11 @@ export async function addVocabularyWordsBulk(
   );
 }
 
-export async function fillMissingVocabularyAudio(setId?: string): Promise<number> {
-  const query = setId ? `?setId=${encodeURIComponent(setId)}` : '';
+export async function fillMissingVocabularyAudio(setId?: string, origin?: string): Promise<number> {
+  const params = new URLSearchParams();
+  if (setId) params.set('setId', setId);
+  if (origin && origin !== 'ALL') params.set('origin', origin);
+  const query = params.toString() ? `?${params.toString()}` : '';
   const result = await writeAuthRequest<{ updatedCount: number }>(
     'POST',
     `/api/admin/vocabulary/audio/fill-missing${query}`,

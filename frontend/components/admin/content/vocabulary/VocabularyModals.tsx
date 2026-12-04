@@ -1539,10 +1539,15 @@ export const VocabularyModals: React.FC<VocabularyModalsProps> = ({
             <div className="w-12 h-12 rounded-2xl bg-rose-50 text-rose-600 flex items-center justify-center mx-auto">
               <Trash2 className="w-6 h-6" />
             </div>
-            <div className="text-center space-y-1">
+            <div className="text-center space-y-1.5">
               <h3 className="text-base font-bold text-slate-900">Xóa bộ từ vựng?</h3>
-              <p className="text-xs text-slate-500">
-                Chọn ngưng xuất bản để giữ lại bộ và các từ; chỉ xóa vĩnh viễn khi muốn xóa cả bộ lẫn toàn bộ từ bên trong.
+              <p className="text-xs text-slate-600 leading-relaxed">
+                Xóa mềm sẽ chuyển bộ từ vào Thùng rác (có thể khôi phục từ thùng rác). Các từ vẫn
+                được giữ nếu còn nằm trong bộ khác; từ không còn thuộc bộ nào cũng có thể khôi phục
+                lại sau.
+              </p>
+              <p className="text-[11px] text-slate-500">
+                Hoặc chọn Ngưng xuất bản để ẩn khỏi học viên nhưng vẫn giữ bộ ở danh sách chính.
               </p>
             </div>
             <div className="grid gap-2.5 pt-2">
@@ -1577,7 +1582,7 @@ export const VocabularyModals: React.FC<VocabularyModalsProps> = ({
                       <LoaderCircle size={14} className="animate-spin" aria-hidden="true" />
                       Đang xóa…
                     </span>
-                  ) : "Xóa vĩnh viễn"}
+                  ) : "Chuyển vào thùng rác"}
                 </button>
               </div>
             </div>

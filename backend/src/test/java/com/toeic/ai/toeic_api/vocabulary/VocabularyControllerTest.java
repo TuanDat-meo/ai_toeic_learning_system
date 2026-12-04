@@ -45,13 +45,13 @@ class VocabularyControllerTest {
         controller.adminListSets("TOEIC", student);
         controller.adminListSetSummaries("TOEIC");
         controller.adminGetSetDetails("set-1", student);
-        controller.createSet(null);
-        controller.updateSet("set-1", null);
-        controller.deleteSet("set-1");
-        controller.addWord("set-1", null);
-        controller.addWordsBulk("set-1", List.of());
-        controller.updateWord("word-1", null);
-        controller.deleteWord("word-1");
+        controller.createSet(null, null);
+        controller.updateSet("set-1", null, null);
+        controller.deleteSet("set-1", null);
+        controller.addWord("set-1", null, null);
+        controller.addWordsBulk("set-1", List.of(), null);
+        controller.updateWord("word-1", null, null);
+        controller.deleteWord("word-1", null);
 
         verify(vocabulary).listSets("TOEIC", null);
         verify(vocabulary).listSets("TOEIC", userId, true);
@@ -102,8 +102,8 @@ class VocabularyControllerTest {
         controller.getWeakVocabularyWords(7, student);
         controller.getDailyVocabularyStats(student);
         controller.getLearningHistory(12, "REVIEW", student);
-        when(vocabulary.fillMissingAudioUrls("set-1")).thenReturn(3);
-        assertThat(controller.fillMissingAudioUrls("set-1").updatedCount()).isEqualTo(3);
+        when(vocabulary.fillMissingAudioUrls("set-1", null)).thenReturn(3);
+        assertThat(controller.fillMissingAudioUrls("set-1", null, null).updatedCount()).isEqualTo(3);
 
         verify(vocabulary).toggleStar("word-1", userId);
         verify(vocabulary).updateWordStatus("word-1", "MASTERED", userId);

@@ -9,11 +9,22 @@ import {
   Sliders,
   BarChart3,
   FileSpreadsheet,
+  GitMerge,
+  Trash2,
 } from "lucide-react";
 
+export type VocabularyAdminMainTab =
+  | "topics"
+  | "all_words"
+  | "duplicates"
+  | "trash"
+  | "quick_import"
+  | "algorithm"
+  | "analytics";
+
 interface VocabularyHeaderProps {
-  activeMainTab: "topics" | "all_words" | "quick_import" | "algorithm" | "analytics";
-  setActiveMainTab: (tab: "topics" | "all_words" | "quick_import" | "algorithm" | "analytics") => void;
+  activeMainTab: VocabularyAdminMainTab;
+  setActiveMainTab: (tab: VocabularyAdminMainTab) => void;
   totalTests?: number;
   totalWords?: number;
   onOpenCreateTest?: () => void;
@@ -71,13 +82,15 @@ export const VocabularyHeader: React.FC<VocabularyHeaderProps> = ({
       </header>
 
       {/* Admin Feature Tabs */}
-      <div className="flex items-center gap-2 border-b border-slate-200 overflow-x-auto no-scrollbar">
+      <div className="flex items-center gap-1 border-b border-slate-200 overflow-x-auto no-scrollbar">
         {[
-          { id: "topics", label: "Danh sách bộ từ vựng", icon: FolderKanban, count: totalTests },
-          { id: "all_words", label: "Ngân hàng toàn bộ từ vựng", icon: BookOpen, count: totalWords },
-          { id: "quick_import", label: "Thêm nhanh từ vựng", icon: FileSpreadsheet },
-          { id: "algorithm", label: "Cấu hình thuật toán SRS", icon: Sliders },
-          { id: "analytics", label: "Báo cáo & Tương tác học viên", icon: BarChart3 },
+          { id: "topics", label: "Bộ từ", icon: FolderKanban, count: totalTests },
+          { id: "all_words", label: "Từ vựng", icon: BookOpen, count: totalWords },
+          { id: "duplicates", label: "Trùng lặp", icon: GitMerge },
+          { id: "trash", label: "Thùng rác & Backfill", icon: Trash2 },
+          { id: "quick_import", label: "Thêm nhanh", icon: FileSpreadsheet },
+          { id: "algorithm", label: "Thuật toán SRS", icon: Sliders },
+          { id: "analytics", label: "Báo cáo", icon: BarChart3 },
         ].map((tab) => {
           const Icon = tab.icon;
           const isActive = activeMainTab === tab.id;
@@ -85,10 +98,10 @@ export const VocabularyHeader: React.FC<VocabularyHeaderProps> = ({
             <button
               key={tab.id}
               type="button"
-              onClick={() => setActiveMainTab(tab.id as "topics" | "all_words" | "quick_import" | "algorithm" | "analytics")}
-              className={`flex items-center gap-2 px-4 py-3 text-sm font-semibold border-b-2 whitespace-nowrap transition cursor-pointer ${
+              onClick={() => setActiveMainTab(tab.id as VocabularyAdminMainTab)}
+              className={`shrink-0 flex items-center gap-1.5 px-3.5 py-2.5 text-sm font-semibold border-b-2 whitespace-nowrap transition cursor-pointer ${
                 isActive
-                  ? "border-blue-600 text-blue-600 bg-blue-50/50 rounded-t-xl"
+                  ? "border-blue-600 text-blue-600 bg-blue-50/60 rounded-t-xl"
                   : "border-transparent text-slate-600 hover:text-slate-900 hover:border-slate-300"
               }`}
             >

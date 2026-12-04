@@ -1,0 +1,75 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import {
+  canApplyQuestionBackfill,
+  canApplyVocabReconcile,
+  chunkIdsForBulk,
+  collectGroupQuestionIds,
+  isQuestionLockConflictError,
+  MAX_BULK_BATCH_SIZE,
+  mergeBulkOutcomes,
+} from "../../lib/question-bank-admin-helpers.ts";
+
+test("chunkIdsForBulk splits >500 IDs into 500-item batches and deduplicates", () => {
+  const ids = Array.from({ length: 1205 }, (_, i) => String(i + 1));
+  ids.push("1", " 2 ", "");
+  const batches = chunkIdsForBulk(ids);
+  assert.equal(batches.length, 3);
+  assert.equal(batches[0].length, MAX_BULK_BATCH_SIZE);
+  assert.equal(batches[1].length, MAX_BULK_BATCH_SIZE);
+  assert.equal(batches[2].length, 205);
+});
+
+test("mergeBulkOutcomes aggregates counts and item outcomes across batches", () => {
+  const merged = mergeBulkOutcomes([
+    {
+      total: 2,
+      successCount: 1,
+      skippedCount: 1,
+      failedCount: 0,
+      items: [
+        { id: "1", status: "SUCCESS", reason: "OK" },
+        { id: "2", status: "SKIPPED", reason: "Already approved" },
+      ],
+    },
+    {
+      total: 1,
+      successCount: 0,
+      skippedCount: 0,
+      failedCount: 1,
+      items: [{ id: "3", status: "FAILED", reason: "Locked" }],
+    },
+  ]);
+  assert.equal(merged.total, 3);
+  assert.equal(merged.successCount, 1);
+  assert.equal(merged.skippedCount, 1);
+  assert.equal(merged.failedCount, 1);
+  assert.equal(merged.items.length, 3);
+});
+
+test("canApplyQuestionBackfill and canApplyVocabReconcile require dryRun=true and exact count", () => {
+  assert.equal(canApplyQuestionBackfill(null, "500"), false);
+  assert.equal(canApplyQuestionBackfill({ dryRun: false, validQuestionsCount: 500 }, "500"), false);
+  assert.equal(canApplyQuestionBackfill({ dryRun: true, validQuestionsCount: 500 }, "499"), false);
+  assert.equal(canApplyQuestionBackfill({ dryRun: true, validQuestionsCount: 500 }, " 500 "), true);
+
+  assert.equal(canApplyVocabReconcile({ dryRun: false, matchedCount: 782 }, "782"), false);
+  assert.equal(canApplyVocabReconcile({ dryRun: true, matchedCount: 782 }, "781"), false);
+  assert.equal(canApplyVocabReconcile({ dryRun: true, matchedCount: 782 }, "782"), true);
+});
+
+test("collectGroupQuestionIds deduplicates and trims group question IDs", () => {
+  const ids = collectGroupQuestionIds([
+    { id: "101" },
+    { id: " 102 " },
+    { id: "101" },
+    { id: "" },
+  ]);
+  assert.deepEqual(ids, ["101", "102"]);
+});
+
+test("isQuestionLockConflictError detects HTTP 409 and lock conflict messages", () => {
+  assert.equal(isQuestionLockConflictError(409, "Conflict"), true);
+  assert.equal(isQuestionLockConflictError(400, "Câu hỏi đang bị khóa bởi đề đã xuất bản"), true);
+  assert.equal(isQuestionLockConflictError(400, "Trường nội dung không được để trống"), false);
+});

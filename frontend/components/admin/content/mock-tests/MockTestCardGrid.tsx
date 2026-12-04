@@ -21,6 +21,7 @@ interface MockTestCardGridProps {
   onConfirmDeleteTest: (test: TestItem) => void;
   onOpenDetail: (test: TestItem) => void;
   onOpenAudit: (test: TestItem) => void;
+  onOpenCompose?: (test: TestItem) => void;
   onToggleStatus?: (test: TestItem, e?: React.MouseEvent) => void;
 }
 
@@ -51,6 +52,7 @@ function MockTestTableRow({
   onConfirmDeleteTest,
   onOpenDetail,
   onOpenAudit,
+  onOpenCompose,
   onToggleStatus,
 }: {
   test: TestItem;
@@ -59,6 +61,7 @@ function MockTestTableRow({
   onConfirmDeleteTest: (test: TestItem) => void;
   onOpenDetail: (test: TestItem) => void;
   onOpenAudit: (test: TestItem) => void;
+  onOpenCompose?: (test: TestItem) => void;
   onToggleStatus?: (test: TestItem, e?: React.MouseEvent) => void;
 }) {
   const attemptsCount = test.attemptCount || (test.historyAttempts ? test.historyAttempts.length : 0);
@@ -153,6 +156,16 @@ function MockTestTableRow({
           >
             <Eye className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
           </button>
+          {onOpenCompose && (
+            <button
+              type="button"
+              onClick={() => onOpenCompose(test)}
+              className="p-1.5 sm:p-2 rounded-xl border border-indigo-200 bg-indigo-50/70 hover:bg-indigo-100 text-indigo-700 transition cursor-pointer"
+              title="Soạn / xem cấu trúc từ Ngân hàng câu hỏi"
+            >
+              <CheckCircle2 className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
+            </button>
+          )}
           <button
             type="button"
             onClick={() => onOpenAudit(test)}
@@ -190,6 +203,7 @@ function MockTestGridItem({
   onConfirmDeleteTest,
   onOpenDetail,
   onOpenAudit,
+  onOpenCompose,
   onToggleStatus,
 }: {
   test: TestItem;
@@ -198,6 +212,7 @@ function MockTestGridItem({
   onConfirmDeleteTest: (test: TestItem) => void;
   onOpenDetail: (test: TestItem) => void;
   onOpenAudit: (test: TestItem) => void;
+  onOpenCompose?: (test: TestItem) => void;
   onToggleStatus?: (test: TestItem, e?: React.MouseEvent) => void;
 }) {
   const attemptsCount = test.attemptCount || (test.historyAttempts ? test.historyAttempts.length : 0);
@@ -312,6 +327,16 @@ function MockTestGridItem({
             <Eye className="w-3.5 h-3.5 shrink-0" />
             <span>Chi tiết</span>
           </button>
+          {onOpenCompose && (
+            <button
+              type="button"
+              onClick={() => onOpenCompose(test)}
+              className="p-1.5 sm:p-2 rounded-xl border border-indigo-200 bg-indigo-50/70 hover:bg-indigo-100 text-indigo-700 transition cursor-pointer"
+              title="Soạn / xem cấu trúc từ Ngân hàng câu hỏi"
+            >
+              <CheckCircle2 className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
+            </button>
+          )}
           <button
             type="button"
             onClick={() => onOpenAudit(test)}
@@ -354,6 +379,7 @@ export const MockTestCardGrid: React.FC<MockTestCardGridProps> = ({
   onConfirmDeleteTest,
   onOpenDetail,
   onOpenAudit,
+  onOpenCompose,
   onToggleStatus,
 }) => {
   if (tests.length === 0) {
@@ -403,6 +429,7 @@ export const MockTestCardGrid: React.FC<MockTestCardGridProps> = ({
                     onConfirmDeleteTest={onConfirmDeleteTest}
                     onOpenDetail={onOpenDetail}
                     onOpenAudit={onOpenAudit}
+                    onOpenCompose={onOpenCompose}
                     onToggleStatus={onToggleStatus}
                   />
                 ))}

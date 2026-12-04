@@ -11,6 +11,7 @@ import org.springframework.mock.web.MockMultipartFile;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
 import java.util.Map;
+import java.util.UUID;
 import com.toeic.ai.toeic_api.grammar.GrammarService;
 import com.toeic.ai.toeic_api.vocabulary.VocabularyService;
 
@@ -591,6 +592,19 @@ class ContentImportServiceIntegrationTest {
         String setId = jdbcTemplate.queryForObject(
                 "SELECT set_id FROM vocabulary_items WHERE lower(word) = lower(?) ORDER BY created_at DESC LIMIT 1",
                 String.class, word);
+        String wordId = jdbcTemplate.queryForObject(
+                "SELECT id FROM vocabulary_items WHERE lower(word) = lower(?) ORDER BY created_at DESC LIMIT 1",
+                String.class, word);
+        UUID studentId = UUID.randomUUID();
+        jdbcTemplate.update("""
+                INSERT INTO users (id, email, password_hash, full_name, role, status)
+                VALUES (?, ?, 'unused', 'Import history student', 'STUDENT', 'ACTIVE')
+                """, studentId, "import-history-" + studentId + "@test.local");
+        jdbcTemplate.update("""
+                INSERT INTO user_vocabulary_progress
+                    (user_id, word_id, status, starred, review_count, correct_count, incorrect_count)
+                VALUES (?, ?, 'LEARNING', TRUE, 3, 2, 1)
+                """, studentId, wordId);
         vocabularyService.deleteSet(setId);
 
         var publishedHistory = importService.getBatch(preview.batch().id(), 0, 20);
@@ -611,6 +625,14 @@ class ContentImportServiceIntegrationTest {
                 "SELECT count(*) FROM imported_content WHERE content_type = 'VOCABULARY' "
                         + "AND lower(trim(payload_json ->> 'word')) IN (lower(trim(?)), lower(trim(?)))",
                 Integer.class, word, secondWord)).isZero();
+        assertThat(jdbcTemplate.queryForObject(
+                "SELECT count(*) FROM vocabulary_items WHERE lower(word) IN (lower(?), lower(?)) "
+                        + "AND deleted_at IS NOT NULL",
+                Integer.class, word, secondWord)).isEqualTo(2);
+        assertThat(jdbcTemplate.queryForObject("""
+                SELECT concat_ws('|', status, starred, review_count, correct_count, incorrect_count)
+                FROM user_vocabulary_progress WHERE user_id = ? AND word_id = ?
+                """, String.class, studentId, wordId)).isEqualTo("LEARNING|t|3|2|1");
     }
 
     @Test
@@ -667,9 +689,11 @@ class ContentImportServiceIntegrationTest {
         var preview = importService.preview(
                 ContentType.VOCABULARY, file, null, null, setName, null);
         assertThat(preview.batch().releaseAt()).isNull();
-        var beforePublish = java.time.Instant.now().minusSeconds(1);
+        var beforePublish = jdbcTemplate.queryForObject(
+                "SELECT transaction_timestamp()", java.sql.Timestamp.class).toInstant();
         var published = importService.publish(preview.batch().id(), null);
-        var afterPublish = java.time.Instant.now().plusSeconds(1);
+        var afterPublish = jdbcTemplate.queryForObject(
+                "SELECT transaction_timestamp()", java.sql.Timestamp.class).toInstant();
 
         assertThat(published.status()).isEqualTo("PUBLISHED");
         String setId = jdbcTemplate.queryForObject(
