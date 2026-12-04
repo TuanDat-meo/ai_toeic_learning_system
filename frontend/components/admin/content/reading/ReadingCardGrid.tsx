@@ -303,7 +303,10 @@ export const ReadingCardGrid: React.FC<ReadingCardGridProps> = ({
     );
   }
 
-  const testCards = cards.filter(
+  const draftCards = cards.filter((c) => c.status === "draft");
+  const publishedCards = cards.filter((c) => c.status !== "draft");
+
+  const testCards = publishedCards.filter(
     (c) =>
       c.id.includes("-test-") ||
       (c.tag && c.tag.includes("Test")) ||
@@ -311,7 +314,7 @@ export const ReadingCardGrid: React.FC<ReadingCardGridProps> = ({
       c.title.includes("Bộ đề")
   );
 
-  const levelCards = cards.filter(
+  const levelCards = publishedCards.filter(
     (c) =>
       !testCards.some((tc) => tc.id === c.id) &&
       (c.subCategory === "levels" ||
@@ -320,15 +323,11 @@ export const ReadingCardGrid: React.FC<ReadingCardGridProps> = ({
         c.title.includes("Level"))
   );
 
-  const topicAndGrammarCards = cards.filter(
+  const topicAndGrammarCards = publishedCards.filter(
     (c) => !testCards.some((tc) => tc.id === c.id) && !levelCards.some((lc) => lc.id === c.id)
   );
 
-  const draftAndCustomCards = cards.filter(
-    (c) => c.status === "draft" || isCardHighlighted(c.id)
-  );
-
-  const renderCardGrid = (items: ExerciseCardData[]) => {
+  const renderCardGrid = (items: ExerciseCardData[], isDraftSection = false) => {
     if (items.length === 0) {
       return (
         <div className="p-6 text-center text-slate-400 bg-white rounded-2xl border border-dashed border-slate-200 text-xs">
@@ -340,15 +339,29 @@ export const ReadingCardGrid: React.FC<ReadingCardGridProps> = ({
     if (viewMode === "table") {
       return (
         <div className="bg-white rounded-3xl border border-slate-200/80 shadow-xs overflow-hidden">
-          <div className="overflow-x-auto">
+          <div
+            className={`${
+              isDraftSection
+                ? "max-h-[285px] sm:max-h-[300px]"
+                : "max-h-[285px] sm:max-h-[305px]"
+            } overflow-auto`}
+          >
             <table className="w-full text-left border-collapse text-xs sm:text-sm min-w-[760px]">
               <thead>
-                <tr className="bg-slate-50/90 border-b border-slate-200/80 text-slate-500 font-bold uppercase tracking-wider text-[11px] sm:text-xs whitespace-nowrap">
-                  <th className="py-3.5 px-3 sm:px-4 min-w-[240px] sm:min-w-[280px]">Chuyên đề bài đọc</th>
-                  <th className="py-3.5 px-3 sm:px-4 min-w-[130px] sm:min-w-[150px]">Phần thi / Dạng bài</th>
-                  <th className="py-3.5 px-3 sm:px-4 text-center min-w-[90px] sm:min-w-[110px]">Số câu hỏi</th>
-                  <th className="py-3.5 px-3 sm:px-4 min-w-[120px] sm:min-w-[140px]">Trạng thái</th>
-                  <th className="sticky right-0 z-20 bg-slate-50/95 backdrop-blur-xs py-3.5 px-3 sm:px-4 text-center min-w-[140px] sm:min-w-[160px] border-l border-slate-200/80 shadow-[-6px_0_10px_-4px_rgba(0,0,0,0.06)]">
+                <tr className="bg-slate-50/95 border-b border-slate-200/80 text-slate-500 font-bold uppercase tracking-wider text-[11px] sm:text-xs whitespace-nowrap">
+                  <th className="sticky top-0 z-20 bg-slate-50/95 backdrop-blur-xs shadow-[inset_0_-1px_0_0_rgb(226,232,240)] py-3.5 px-3 sm:px-4 min-w-[240px] sm:min-w-[280px]">
+                    Chuyên đề bài đọc
+                  </th>
+                  <th className="sticky top-0 z-20 bg-slate-50/95 backdrop-blur-xs shadow-[inset_0_-1px_0_0_rgb(226,232,240)] py-3.5 px-3 sm:px-4 min-w-[130px] sm:min-w-[150px]">
+                    Phần thi / Dạng bài
+                  </th>
+                  <th className="sticky top-0 z-20 bg-slate-50/95 backdrop-blur-xs shadow-[inset_0_-1px_0_0_rgb(226,232,240)] py-3.5 px-3 sm:px-4 text-center min-w-[90px] sm:min-w-[110px]">
+                    Số câu hỏi
+                  </th>
+                  <th className="sticky top-0 z-20 bg-slate-50/95 backdrop-blur-xs shadow-[inset_0_-1px_0_0_rgb(226,232,240)] py-3.5 px-3 sm:px-4 min-w-[120px] sm:min-w-[140px]">
+                    Trạng thái
+                  </th>
+                  <th className="sticky top-0 right-0 z-30 bg-slate-50/95 backdrop-blur-xs py-3.5 px-3 sm:px-4 text-center min-w-[140px] sm:min-w-[160px] border-l border-slate-200/80 shadow-[-6px_0_10px_-4px_rgba(0,0,0,0.06),inset_0_-1px_0_0_rgb(226,232,240)]">
                     Thao tác quản trị
                   </th>
                 </tr>
@@ -374,19 +387,27 @@ export const ReadingCardGrid: React.FC<ReadingCardGridProps> = ({
     }
 
     return (
-      <div className="grid grid-cols-1 @xl:grid-cols-2 @4xl:grid-cols-3 @6xl:grid-cols-4 gap-4">
-        {items.map((card) => (
-          <ReadingGridItem
-            key={card.id}
-            card={card}
-            isHighlighted={isCardHighlighted(card.id)}
-            onStartPractice={onStartPractice}
-            onOpenTheory={onOpenTheory}
-            onOpenEditCard={onOpenEditCard}
-            onOpenDeleteConfirm={onOpenDeleteConfirm}
-            onToggleCardStatus={onToggleCardStatus}
-          />
-        ))}
+      <div
+        className={`${
+          isDraftSection
+            ? "max-h-[275px] sm:max-h-[300px]"
+            : "max-h-[540px] sm:max-h-[600px]"
+        } overflow-y-auto p-0.5 pr-1.5`}
+      >
+        <div className="grid grid-cols-1 @xl:grid-cols-2 @4xl:grid-cols-3 @6xl:grid-cols-4 gap-4">
+          {items.map((card) => (
+            <ReadingGridItem
+              key={card.id}
+              card={card}
+              isHighlighted={isCardHighlighted(card.id)}
+              onStartPractice={onStartPractice}
+              onOpenTheory={onOpenTheory}
+              onOpenEditCard={onOpenEditCard}
+              onOpenDeleteConfirm={onOpenDeleteConfirm}
+              onToggleCardStatus={onToggleCardStatus}
+            />
+          ))}
+        </div>
       </div>
     );
   };
@@ -395,14 +416,14 @@ export const ReadingCardGrid: React.FC<ReadingCardGridProps> = ({
     <div className="@container w-full space-y-8">
       {/* Nhóm bộ đề đọc */}
       {/* NHÓM 0: BÀI ĐỌC MỚI THÊM & BẢN NHÁP (LUÔN ĐỨNG TRÊN CÙNG ĐỂ ADMIN DỄ THẤY) */}
-      {draftAndCustomCards.length > 0 && (
+      {draftCards.length > 0 && (
         <section className="space-y-3 p-4 sm:p-5 rounded-3xl bg-amber-50/40 border-2 border-amber-200/80 shadow-xs">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
               <h3 className="text-base font-bold text-slate-900 flex items-center gap-2">
                 <span>✨ Bài Đọc Mới Thêm &amp; Bản Nháp Quản Trị</span>
                 <span className="text-xs px-2.5 py-0.5 rounded-full bg-amber-500 text-white font-extrabold font-mono shadow-xs">
-                  {draftAndCustomCards.length} Bài
+                  {draftCards.length} Bài
                 </span>
               </h3>
               <p className="text-xs text-slate-600 mt-0.5">
@@ -410,34 +431,39 @@ export const ReadingCardGrid: React.FC<ReadingCardGridProps> = ({
               </p>
             </div>
 
-            {draftAndCustomCards.length >= 2 && (
+            {draftCards.length >= 2 && (
               <div className="flex flex-wrap items-center gap-2 shrink-0">
                 {onPublishAllDrafts && (
                   <button
                     type="button"
-                    onClick={() => onPublishAllDrafts(draftAndCustomCards)}
+                    onClick={() => onPublishAllDrafts(draftCards)}
                     className="px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold shadow-xs transition flex items-center gap-1.5 cursor-pointer active:scale-95"
                     title="Phát hành toàn bộ các bài bản nháp cho học viên"
                   >
                     <CheckCircle2 className="w-3.5 h-3.5" />
-                    <span>Phát hành tất cả ({draftAndCustomCards.length})</span>
+                    <span>Phát hành tất cả ({draftCards.length})</span>
                   </button>
                 )}
                 {onDeleteAllDrafts && (
                   <button
                     type="button"
-                    onClick={() => onDeleteAllDrafts(draftAndCustomCards)}
+                    onClick={() => onDeleteAllDrafts(draftCards)}
                     className="px-3.5 py-2 rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 hover:border-rose-300 text-xs font-bold shadow-2xs transition flex items-center gap-1.5 cursor-pointer active:scale-95"
                     title="Xóa toàn bộ các bài đọc bản nháp này"
                   >
                     <Trash2 className="w-3.5 h-3.5 text-rose-600" />
-                    <span>Xóa toàn bộ ({draftAndCustomCards.length})</span>
+                    <span>Xóa toàn bộ ({draftCards.length})</span>
                   </button>
                 )}
               </div>
             )}
           </div>
-          {renderCardGrid(draftAndCustomCards)}
+          {renderCardGrid(draftCards, true)}
+          {draftCards.length > 3 && (
+            <p className="text-[11px] font-semibold text-amber-800/80 text-center">
+              Hiển thị 3 bản nháp gần nhất trong khung · Kéo xuống bên trong bảng để xem tiếp {draftCards.length - 3} bài còn lại
+            </p>
+          )}
         </section>
       )}
 

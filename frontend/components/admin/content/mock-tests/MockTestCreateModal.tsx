@@ -2,14 +2,16 @@
 
 import React, { useState } from "react";
 import { TestItem } from "@/app/admin/content/mock-tests/types";
+import type { MockTestCollectionItem } from "@/lib/api/mockTests";
 import { X, ClipboardCheck, Clock, HelpCircle, AlertCircle, Sparkles } from "lucide-react";
 
 interface MockTestCreateModalProps {
   editingTest: TestItem | null;
+  collections?: MockTestCollectionItem[];
   testFormTitle: string;
   setTestFormTitle: (val: string) => void;
-  testFormVolId: "vol1" | "vol2" | "vol3";
-  setTestFormVolId: (val: "vol1" | "vol2" | "vol3") => void;
+  testFormVolId: string;
+  setTestFormVolId: (val: string) => void;
   testFormDifficulty: "Dễ" | "Khó" | "Trung bình" | "Vừa sức";
   setTestFormDifficulty: (val: "Dễ" | "Khó" | "Trung bình" | "Vừa sức") => void;
   testFormDescription: string;
@@ -18,12 +20,14 @@ interface MockTestCreateModalProps {
   setTestFormDuration: (val: number) => void;
   testFormStatus?: string;
   setTestFormStatus?: (val: string) => void;
+  onOpenReplaceSevenParts?: (test: TestItem) => void;
   onSaveTest: (e: React.FormEvent) => void;
   onClose: () => void;
 }
 
 export const MockTestCreateModal: React.FC<MockTestCreateModalProps> = ({
   editingTest,
+  collections = [],
   testFormTitle,
   setTestFormTitle,
   testFormVolId,
@@ -36,6 +40,7 @@ export const MockTestCreateModal: React.FC<MockTestCreateModalProps> = ({
   setTestFormDuration,
   testFormStatus = "PUBLISHED",
   setTestFormStatus,
+  onOpenReplaceSevenParts,
   onSaveTest,
   onClose,
 }) => {
@@ -125,32 +130,63 @@ export const MockTestCreateModal: React.FC<MockTestCreateModalProps> = ({
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div>
-                <label className="block text-slate-700 font-bold mb-1">Bộ đề (Volume)</label>
+                <label className="block text-slate-700 font-bold mb-1">Bộ đề (Collection)</label>
                 <select
                   value={testFormVolId}
-                  onChange={(e) => setTestFormVolId(e.target.value as "vol1" | "vol2" | "vol3")}
+                  onChange={(e) => setTestFormVolId(e.target.value)}
                   className="w-full px-3 py-2 rounded-xl border border-slate-200 text-xs font-medium focus:outline-hidden focus:border-blue-500 bg-white"
                 >
-                  <option value="vol1">Crack TOEIC Vol 1 (ETS 2024)</option>
-                  <option value="vol2">Crack TOEIC Vol 2 (ETS 2023)</option>
-                  <option value="vol3">Crack TOEIC Vol 3 (ETS 2022)</option>
+                  {collections.length > 0 ? (
+                    collections.map((c) => (
+                      <option key={c.id} value={c.id}>
+                        {c.name}
+                      </option>
+                    ))
+                  ) : (
+                    <>
+                      <option value="vol1">ETS 2024</option>
+                      <option value="ets2023">ETS 2023</option>
+                      <option value="ets2022">ETS 2022</option>
+                    </>
+                  )}
                 </select>
               </div>
 
               <div>
-                <label className="block text-slate-700 font-bold mb-1">Mức độ khó</label>
+                <label className="block text-slate-700 font-bold mb-1">Cấp độ đề thi</label>
                 <select
-                  value={testFormDifficulty}
-                  onChange={(e) => setTestFormDifficulty(e.target.value as "Dễ" | "Khó" | "Trung bình" | "Vừa sức")}
+                  value={testFormDifficulty === "Vừa sức" ? "Trung bình" : testFormDifficulty}
+                  onChange={(e) =>
+                    setTestFormDifficulty(
+                      e.target.value as "Dễ" | "Khó" | "Trung bình" | "Vừa sức"
+                    )
+                  }
                   className="w-full px-3 py-2 rounded-xl border border-slate-200 text-xs font-medium focus:outline-hidden focus:border-blue-500 bg-white"
                 >
-                  <option value="Vừa sức">Vừa sức (Mục tiêu 450 - 600)</option>
-                  <option value="Dễ">Dễ</option>
-                  <option value="Trung bình">Trung bình (Mục tiêu 600 - 750)</option>
-                  <option value="Khó">Khó (Mục tiêu 750 - 990)</option>
+                  <option value="Dễ">Dễ (Cơ bản · 450–550)</option>
+                  <option value="Trung bình">Trung bình (550–750)</option>
+                  <option value="Khó">Khó (Nâng cao · 750–990)</option>
                 </select>
               </div>
             </div>
+
+            {editingTest && onOpenReplaceSevenParts && (
+              <div className="p-3 rounded-xl bg-blue-50/80 border border-blue-200 flex items-center justify-between gap-2">
+                <div className="text-[11px] text-blue-900 leading-snug">
+                  <strong>Cấu trúc 7 Part bắt buộc:</strong> Không thể xóa riêng lẻ từng Part; muốn đổi câu hỏi hãy cập nhật bộ mới đủ 7 Part.
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    onClose();
+                    onOpenReplaceSevenParts(editingTest);
+                  }}
+                  className="shrink-0 px-3 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-[11px] font-bold cursor-pointer"
+                >
+                  Cập nhật bộ 7 Part
+                </button>
+              </div>
+            )}
 
             <div className="pt-2 border-t border-slate-200/60">
               <label className="block text-slate-700 font-bold mb-1.5">Trạng thái phát hành</label>

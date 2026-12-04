@@ -2,6 +2,7 @@
 
 import React, { useState, useRef, useEffect } from "react";
 import { Play, Pause, RotateCcw, RotateCw, RefreshCw } from "lucide-react";
+import { normalizeMockMediaUrl } from "@/lib/mockTestImportParser";
 
 export interface AudioWaveformPlayerProps {
   audioUrl?: string;
@@ -97,7 +98,7 @@ export const AudioWaveformPlayer: React.FC<AudioWaveformPlayerProps> = ({
   const [duration, setDuration] = useState(0);
   const [playbackSpeed, setPlaybackSpeed] = useState<number>(1.0);
   const [hasPlayedInExamMode, setHasPlayedInExamMode] = useState(false);
-  const normalizedUrl = audioUrl?.trim() || "";
+  const normalizedUrl = normalizeMockMediaUrl(audioUrl) || audioUrl?.trim() || "";
   const { cleanSrc, clipRange } = parseAudioUrlWithClipFragment(normalizedUrl);
   const clipStart = clipRange ? clipRange.start : 0;
   const clipEnd =

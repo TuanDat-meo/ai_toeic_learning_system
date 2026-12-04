@@ -41,37 +41,128 @@ const priorityLabel: Record<SupportReport["priority"], string> = {
 
 const importStatusText: Record<string, string> = {
   COMPLETED: "Hoàn thành",
+  COMPLETE: "Hoàn thành",
+  SUCCESS: "Hoàn thành",
+  SUCCEEDED: "Hoàn thành",
+  DONE: "Hoàn thành",
+  FINISHED: "Hoàn thành",
+  OK: "Hoàn thành",
   COMPLETED_WITH_ERRORS: "Hoàn tất (có lỗi)",
-  PARTIAL: "Hoàn thành một phần",
+  IMPORTED: "Đã nhập dữ liệu",
+  READY: "Sẵn sàng",
+  ACTIVE: "Đang hoạt động",
+  APPROVED: "Đã duyệt",
+  PUBLISHED: "Đã xuất bản",
+  PREVIEW: "Chờ xuất bản",
+  SCHEDULED: "Đã lên lịch",
+  DRAFT: "Bản nháp",
+  PARTIAL: "Xuất bản một phần",
   PARTIAL_SUCCESS: "Hoàn thành một phần",
+  PARTIAL_DELETED: "Đã xóa một phần",
+  DELETED: "Đã xóa dữ liệu",
+  VALID: "Hợp lệ",
+  INVALID: "Không hợp lệ",
+  DUPLICATE: "Trùng lặp",
+  SKIPPED: "Đã bỏ qua",
+  WARNING: "Cảnh báo",
   PROCESSING: "Đang xử lý",
   IN_PROGRESS: "Đang xử lý",
   RUNNING: "Đang xử lý",
+  UPLOADING: "Đang tải lên",
+  ANALYZING: "Đang phân tích",
+  PARSING: "Đang đọc dữ liệu",
   PENDING: "Chờ xử lý",
   QUEUED: "Chờ xử lý",
+  WAITING: "Đang chờ",
   FAILED: "Thất bại",
+  FAIL: "Thất bại",
   ERROR: "Thất bại",
   NO_VALID_ROWS: "Không có dòng hợp lệ",
+  EMPTY: "Không có dữ liệu",
+  NO_DATA: "Không có dữ liệu",
   CANCELLED: "Đã hủy",
+  CANCELED: "Đã hủy",
+  ABORTED: "Đã hủy",
+  REJECTED: "Đã từ chối",
+  ARCHIVED: "Đã lưu trữ",
 };
 
+const ERROR_IMPORT_STATUSES = new Set([
+  "FAILED",
+  "FAIL",
+  "ERROR",
+  "NO_VALID_ROWS",
+  "INVALID",
+  "DELETED",
+  "REJECTED",
+  "CANCELLED",
+  "CANCELED",
+  "ABORTED",
+  "EMPTY",
+  "NO_DATA",
+]);
+
+const PENDING_IMPORT_STATUSES = new Set([
+  "PROCESSING",
+  "IN_PROGRESS",
+  "RUNNING",
+  "UPLOADING",
+  "ANALYZING",
+  "PARSING",
+  "PENDING",
+  "QUEUED",
+  "WAITING",
+  "PREVIEW",
+  "SCHEDULED",
+  "DRAFT",
+]);
+
+const WARNING_IMPORT_STATUSES = new Set([
+  "COMPLETED_WITH_ERRORS",
+  "PARTIAL",
+  "PARTIAL_SUCCESS",
+  "PARTIAL_DELETED",
+  "DUPLICATE",
+  "SKIPPED",
+  "WARNING",
+]);
+
+function normalizeImportStatusKey(status?: string): string {
+  return (status ?? "").trim().toUpperCase().replace(/[\s-]+/g, "_");
+}
+
 function getImportStatusLabel(status: string, failedCount: number): string {
-  const key = status?.trim().toUpperCase();
+  const key = normalizeImportStatusKey(status);
+  if (!key) {
+    return failedCount > 0 ? "Hoàn tất (có lỗi)" : "Đang cập nhật";
+  }
   if (key === "COMPLETED" && failedCount > 0) {
     return "Hoàn tất (có lỗi)";
   }
-  return importStatusText[key] || status;
+  if (importStatusText[key]) {
+    return importStatusText[key];
+  }
+  // Nếu chuỗi gốc đã có dấu tiếng Việt thì giữ nguyên; nếu là mã tiếng Anh lạ thì luôn chuyển sang nhãn tiếng Việt an toàn
+  if (/[^\u0000-\u007f]/.test(status)) {
+    return status.trim();
+  }
+  return failedCount > 0 ? "Hoàn tất (có lỗi)" : "Chờ xử lý";
+}
+
+function isAlertImportStatus(status: string, failedCount: number): boolean {
+  const key = normalizeImportStatusKey(status);
+  return failedCount > 0 || ERROR_IMPORT_STATUSES.has(key) || WARNING_IMPORT_STATUSES.has(key);
 }
 
 function getImportStatusStyle(status: string, failedCount: number): string {
-  const key = status?.trim().toUpperCase();
-  if (key === "FAILED" || key === "ERROR" || key === "NO_VALID_ROWS") {
+  const key = normalizeImportStatusKey(status);
+  if (ERROR_IMPORT_STATUSES.has(key)) {
     return "bg-rose-50 text-rose-700";
   }
-  if (key === "PROCESSING" || key === "IN_PROGRESS" || key === "RUNNING" || key === "PENDING" || key === "QUEUED") {
+  if (PENDING_IMPORT_STATUSES.has(key)) {
     return "bg-blue-50 text-blue-700";
   }
-  if (failedCount > 0 || key === "COMPLETED_WITH_ERRORS" || key === "PARTIAL" || key === "PARTIAL_SUCCESS") {
+  if (failedCount > 0 || WARNING_IMPORT_STATUSES.has(key)) {
     return "bg-amber-50 text-amber-800";
   }
   return "bg-emerald-50 text-emerald-700";
@@ -402,7 +493,7 @@ export function AdminOverviewDashboard() {
                       <td className="max-w-[12rem] sm:max-w-[18rem] lg:max-w-[24rem] xl:max-w-none truncate py-3 pr-4 font-medium text-slate-800" title={item.fileName}>{item.fileName}</td>
                       <td className="whitespace-nowrap py-3 px-2 text-center">
                         <span className={`inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-xs font-semibold ${getImportStatusStyle(item.status, item.failedCount)}`}>
-                          {item.failedCount > 0 || item.status === "FAILED" || item.status === "NO_VALID_ROWS" ? (
+                          {isAlertImportStatus(item.status, item.failedCount) ? (
                             <AlertTriangle size={12} aria-hidden="true" />
                           ) : (
                             <CheckCircle2 size={12} aria-hidden="true" />

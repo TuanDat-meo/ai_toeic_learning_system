@@ -1229,7 +1229,7 @@ function tryParseInlineOptionsFromText(text: string): Record<string, string> | u
   return out;
 }
 
-function inferRelativeMediaUrlFromLocalPath(
+export function inferRelativeMediaUrlFromLocalPath(
   localFileOrUnitId: string,
   year: string,
   testNum: number,
@@ -1279,7 +1279,7 @@ function inferRelativeMediaUrlFromLocalPath(
   return {};
 }
 
-function matchUploadedMediaForQuestion(
+export function matchUploadedMediaForQuestion(
   qGlobalNum1Based: number,
   part: DictationQuestion['part'],
   uploadedMedia: UploadedMediaItem[],

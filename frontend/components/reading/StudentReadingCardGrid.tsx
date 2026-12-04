@@ -153,17 +153,19 @@ export const StudentReadingCardGrid: React.FC<StudentReadingCardGridProps> = ({
 
   const renderCardGrid = (items: ExerciseCardData[]) => {
     return (
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4">
-        {items.map((card) => (
-          <StudentReadingCardItem
-            key={card.id}
-            card={card}
-            onStartPractice={onStartPractice}
-            onOpenTheory={onOpenTheory}
-            onOpenSaved={onOpenSaved}
-            onResetCardProgress={onResetCardProgress}
-          />
-        ))}
+      <div className="max-h-[480px] sm:max-h-[540px] overflow-y-auto p-1 pr-2">
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4">
+          {items.map((card) => (
+            <StudentReadingCardItem
+              key={card.id}
+              card={card}
+              onStartPractice={onStartPractice}
+              onOpenTheory={onOpenTheory}
+              onOpenSaved={onOpenSaved}
+              onResetCardProgress={onResetCardProgress}
+            />
+          ))}
+        </div>
       </div>
     );
   };

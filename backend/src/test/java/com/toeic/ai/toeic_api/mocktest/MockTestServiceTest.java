@@ -180,6 +180,35 @@ class MockTestServiceTest {
         assertTrue(questions.get(1).vocabList().isEmpty());
     }
 
+    @Test
+    void deleteCollectionMovesTestsWhenTargetSpecifiedAndRejectsWithoutTarget() {
+        when(jdbc.queryForObject("SELECT COUNT(*) FROM mock_test_items WHERE vol_id = ?", Integer.class, "vol3"))
+                .thenReturn(2);
+        assertThrows(ResponseStatusException.class, () -> service.deleteCollection("vol3", null));
+
+        when(jdbc.queryForObject("SELECT COUNT(*) FROM mock_test_collections WHERE id = ?", Integer.class, "vol1"))
+                .thenReturn(1);
+        when(jdbc.update("UPDATE mock_test_items SET vol_id = ?, updated_at = now() WHERE vol_id = ?", "vol1", "vol3"))
+                .thenReturn(2);
+        when(jdbc.update("DELETE FROM mock_test_collections WHERE id = ?", "vol3")).thenReturn(1);
+
+        service.deleteCollection("vol3", "vol1");
+        verify(jdbc).update("UPDATE mock_test_items SET vol_id = ?, updated_at = now() WHERE vol_id = ?", "vol1", "vol3");
+        verify(jdbc).update("DELETE FROM mock_test_collections WHERE id = ?", "vol3");
+    }
+
+    @Test
+    void deleteSubmissionRemovesRecordOrThrowsWhenMissing() {
+        UUID id = UUID.randomUUID();
+        when(jdbc.update("DELETE FROM user_mock_test_attempts WHERE id = ?", id)).thenReturn(1);
+        service.deleteSubmission(id);
+        verify(jdbc).update("DELETE FROM user_mock_test_attempts WHERE id = ?", id);
+
+        UUID missing = UUID.randomUUID();
+        when(jdbc.update("DELETE FROM user_mock_test_attempts WHERE id = ?", missing)).thenReturn(0);
+        assertThrows(ResponseStatusException.class, () -> service.deleteSubmission(missing));
+    }
+
     private MockTestUpsertRequest request(String status) {
         return new MockTestUpsertRequest(
                 "vol2", "Practice 1", "Trung bình", "Instructions", 90, status, List.of());
