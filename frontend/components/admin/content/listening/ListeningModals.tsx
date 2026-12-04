@@ -19,6 +19,7 @@ import {
   ClipboardPaste,
   Bot,
   FileSpreadsheet,
+  AlertCircle,
 } from "lucide-react";
 import {
   DictationCardData,
@@ -34,12 +35,288 @@ import {
   buildTranscriptSegmentsFromText,
   uploadListeningPackageOrExcel,
   requestAiListeningAssist,
+  predictPart1AnswerFromImageInBrowser,
+  isPart1VisionModelReady,
+  warmupWhisperModelInBrowser,
   transcribeAudioWithWhisperInBrowser,
   parseQuickPastedListeningQuestions,
   mapStructuredRowsToQuestions,
   buildSampleExcelXlsxBlob,
   inferToeicPartByQuestionNumber,
+  normalizeCleanMediaUrl,
+  isSyntacticallyValidMediaUrl,
+  verifyListeningMediaUrls,
 } from "@/lib/api/listening";
+
+function useQuestionsMediaVerification(
+  isOpen: boolean,
+  questionsList: DictationQuestion[],
+  yearHint?: string
+) {
+  const [brokenUrlSet, setBrokenUrlSet] = useState<Set<string>>(() => new Set());
+
+  const markUrlBroken = React.useCallback((rawUrl?: string) => {
+    const clean = normalizeCleanMediaUrl(rawUrl);
+    if (!clean) return;
+    setBrokenUrlSet((prev) => {
+      if (prev.has(clean)) return prev;
+      const next = new Set(prev);
+      next.add(clean);
+      return next;
+    });
+  }, []);
+
+  const markUrlValid = React.useCallback((rawUrl?: string) => {
+    const clean = normalizeCleanMediaUrl(rawUrl);
+    if (!clean) return;
+    setBrokenUrlSet((prev) => {
+      if (!prev.has(clean)) return prev;
+      const next = new Set(prev);
+      next.delete(clean);
+      return next;
+    });
+  }, []);
+
+  const urlsSignature = questionsList
+    .map((q) => `${normalizeCleanMediaUrl(q.audioUrl)}|${normalizeCleanMediaUrl(q.imageUrl)}`)
+    .join(";;");
+
+  React.useEffect(() => {
+    if (!isOpen) return;
+    const allUrls: string[] = [];
+    for (const q of questionsList) {
+      const a = normalizeCleanMediaUrl(q.audioUrl);
+      const im = normalizeCleanMediaUrl(q.imageUrl);
+      if (a) allUrls.push(a);
+      if (im) allUrls.push(im);
+    }
+    if (allUrls.length === 0) return;
+
+    let cancelled = false;
+    const timer = setTimeout(() => {
+      void verifyListeningMediaUrls(allUrls, yearHint).then((serverBroken) => {
+        if (cancelled) return;
+        setBrokenUrlSet((prev) => {
+          const next = new Set<string>(serverBroken);
+          for (const existing of prev) {
+            if (/^https?:\/\//i.test(existing) && allUrls.includes(existing)) {
+              next.add(existing);
+            }
+          }
+          return next;
+        });
+      });
+    }, 220);
+
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [isOpen, urlsSignature, yearHint, questionsList]);
+
+  const isMediaBroken = React.useCallback(
+    (rawUrl?: string) => {
+      const clean = normalizeCleanMediaUrl(rawUrl);
+      if (!clean) return false;
+      if (!isSyntacticallyValidMediaUrl(clean)) return true;
+      return brokenUrlSet.has(clean);
+    },
+    [brokenUrlSet]
+  );
+
+  return { isMediaBroken, markUrlBroken, markUrlValid };
+}
+
+async function executeFullAiListeningPipeline(params: {
+  qIdx: number;
+  targetQ: DictationQuestion;
+  defaultPart: "ALL" | "Part 1" | "Part 2" | "Part 3" | "Part 4";
+  onProgress: (msg: string) => void;
+  onPartialTranscript?: (partialTranscript: string, segments: TranscriptSegment[]) => void;
+  prefixLabel?: string;
+  forceRetranscribeAudio?: boolean;
+  forceVisionMatching?: boolean;
+}): Promise<{ updated: DictationQuestion; source: string; segmentCount: number }> {
+  const {
+    qIdx,
+    targetQ,
+    defaultPart,
+    onProgress,
+    onPartialTranscript,
+    prefixLabel = "",
+    forceRetranscribeAudio = false,
+    forceVisionMatching = false,
+  } = params;
+
+  const effectiveQPart =
+    targetQ.part || (defaultPart === "ALL" ? inferToeicPartByQuestionNumber(qIdx + 1) : defaultPart);
+
+  let transcriptText = (targetQ.fullTranscript || "").trim();
+  let detectedSegments: TranscriptSegment[] | undefined = targetQ.segments;
+  let audioDuration: number | undefined;
+
+  const hasExistingOptions = Boolean(
+    targetQ.options?.A?.trim() && targetQ.options?.B?.trim() && targetQ.options?.C?.trim()
+  );
+  const transcriptAlreadyHasFullOptions =
+    /\(\s*A\s*\).*\(\s*B\s*\)/i.test(transcriptText) ||
+    transcriptText.split(/(?<=[.?!])\s+/).filter((s) => s.trim().length > 3).length >= 4;
+
+  // Nếu câu hỏi cũ trong DB mới chỉ lưu 1 câu đáp án lẻ mà chưa có đủ 4 phương án A,B,C,D:
+  // Lưu lại câu lẻ đó làm gợi ý đáp án đúng, rồi BẮT BUỘC cho AI Whisper nghe lại TRỌN VẸN cả file Audio!
+  const knownAnswerSentenceHint =
+    !hasExistingOptions && transcriptText && !transcriptAlreadyHasFullOptions
+      ? transcriptText
+      : undefined;
+
+  const shouldListenFullAudio =
+    Boolean(targetQ.audioUrl?.trim()) &&
+    (forceRetranscribeAudio ||
+      !transcriptText ||
+      (!hasExistingOptions && !transcriptAlreadyHasFullOptions));
+
+  let didTranscribeFreshFromAudio = false;
+  if (shouldListenFullAudio && targetQ.audioUrl?.trim()) {
+    const sttResult = await transcribeAudioWithWhisperInBrowser(targetQ.audioUrl, (msg) =>
+      onProgress(prefixLabel ? `${prefixLabel} ${msg}` : msg)
+    );
+    if (sttResult.fullTranscript.trim()) {
+      transcriptText = sttResult.fullTranscript.trim();
+      detectedSegments = sttResult.segments;
+      audioDuration = sttResult.durationSeconds;
+      didTranscribeFreshFromAudio = true;
+      // Điền ngay Transcript tiếng Anh lên giao diện trước khi đợi bước dịch thuật (~200ms)
+      onPartialTranscript?.(transcriptText, sttResult.segments);
+    }
+  }
+
+  if (!transcriptText) {
+    throw new Error(`Câu ${qIdx + 1}: AI không nhận diện được lời thoại từ tệp âm thanh.`);
+  }
+
+  onProgress(
+    `${prefixLabel}AI Biên tập sư đang dịch toàn bộ bài Audio, tách gán phương án A/B/C/D & chấm đáp án đúng cho Câu ${qIdx + 1}...`
+  );
+
+  const hasImageAttached = Boolean(targetQ.imageUrl?.trim());
+  const aiEdit = await requestAiListeningAssist({
+    part: effectiveQPart,
+    transcript: transcriptText,
+    segments: detectedSegments?.map((s) => s.text).filter(Boolean),
+    knownAnswerSentenceHint,
+    question: didTranscribeFreshFromAudio ? undefined : targetQ.question,
+    options: didTranscribeFreshFromAudio || !hasExistingOptions ? undefined : targetQ.options,
+    correctAnswer: targetQ.correctAnswer,
+    autoDetectAnswer: true,
+    hasImage: hasImageAttached,
+  });
+
+  const nextOpts = {
+    A:
+      (didTranscribeFreshFromAudio ? aiEdit.options?.A?.trim() : targetQ.options?.A?.trim()) ||
+      aiEdit.options?.A?.trim() ||
+      targetQ.options?.A?.trim() ||
+      "",
+    B:
+      (didTranscribeFreshFromAudio ? aiEdit.options?.B?.trim() : targetQ.options?.B?.trim()) ||
+      aiEdit.options?.B?.trim() ||
+      targetQ.options?.B?.trim() ||
+      "",
+    C:
+      (didTranscribeFreshFromAudio ? aiEdit.options?.C?.trim() : targetQ.options?.C?.trim()) ||
+      aiEdit.options?.C?.trim() ||
+      targetQ.options?.C?.trim() ||
+      "",
+    D:
+      effectiveQPart === "Part 2"
+        ? ""
+        : (didTranscribeFreshFromAudio ? aiEdit.options?.D?.trim() : targetQ.options?.D?.trim()) ||
+          aiEdit.options?.D?.trim() ||
+          targetQ.options?.D?.trim() ||
+          "",
+  };
+
+  const nextOptTrans = {
+    A: aiEdit.optionTranslations?.A || targetQ.optionTranslations?.A || "",
+    B: aiEdit.optionTranslations?.B || targetQ.optionTranslations?.B || "",
+    C: aiEdit.optionTranslations?.C || targetQ.optionTranslations?.C || "",
+    D:
+      effectiveQPart === "Part 2"
+        ? ""
+        : aiEdit.optionTranslations?.D || targetQ.optionTranslations?.D || "",
+  };
+
+  const rawCandidateKey = (aiEdit.correctAnswer || targetQ.correctAnswer || "A")
+    .trim()
+    .toUpperCase();
+  let finalCorrectAnswer: "A" | "B" | "C" | "D" =
+    rawCandidateKey === "B" || rawCandidateKey === "C" || rawCandidateKey === "D"
+      ? rawCandidateKey
+      : "A";
+  let finalExplanation = aiEdit.explanation || targetQ.explanation || "";
+  let finalSource = aiEdit.source;
+  let extraNote = aiEdit.answerConfidenceNote || "";
+
+  // TỐI ƯU TỐC ĐỘ: Mô hình CLIP Vision nặng ~150MB nên chỉ tự chạy nếu đã nạp sẵn trong RAM hoặc người dùng chủ động bấm "Chấm tranh AI"
+  if (
+    effectiveQPart === "Part 1" &&
+    targetQ.imageUrl?.trim() &&
+    nextOpts.A &&
+    nextOpts.B &&
+    nextOpts.C &&
+    !knownAnswerSentenceHint &&
+    (forceVisionMatching || isPart1VisionModelReady())
+  ) {
+    const visionMatch = await predictPart1AnswerFromImageInBrowser(
+      targetQ.imageUrl,
+      nextOpts,
+      (msg) => onProgress(prefixLabel ? `${prefixLabel} ${msg}` : msg)
+    );
+    if (visionMatch) {
+      finalCorrectAnswer = visionMatch.bestKey;
+      const chosenEn = nextOpts[visionMatch.bestKey];
+      const chosenVi = nextOptTrans[visionMatch.bestKey];
+      finalExplanation = `🖼️ AI Vision đối chiếu bức tranh chọn đáp án ${visionMatch.bestKey} (độ khớp ${visionMatch.confidencePercent}%): "${chosenEn}"${
+        chosenVi ? ` – ${chosenVi}` : ""
+      }.`;
+      finalSource = `${aiEdit.source} + CLIP Vision`;
+      extraNote = "";
+    }
+  }
+
+  if (extraNote && !finalExplanation.includes(extraNote)) {
+    finalExplanation = `${finalExplanation} (${extraNote})`.trim();
+  }
+
+  const finalFullTranscript = (aiEdit.transcript || transcriptText).trim();
+  const finalFullVi = (aiEdit.vietnameseTranslation || targetQ.vietnameseTranslation || "").trim();
+
+  const finalSegments =
+    detectedSegments && detectedSegments.length > 0
+      ? buildTranscriptSegmentsFromText(finalFullTranscript, finalFullVi, audioDuration).map(
+          (seg, sIdx) => ({
+            ...seg,
+            startTime: detectedSegments?.[sIdx]?.startTime ?? seg.startTime,
+            endTime: detectedSegments?.[sIdx]?.endTime ?? seg.endTime,
+          })
+        )
+      : buildTranscriptSegmentsFromText(finalFullTranscript, finalFullVi, audioDuration);
+
+  const updated: DictationQuestion = {
+    ...targetQ,
+    fullTranscript: finalFullTranscript,
+    vietnameseTranslation: finalFullVi,
+    question: aiEdit.question || targetQ.question?.trim() || "",
+    options: nextOpts,
+    optionTranslations: nextOptTrans,
+    correctAnswer: finalCorrectAnswer,
+    explanation: finalExplanation,
+    trapNote: aiEdit.trapNote || targetQ.trapNote || "",
+    segments: finalSegments,
+  };
+
+  return { updated, source: finalSource, segmentCount: finalSegments.length };
+}
 
 interface SmartMediaAssistantProps {
   part: "ALL" | "Part 1" | "Part 2" | "Part 3" | "Part 4";
@@ -69,6 +346,11 @@ const SmartListeningMediaAssistant: React.FC<SmartMediaAssistantProps> = ({
   const [showQuickPasteBox, setShowQuickPasteBox] = useState(false);
   const [quickPasteText, setQuickPasteText] = useState("");
   const [statusMessage, setStatusMessage] = useState<{ type: "ok" | "err"; text: string } | null>(null);
+
+  // Khởi động ngầm mô hình AI Whisper ngay khi mở Modal để lần bấm đầu tiên chạy tức thì
+  React.useEffect(() => {
+    warmupWhisperModelInBrowser();
+  }, []);
 
   const isPart34 = part === "Part 3" || part === "Part 4";
   const effectiveGroupSize = !isDictation && isPart34 && groupThreeForPart34 ? 3 : 1;
@@ -489,8 +771,8 @@ const SmartListeningMediaAssistant: React.FC<SmartMediaAssistantProps> = ({
     });
   };
 
-  // CÔNG CỤ 5 (CÁCH 4): AI Whisper tự nghe file Audio (.mp3) -> viết Transcript + Timestamp -> AI Ollama/Dịch máy tự dịch tiếng Việt & viết Giải thích bẫy
-  const handleRunAiSpeechAndEditorForCurrentQuestion = async () => {
+  // TRUNG TÂM AI: AI Whisper tự nghe trọn vẹn file Audio (.mp3) -> viết Transcript cả bài + Timestamp -> Tự điền phương án A/B/C/D + Chọn đáp án đúng + Dịch tiếng Việt
+  const handleRunAiSpeechAndEditorForCurrentQuestion = async (forceRetranscribeAudio = false) => {
     const targetQ = questionsList[safeCurrentIdx];
     if (!targetQ) return;
     if (!targetQ.audioUrl?.trim() && !targetQ.fullTranscript?.trim()) {
@@ -503,80 +785,34 @@ const SmartListeningMediaAssistant: React.FC<SmartMediaAssistantProps> = ({
 
     setBusyMode("ai");
     setStatusMessage(null);
+    const startedAt = performance.now();
     try {
-      let transcriptText = (targetQ.fullTranscript || "").trim();
-      let detectedSegments: TranscriptSegment[] | undefined = targetQ.segments;
-      let audioDuration: number | undefined;
-
-      // TẦNG 1: Nếu chưa có Transcript (hoặc người dùng muốn AI nghe trực tiếp từ file Audio)
-      if (!transcriptText && targetQ.audioUrl?.trim()) {
-        const sttResult = await transcribeAudioWithWhisperInBrowser(targetQ.audioUrl, (msg) =>
-          setAiProgressText(msg)
-        );
-        transcriptText = sttResult.fullTranscript;
-        detectedSegments = sttResult.segments;
-        audioDuration = sttResult.durationSeconds;
-      }
-
-      if (!transcriptText) {
-        throw new Error("AI không nhận diện được lời thoại từ tệp âm thanh này.");
-      }
-
-      // TẦNG 2: Gọi AI Biên tập sư TOEIC (Ollama / Dịch tự động) để dịch tiếng Việt, tách đáp án A/B/C/D và viết giải thích + bẫy
-      setAiProgressText("AI Biên tập sư đang dịch tiếng Việt, tách đáp án & phân tích bẫy TOEIC...");
-      const effectiveQPart = targetQ.part || (part === "ALL" ? inferToeicPartByQuestionNumber(safeCurrentIdx + 1) : part);
-      const aiEdit = await requestAiListeningAssist({
-        part: effectiveQPart,
-        transcript: transcriptText,
-        question: targetQ.question,
-        options: targetQ.options,
-        correctAnswer: targetQ.correctAnswer,
-      });
-
-      const finalSegments =
-        detectedSegments && detectedSegments.length > 0
-          ? buildTranscriptSegmentsFromText(transcriptText, aiEdit.vietnameseTranslation, audioDuration).map(
-              (seg, sIdx) => ({
-                ...seg,
-                startTime: detectedSegments?.[sIdx]?.startTime ?? seg.startTime,
-                endTime: detectedSegments?.[sIdx]?.endTime ?? seg.endTime,
-              })
+      const { updated, source, segmentCount } = await executeFullAiListeningPipeline({
+        qIdx: safeCurrentIdx,
+        targetQ,
+        defaultPart: part,
+        onProgress: setAiProgressText,
+        onPartialTranscript: (partialText, partialSegs) => {
+          setQuestionsList((prev) =>
+            prev.map((item, idx) =>
+              idx === safeCurrentIdx
+                ? { ...item, fullTranscript: partialText, segments: partialSegs }
+                : item
             )
-          : buildTranscriptSegmentsFromText(transcriptText, aiEdit.vietnameseTranslation, audioDuration);
-
-      setQuestionsList((prev) =>
-        prev.map((item, idx) => {
-          if (idx !== safeCurrentIdx) return item;
-          const nextOpts = {
-            A: item.options?.A || aiEdit.options?.A || "",
-            B: item.options?.B || aiEdit.options?.B || "",
-            C: item.options?.C || aiEdit.options?.C || "",
-            D: item.options?.D || aiEdit.options?.D || "",
-          };
-          return {
-            ...item,
-            fullTranscript: transcriptText,
-            vietnameseTranslation: aiEdit.vietnameseTranslation || item.vietnameseTranslation,
-            question: item.question || aiEdit.question || "",
-            options: isDictation ? item.options : nextOpts,
-            optionTranslations: isDictation
-              ? item.optionTranslations
-              : {
-                  A: aiEdit.optionTranslations?.A || item.optionTranslations?.A || "",
-                  B: aiEdit.optionTranslations?.B || item.optionTranslations?.B || "",
-                  C: aiEdit.optionTranslations?.C || item.optionTranslations?.C || "",
-                  D: aiEdit.optionTranslations?.D || item.optionTranslations?.D || "",
-                },
-            explanation: aiEdit.explanation || item.explanation || "",
-            trapNote: aiEdit.trapNote || item.trapNote || "",
-            segments: finalSegments,
-          };
-        })
-      );
-
+          );
+        },
+        forceRetranscribeAudio,
+      });
+      setQuestionsList((prev) => prev.map((item, idx) => (idx === safeCurrentIdx ? updated : item)));
+      const elapsedSec = ((performance.now() - startedAt) / 1000).toFixed(1);
+      const hasFilledOpts = Boolean(updated.options?.A && updated.options?.B && updated.options?.C);
       setStatusMessage({
         type: "ok",
-        text: `🤖 Đã hoàn tất AI tự soạn cho Câu ${safeCurrentIdx + 1} (${aiEdit.source}): điền Transcript, Dịch tiếng Việt, Chia ${finalSegments.length} đoạn Timestamp & Giải thích bẫy!`,
+        text: `⚡ Hoàn tất trong ${elapsedSec}s cho Câu ${safeCurrentIdx + 1} (${source}): điền đầy đủ Transcript + Dịch cả bài (${segmentCount} mốc câu)${
+          hasFilledOpts
+            ? `, tự điền các phương án A–${updated.options?.D ? "D" : "C"} và chọn đáp án đúng [${updated.correctAnswer || "A"}]`
+            : ""
+        }!`,
       });
     } catch (err) {
       setStatusMessage({
@@ -589,22 +825,178 @@ const SmartListeningMediaAssistant: React.FC<SmartMediaAssistantProps> = ({
     }
   };
 
+  const handleRunAiForAllEligibleQuestions = async () => {
+    const eligibleIndices = questionsList
+      .map((q, idx) => (q.audioUrl?.trim() || q.fullTranscript?.trim() ? idx : -1))
+      .filter((idx) => idx !== -1);
+
+    if (eligibleIndices.length === 0) {
+      setStatusMessage({
+        type: "err",
+        text: "Chưa có câu nào có Audio URL hoặc Transcript để AI xử lý. Hãy tải file Audio lên trước!",
+      });
+      return;
+    }
+
+    setBusyMode("ai");
+    setStatusMessage(null);
+    let successCount = 0;
+    try {
+      for (let step = 0; step < eligibleIndices.length; step++) {
+        const qIdx = eligibleIndices[step];
+        const snapQ = questionsList[qIdx];
+        if (!snapQ) continue;
+        const { updated } = await executeFullAiListeningPipeline({
+          qIdx,
+          targetQ: snapQ,
+          defaultPart: part,
+          onProgress: setAiProgressText,
+          prefixLabel: `[${step + 1}/${eligibleIndices.length} • Câu ${qIdx + 1}] `,
+        });
+        setQuestionsList((prev) => prev.map((item, idx) => (idx === qIdx ? updated : item)));
+        successCount++;
+      }
+      setStatusMessage({
+        type: "ok",
+        text: `🤖 Đã chạy AI tự nghe trọn vẹn Audio, điền đáp án A/B/C/D & biên tập thành công ${successCount}/${eligibleIndices.length} câu hỏi!`,
+      });
+    } catch (err) {
+      setStatusMessage({
+        type: "err",
+        text:
+          (err instanceof Error ? err.message : "AI dừng đột ngột.") +
+          (successCount > 0 ? ` (Đã lưu kết quả ${successCount} câu hoàn thành trước đó).` : ""),
+      });
+    } finally {
+      setBusyMode(null);
+      setAiProgressText("");
+    }
+  };
+
+  const currentQuestionHasInputForAi = Boolean(
+    questionsList[safeCurrentIdx]?.audioUrl?.trim() ||
+      questionsList[safeCurrentIdx]?.fullTranscript?.trim()
+  );
+  const eligibleAiCount = questionsList.filter(
+    (q) => Boolean(q.audioUrl?.trim() || q.fullTranscript?.trim())
+  ).length;
+
   return (
-    <div className="rounded-2xl border border-indigo-200/90 bg-gradient-to-r from-indigo-50/80 via-blue-50/70 to-sky-50/80 p-3.5 space-y-2.5">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex items-center gap-2">
-          <div className="w-7 h-7 rounded-xl bg-indigo-600 text-white flex items-center justify-center shadow-2xs">
-            <Sparkles className="w-4 h-4" />
+    <div className="rounded-2xl border border-indigo-200/90 bg-slate-50/90 p-3.5 space-y-3">
+      {/* KHỐI CHÍNH (HERO FEATURE): AI WHISPER TỰ NGHE AUDIO & BIÊN TẬP BÀI HỌC TOEIC */}
+      <div className="relative overflow-hidden rounded-2xl bg-gradient-to-br from-violet-700 via-indigo-600 to-blue-600 p-4 sm:p-4.5 text-white shadow-lg shadow-indigo-600/20 border border-violet-400/40">
+        <div className="pointer-events-none absolute -right-10 -top-10 h-36 w-36 rounded-full bg-white/10 blur-2xl" />
+        <div className="pointer-events-none absolute -left-8 -bottom-10 h-28 w-28 rounded-full bg-sky-300/15 blur-xl" />
+
+        <div className="relative flex flex-col gap-3.5">
+          <div className="flex flex-wrap items-start justify-between gap-2">
+            <div className="flex items-start gap-3">
+              <div className="w-11 h-11 rounded-2xl bg-white/15 backdrop-blur-xs border border-white/25 flex items-center justify-center shrink-0 shadow-inner">
+                {busyMode === "ai" ? (
+                  <Loader2 className="w-6 h-6 text-amber-300 animate-spin" />
+                ) : (
+                  <Bot className="w-6 h-6 text-amber-300" />
+                )}
+              </div>
+              <div className="space-y-1">
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-amber-400/20 border border-amber-300/40 text-amber-200 text-[10px] font-extrabold uppercase tracking-wider">
+                    <Sparkles className="w-3 h-3" />
+                    Chức năng chính • AI Studio
+                  </span>
+                  <span className="px-2 py-0.5 rounded-full bg-white/15 text-indigo-100 text-[10px] font-semibold">
+                    Local Whisper + Ollama • Không tốn Token
+                  </span>
+                </div>
+                <h4 className="text-sm sm:text-[15px] font-extrabold tracking-tight text-white">
+                  AI Tự Nghe File Audio, Chép Transcript &amp; Biên Tập Giải Thích TOEIC
+                </h4>
+                <p className="text-[11px] text-indigo-100/95 leading-relaxed">
+                  Tự động nhận diện giọng nói tiếng Anh thành văn bản kèm mốc thời gian, dịch nghĩa tiếng Việt, tách đáp án A/B/C/D và phân tích bẫy TOEIC.
+                </p>
+              </div>
+            </div>
           </div>
-          <div>
-            <p className="text-xs font-extrabold text-slate-900">
-              Bộ 5 Công cụ Import &amp; AI Soạn bài Thông minh
-            </p>
-            <p className="text-[11px] text-slate-600">
-              Ghép file tự động • Cắt Audio dài • Gói <code className="font-mono text-indigo-700">.ZIP / .XLSX</code> • Dán nhanh Word/Excel • AI Whisper tự nghe &amp; dịch
-            </p>
+
+          <div className="flex flex-wrap items-center justify-between gap-2.5 pt-2 border-t border-white/15">
+            <div className="flex flex-wrap items-center gap-1.5 text-[10px] font-semibold text-indigo-100">
+              <span className="px-2 py-0.5 rounded-md bg-white/10 border border-white/15">
+                🎙️ Speech-to-Text + Timestamp
+              </span>
+              <span className="px-2 py-0.5 rounded-md bg-white/10 border border-white/15">
+                ✅ Tự tách A/B/C/D &amp; Chọn đáp án đúng
+              </span>
+              <span className="px-2 py-0.5 rounded-md bg-white/10 border border-white/15">
+                🇻🇳 Dịch song ngữ &amp; Giải thích bẫy
+              </span>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto justify-end">
+              {questionsList.length > 1 && (
+                <button
+                  type="button"
+                  disabled={busyMode !== null}
+                  onClick={() => void handleRunAiForAllEligibleQuestions()}
+                  className="inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl bg-white/15 hover:bg-white/25 border border-white/30 text-white text-xs font-bold transition cursor-pointer disabled:opacity-50"
+                  title="Chạy AI tự nghe & biên tập lần lượt cho tất cả các câu đã có Audio hoặc Transcript trong bài"
+                >
+                  <Sparkles className="w-3.5 h-3.5 text-amber-300 shrink-0" />
+                  <span>AI Soạn cả bài ({eligibleAiCount}/{questionsList.length} câu)</span>
+                </button>
+              )}
+
+              {Boolean(questionsList[safeCurrentIdx]?.audioUrl?.trim() && questionsList[safeCurrentIdx]?.fullTranscript?.trim()) && (
+                <button
+                  type="button"
+                  disabled={busyMode !== null}
+                  onClick={() => void handleRunAiSpeechAndEditorForCurrentQuestion(true)}
+                  className="inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl bg-white/15 hover:bg-white/25 border border-white/30 text-white text-xs font-bold transition cursor-pointer disabled:opacity-50"
+                  title="Bắt buộc AI Whisper nghe lại từ đầu toàn bộ file Audio của câu này để ghi đè Transcript cả bài & điền lại 4 đáp án A/B/C/D"
+                >
+                  <Bot className="w-3.5 h-3.5 text-amber-300 shrink-0" />
+                  <span>Nghe lại cả Audio</span>
+                </button>
+              )}
+
+              <button
+                type="button"
+                disabled={busyMode !== null}
+                onClick={() => void handleRunAiSpeechAndEditorForCurrentQuestion(false)}
+                className="inline-flex items-center justify-center gap-2 px-4 py-2 rounded-xl bg-white hover:bg-amber-50 text-indigo-950 text-xs font-extrabold shadow-md shadow-slate-950/20 transition cursor-pointer active:scale-98 disabled:opacity-60 flex-1 sm:flex-initial"
+                title="AI Whisper tự nghe trọn vẹn file Audio để chép cả bài, tự động điền 4 phương án A/B/C/D, dịch tiếng Việt và chọn đáp án đúng"
+              >
+                {busyMode === "ai" ? (
+                  <>
+                    <Loader2 className="w-4 h-4 text-indigo-600 animate-spin shrink-0" />
+                    <span>Đang chạy AI soạn bài...</span>
+                  </>
+                ) : (
+                  <>
+                    <Sparkles className="w-4 h-4 text-violet-600 shrink-0" />
+                    <span>
+                      AI Tự nghe &amp; Soạn Câu {safeCurrentIdx + 1}
+                      {!currentQuestionHasInputForAi ? " (cần tải Audio)" : ""}
+                    </span>
+                  </>
+                )}
+              </button>
+            </div>
           </div>
         </div>
+      </div>
+
+      {busyMode === "ai" && aiProgressText && (
+        <div className="px-3.5 py-2.5 rounded-xl text-xs font-bold bg-violet-100/90 text-violet-950 border border-violet-300 flex items-center gap-2 shadow-2xs">
+          <Loader2 className="w-4 h-4 animate-spin text-violet-700 shrink-0" />
+          <span>{aiProgressText}</span>
+        </div>
+      )}
+
+      {/* NHÓM CÔNG CỤ PHỤ TRỢ: NẠP AUDIO / HÌNH ẢNH / ĐỀ THI ĐẦU VÀO */}
+      <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
+        <span className="text-[11px] font-bold text-slate-600 uppercase tracking-wide">
+          Công cụ nạp Audio, Hình ảnh &amp; Dữ liệu đầu vào bổ trợ
+        </span>
 
         <div className="flex items-center gap-2 flex-wrap">
           <button
@@ -645,22 +1037,22 @@ const SmartListeningMediaAssistant: React.FC<SmartMediaAssistantProps> = ({
 
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
         {/* NÚT 1: TẢI HÀNG LOẠT FILE ĐÃ CẮT */}
-        <label className="flex items-center justify-between gap-2 p-2.5 rounded-xl bg-white hover:bg-indigo-50/60 border border-indigo-200/90 cursor-pointer transition shadow-2xs">
+        <label className="flex items-center justify-between gap-2 p-2.5 rounded-xl bg-white hover:bg-indigo-50/50 border border-slate-200 hover:border-indigo-200 cursor-pointer transition">
           <div className="flex items-center gap-2 min-w-0">
-            <div className="w-8 h-8 rounded-lg bg-indigo-100 text-indigo-700 flex items-center justify-center shrink-0">
-              {busyMode === "batch" ? <Loader2 className="w-4 h-4 animate-spin" /> : <FolderUp className="w-4 h-4" />}
+            <div className="w-7 h-7 rounded-lg bg-indigo-50 text-indigo-600 flex items-center justify-center shrink-0">
+              {busyMode === "batch" ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <FolderUp className="w-3.5 h-3.5" />}
             </div>
             <div className="min-w-0">
-              <p className="text-xs font-bold text-slate-900 truncate">
-                1. Tải hàng loạt Audio &amp; Ảnh (Tự ghép câu)
+              <p className="text-xs font-bold text-slate-800 truncate">
+                1. Tải hàng loạt Audio &amp; Ảnh
               </p>
               <p className="text-[10px] text-slate-500 truncate">
-                Chọn nhiều file .mp3, .jpg, .png để tự điền vào Câu 1..N
+                Tự ghép nhiều file .mp3, .jpg vào Câu 1..N
               </p>
             </div>
           </div>
-          <span className="px-2.5 py-1 rounded-lg bg-indigo-600 text-white text-[11px] font-bold shrink-0">
-            {busyMode === "batch" ? "Đang ghép..." : "Chọn nhiều file"}
+          <span className="px-2 py-1 rounded-lg bg-slate-100 hover:bg-indigo-100 text-indigo-700 text-[11px] font-bold shrink-0">
+            {busyMode === "batch" ? "Đang ghép..." : "Chọn file"}
           </span>
           <input
             type="file"
@@ -676,22 +1068,22 @@ const SmartListeningMediaAssistant: React.FC<SmartMediaAssistantProps> = ({
         </label>
 
         {/* NÚT 2: TẢI 1 FILE AUDIO DÀI CHƯA CẮT */}
-        <label className="flex items-center justify-between gap-2 p-2.5 rounded-xl bg-white hover:bg-emerald-50/60 border border-emerald-200/90 cursor-pointer transition shadow-2xs">
+        <label className="flex items-center justify-between gap-2 p-2.5 rounded-xl bg-white hover:bg-emerald-50/50 border border-slate-200 hover:border-emerald-200 cursor-pointer transition">
           <div className="flex items-center gap-2 min-w-0">
-            <div className="w-8 h-8 rounded-lg bg-emerald-100 text-emerald-700 flex items-center justify-center shrink-0">
-              {busyMode === "slice" ? <Loader2 className="w-4 h-4 animate-spin" /> : <Scissors className="w-4 h-4" />}
+            <div className="w-7 h-7 rounded-lg bg-emerald-50 text-emerald-600 flex items-center justify-center shrink-0">
+              {busyMode === "slice" ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Scissors className="w-3.5 h-3.5" />}
             </div>
             <div className="min-w-0">
-              <p className="text-xs font-bold text-slate-900 truncate">
-                2. Dùng 1 File Audio dài chưa cắt ({questionsList.length} câu)
+              <p className="text-xs font-bold text-slate-800 truncate">
+                2. Dùng 1 Audio dài ({questionsList.length} câu)
               </p>
               <p className="text-[10px] text-slate-500 truncate">
-                Tự dò khoảng lặng &amp; chia mốc <code className="font-mono">#t=start,end</code>
+                Tự dò khoảng lặng &amp; cắt ảo <code className="font-mono">#t=start,end</code>
               </p>
             </div>
           </div>
-          <span className="px-2.5 py-1 rounded-lg bg-emerald-600 text-white text-[11px] font-bold shrink-0">
-            {busyMode === "slice" ? "Đang tách..." : "Chọn 1 Audio dài"}
+          <span className="px-2 py-1 rounded-lg bg-slate-100 hover:bg-emerald-100 text-emerald-700 text-[11px] font-bold shrink-0">
+            {busyMode === "slice" ? "Đang tách..." : "Audio dài"}
           </span>
           <input
             type="file"
@@ -706,23 +1098,23 @@ const SmartListeningMediaAssistant: React.FC<SmartMediaAssistantProps> = ({
           />
         </label>
 
-        {/* NÚT 3 (CÁCH 1 & CÁCH 2): TẢI GÓI .ZIP TRỌN BỘ (ĐỀ + AUDIO + ẢNH) HOẶC FILE EXCEL .XLSX */}
-        <label className="flex items-center justify-between gap-2 p-2.5 rounded-xl bg-white hover:bg-amber-50/60 border border-amber-200/90 cursor-pointer transition shadow-2xs">
+        {/* NÚT 3: TẢI GÓI .ZIP TRỌN BỘ HOẶC FILE EXCEL .XLSX */}
+        <label className="flex items-center justify-between gap-2 p-2.5 rounded-xl bg-white hover:bg-amber-50/50 border border-slate-200 hover:border-amber-200 cursor-pointer transition">
           <div className="flex items-center gap-2 min-w-0">
-            <div className="w-8 h-8 rounded-lg bg-amber-100 text-amber-800 flex items-center justify-center shrink-0">
-              {busyMode === "zip" ? <Loader2 className="w-4 h-4 animate-spin" /> : <FileArchive className="w-4 h-4" />}
+            <div className="w-7 h-7 rounded-lg bg-amber-50 text-amber-700 flex items-center justify-center shrink-0">
+              {busyMode === "zip" ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <FileArchive className="w-3.5 h-3.5" />}
             </div>
             <div className="min-w-0">
-              <p className="text-xs font-bold text-slate-900 truncate">
-                3. Tải gói .ZIP trọn bộ hoặc bảng Excel .XLSX
+              <p className="text-xs font-bold text-slate-800 truncate">
+                3. Tải gói .ZIP hoặc bảng .XLSX
               </p>
               <p className="text-[10px] text-slate-500 truncate">
-                1 file .zip chứa cả Excel/JSON + Audio + Ảnh (hoặc 1 file .xlsx)
+                Nạp trọn bộ đề Excel/JSON kèm Audio + Ảnh
               </p>
             </div>
           </div>
-          <span className="px-2.5 py-1 rounded-lg bg-amber-600 text-white text-[11px] font-bold shrink-0">
-            {busyMode === "zip" ? "Đang nạp..." : "Chọn .ZIP / .XLSX"}
+          <span className="px-2 py-1 rounded-lg bg-slate-100 hover:bg-amber-100 text-amber-800 text-[11px] font-bold shrink-0">
+            {busyMode === "zip" ? "Đang nạp..." : ".ZIP / .XLSX"}
           </span>
           <input
             type="file"
@@ -737,44 +1129,31 @@ const SmartListeningMediaAssistant: React.FC<SmartMediaAssistantProps> = ({
           />
         </label>
 
-        {/* NÚT 4 (CÁCH 3 & CÁCH 4): DÁN NHANH VĂN BẢN/EXCEL & AI WHISPER TỰ NGHE + DỊCH */}
-        <div className="grid grid-cols-2 gap-1.5">
-          <button
-            type="button"
-            disabled={busyMode !== null}
-            onClick={() => setShowQuickPasteBox((v) => !v)}
-            className="flex items-center gap-2 p-2.5 rounded-xl bg-white hover:bg-sky-50 border border-sky-200/90 cursor-pointer transition shadow-2xs text-left"
-            title="Copy văn bản từ Word/PDF hoặc bảng Excel rồi dán trực tiếp để tách thành danh sách câu hỏi"
-          >
-            <div className="w-7 h-7 rounded-lg bg-sky-100 text-sky-700 flex items-center justify-center shrink-0">
+        {/* NÚT 4: DÁN NHANH VĂN BẢN / EXCEL */}
+        <button
+          type="button"
+          disabled={busyMode !== null}
+          onClick={() => setShowQuickPasteBox((v) => !v)}
+          className="flex items-center justify-between gap-2 p-2.5 rounded-xl bg-white hover:bg-sky-50/60 border border-slate-200 hover:border-sky-200 cursor-pointer transition text-left"
+          title="Copy văn bản từ Word/PDF hoặc bảng Excel rồi dán trực tiếp để tách thành danh sách câu hỏi"
+        >
+          <div className="flex items-center gap-2 min-w-0">
+            <div className="w-7 h-7 rounded-lg bg-sky-50 text-sky-600 flex items-center justify-center shrink-0">
               <ClipboardPaste className="w-3.5 h-3.5" />
             </div>
             <div className="min-w-0">
-              <p className="text-[11px] font-bold text-slate-900 truncate">4. Dán nhanh</p>
-              <p className="text-[10px] text-slate-500 truncate">Từ Word / Excel</p>
-            </div>
-          </button>
-
-          <button
-            type="button"
-            disabled={busyMode !== null}
-            onClick={() => void handleRunAiSpeechAndEditorForCurrentQuestion()}
-            className="flex items-center gap-2 p-2.5 rounded-xl bg-gradient-to-r from-violet-600 to-indigo-600 hover:from-violet-700 hover:to-indigo-700 text-white cursor-pointer transition shadow-2xs text-left disabled:opacity-50"
-            title="AI Whisper tự nghe file Audio để viết Transcript + Timestamp và gọi AI Ollama dịch tiếng Việt + Giải thích bẫy"
-          >
-            <div className="w-7 h-7 rounded-lg bg-white/20 text-white flex items-center justify-center shrink-0">
-              {busyMode === "ai" ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Bot className="w-3.5 h-3.5" />}
-            </div>
-            <div className="min-w-0">
-              <p className="text-[11px] font-bold truncate">
-                5. AI Tự nghe &amp; Dịch
+              <p className="text-xs font-bold text-slate-800 truncate">
+                4. Dán nhanh từ Word / Excel
               </p>
-              <p className="text-[10px] text-violet-100 truncate">
-                {busyMode === "ai" ? "Đang xử lý..." : `Cho Câu ${safeCurrentIdx + 1}`}
+              <p className="text-[10px] text-slate-500 truncate">
+                Copy &amp; Paste văn bản để tự tách câu hỏi
               </p>
             </div>
-          </button>
-        </div>
+          </div>
+          <span className="px-2 py-1 rounded-lg bg-slate-100 text-sky-700 text-[11px] font-bold shrink-0">
+            {showQuickPasteBox ? "Đang mở" : "Dán nhanh"}
+          </span>
+        </button>
       </div>
 
       {/* HỘP THOẠI DÁN NHANH VĂN BẢN / BẢNG EXCEL (CÁCH 3) */}
@@ -819,13 +1198,6 @@ const SmartListeningMediaAssistant: React.FC<SmartMediaAssistantProps> = ({
               ⚡ Tách câu hỏi tự động
             </button>
           </div>
-        </div>
-      )}
-
-      {busyMode === "ai" && aiProgressText && (
-        <div className="px-3 py-2 rounded-xl text-[11px] font-semibold bg-violet-50 text-violet-900 border border-violet-200 flex items-center gap-2">
-          <Loader2 className="w-3.5 h-3.5 animate-spin text-violet-600 shrink-0" />
-          <span>{aiProgressText}</span>
         </div>
       )}
 
@@ -1189,7 +1561,13 @@ export const DictationFormModal: React.FC<DictationFormModalProps> = ({
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [activeIdx, setActiveIdx] = useState(0);
   const [uploadingField, setUploadingField] = useState<"audio" | "image" | null>(null);
+  const [inlineAiStatus, setInlineAiStatus] = useState<string | null>(null);
   const [customSourceMode, setCustomSourceMode] = useState(false);
+  const {
+    isMediaBroken: isDictationMediaBroken,
+    markUrlBroken: markDictationUrlBroken,
+    markUrlValid: markDictationUrlValid,
+  } = useQuestionsMediaVerification(showDictationModal, dictationQuestionsList, dictationFormYear);
 
   if (!showDictationModal) return null;
 
@@ -1291,6 +1669,16 @@ export const DictationFormModal: React.FC<DictationFormModalProps> = ({
       setErrorMsg("Vui lòng nhập tiêu đề bài nghe chép chính tả.");
       return;
     }
+    const brokenIdx = dictationQuestionsList.findIndex(
+      (q) => Boolean(q.audioUrl?.trim()) && isDictationMediaBroken(q.audioUrl)
+    );
+    if (brokenIdx !== -1 && targetStatus === "PUBLISHED") {
+      setActiveIdx(brokenIdx);
+      setErrorMsg(
+        `Không tìm thấy tệp âm thanh ở Câu ${brokenIdx + 1} ("${dictationQuestionsList[brokenIdx].audioUrl}"). Vui lòng sửa lại đường dẫn hoặc tải file Audio lên!`
+      );
+      return;
+    }
     if (targetStatus === "PUBLISHED") {
       const invalidIdx = dictationQuestionsList.findIndex(
         (q) => !q.audioUrl?.trim() || !q.fullTranscript?.trim()
@@ -1304,6 +1692,16 @@ export const DictationFormModal: React.FC<DictationFormModalProps> = ({
     setErrorMsg(null);
     handleSaveDictation(e, targetStatus);
   };
+
+  const brokenDictationAudioIndices = dictationQuestionsList
+    .map((q, idx) => (q.audioUrl?.trim() && isDictationMediaBroken(q.audioUrl) ? idx : -1))
+    .filter((idx) => idx !== -1);
+
+  const emptySavedDictationAudioIndices = editingDictationCard
+    ? dictationQuestionsList
+        .map((q, idx) => (!q.audioUrl?.trim() ? idx : -1))
+        .filter((idx) => idx !== -1)
+    : [];
 
   return (
     <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4">
@@ -1497,10 +1895,67 @@ export const DictationFormModal: React.FC<DictationFormModalProps> = ({
 
           {/* DANH SÁCH CÂU HỎI TRONG BÀI CHÉP CHÍNH TẢ */}
           <div className="rounded-2xl border border-slate-200 bg-slate-50 p-4 space-y-3">
+            {brokenDictationAudioIndices.length > 0 && (
+              <div className="p-2.5 rounded-xl bg-rose-50 border border-rose-300 text-rose-900 text-xs flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-1.5 font-semibold">
+                  <AlertCircle className="w-4 h-4 text-rose-600 shrink-0" />
+                  <span>
+                    Không tìm thấy file Audio ở{" "}
+                    <strong className="text-rose-700">
+                      {brokenDictationAudioIndices.length} câu
+                    </strong>{" "}
+                    (đường dẫn không hợp lệ hoặc tệp chưa có trên máy chủ):{" "}
+                    {brokenDictationAudioIndices
+                      .slice(0, 10)
+                      .map((i) => `Câu ${i + 1}`)
+                      .join(", ")}
+                    {brokenDictationAudioIndices.length > 10 ? "..." : ""}
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setActiveIdx(brokenDictationAudioIndices[0])}
+                  className="px-2.5 py-1 rounded-lg bg-white hover:bg-rose-100 text-rose-700 border border-rose-300 text-[11px] font-bold transition cursor-pointer"
+                >
+                  Kiểm tra Câu {brokenDictationAudioIndices[0] + 1}
+                </button>
+              </div>
+            )}
+
+            {brokenDictationAudioIndices.length === 0 && emptySavedDictationAudioIndices.length > 0 && (
+              <div className="p-2.5 rounded-xl bg-amber-50 border border-amber-300 text-amber-900 text-xs flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-1.5 font-semibold">
+                  <AlertCircle className="w-4 h-4 text-amber-600 shrink-0" />
+                  <span>
+                    Bài đang lưu có{" "}
+                    <strong>
+                      {emptySavedDictationAudioIndices.length}/{dictationQuestionsList.length} câu
+                    </strong>{" "}
+                    chưa điền đường dẫn Audio:{" "}
+                    {emptySavedDictationAudioIndices
+                      .slice(0, 10)
+                      .map((i) => `Câu ${i + 1}`)
+                      .join(", ")}
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setActiveIdx(emptySavedDictationAudioIndices[0])}
+                  className="px-2.5 py-1 rounded-lg bg-white hover:bg-amber-100 text-amber-800 border border-amber-300 text-[11px] font-bold transition cursor-pointer"
+                >
+                  Chuyển tới Câu {emptySavedDictationAudioIndices[0] + 1}
+                </button>
+              </div>
+            )}
+
             <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-slate-200">
               <div className="flex items-center gap-1.5 flex-wrap max-h-36 overflow-y-auto pr-1">
                 {dictationQuestionsList.map((qItem, idx) => {
-                  const isReady = Boolean(qItem.audioUrl?.trim() && qItem.fullTranscript?.trim());
+                  const rawAudio = qItem.audioUrl?.trim() || "";
+                  const isAudioBroken = Boolean(rawAudio && isDictationMediaBroken(rawAudio));
+                  const isSavedEmpty = Boolean(editingDictationCard && !rawAudio);
+                  const hasValidAudio = Boolean(rawAudio && !isAudioBroken);
+                  const isReady = Boolean(hasValidAudio && qItem.fullTranscript?.trim());
                   const qShortPart = (
                     dictationFormPart === "ALL"
                       ? qItem.part || inferToeicPartByQuestionNumber(idx + 1)
@@ -1511,9 +1966,20 @@ export const DictationFormModal: React.FC<DictationFormModalProps> = ({
                       key={idx}
                       type="button"
                       onClick={() => setActiveIdx(idx)}
+                      title={
+                        isAudioBroken
+                          ? `Câu ${idx + 1}: Không tìm thấy tệp âm thanh (${rawAudio})`
+                          : isSavedEmpty
+                          ? `Câu ${idx + 1}: Chưa có đường dẫn Audio`
+                          : undefined
+                      }
                       className={`px-2.5 py-1 rounded-lg text-xs font-bold transition cursor-pointer inline-flex items-center gap-1 ${
                         idx === safeIdx
                           ? "bg-blue-600 text-white shadow-2xs"
+                          : isAudioBroken
+                          ? "bg-rose-50 border border-rose-300 text-rose-800 hover:bg-rose-100"
+                          : isSavedEmpty
+                          ? "bg-amber-50 border border-amber-300 text-amber-800 hover:bg-amber-100"
                           : "bg-white border border-slate-200 text-slate-700 hover:bg-slate-100"
                       }`}
                     >
@@ -1527,7 +1993,11 @@ export const DictationFormModal: React.FC<DictationFormModalProps> = ({
                           {qShortPart}
                         </span>
                       )}
-                      {isReady && <CheckCircle2 className={`w-3 h-3 ${idx === safeIdx ? "text-emerald-200" : "text-emerald-600"}`} />}
+                      {isReady ? (
+                        <CheckCircle2 className={`w-3 h-3 ${idx === safeIdx ? "text-emerald-200" : "text-emerald-600"}`} />
+                      ) : isAudioBroken || isSavedEmpty ? (
+                        <AlertCircle className={`w-3 h-3 ${idx === safeIdx ? "text-amber-200" : "text-rose-600"}`} />
+                      ) : null}
                     </button>
                   );
                 })}
@@ -1616,11 +2086,41 @@ export const DictationFormModal: React.FC<DictationFormModalProps> = ({
                   updateCurrentQuestion({ audioUrl: e.target.value });
                   if (errorMsg) setErrorMsg(null);
                 }}
-                className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 text-xs font-medium focus:outline-hidden focus:border-blue-500 bg-white"
+                className={`w-full px-3.5 py-2.5 rounded-xl border text-xs font-medium focus:outline-hidden ${
+                  currentQ.audioUrl?.trim() && isDictationMediaBroken(currentQ.audioUrl)
+                    ? "border-rose-400 bg-rose-50/40 text-rose-900 focus:border-rose-500"
+                    : "border-slate-200 bg-white focus:border-blue-500"
+                }`}
               />
-              {currentQ.audioUrl?.trim() && (
-                <audio key={currentQ.audioUrl} controls src={currentQ.audioUrl} className="w-full h-8 mt-1" preload="metadata" />
-              )}
+              {currentQ.audioUrl?.trim() ? (
+                isDictationMediaBroken(currentQ.audioUrl) ? (
+                  <div className="p-2.5 rounded-xl bg-rose-50 border border-rose-300 text-rose-800 text-[11px] font-semibold flex items-start gap-1.5">
+                    <AlertCircle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
+                    <span>
+                      Không tìm thấy tệp âm thanh tại đường dẫn{" "}
+                      <code className="font-mono bg-rose-100 px-1 py-0.5 rounded text-rose-900">
+                        {currentQ.audioUrl.trim()}
+                      </code>
+                      . Vui lòng kiểm tra lại đường dẫn hoặc bấm <strong>&quot;Tải file Audio lên&quot;</strong>!
+                    </span>
+                  </div>
+                ) : (
+                  <audio
+                    key={currentQ.audioUrl}
+                    controls
+                    src={currentQ.audioUrl}
+                    onError={() => markDictationUrlBroken(currentQ.audioUrl)}
+                    onLoadedMetadata={() => markDictationUrlValid(currentQ.audioUrl)}
+                    className="w-full h-8 mt-1"
+                    preload="metadata"
+                  />
+                )
+              ) : editingDictationCard ? (
+                <p className="text-[11px] font-semibold text-amber-700 flex items-center gap-1">
+                  <AlertCircle className="w-3.5 h-3.5 text-amber-600 shrink-0" />
+                  <span>Câu {safeIdx + 1} hiện chưa có đường dẫn tệp âm thanh MP3/WAV.</span>
+                </p>
+              ) : null}
             </div>
 
             <div className="space-y-1.5">
@@ -1653,17 +2153,32 @@ export const DictationFormModal: React.FC<DictationFormModalProps> = ({
                 placeholder="/ets_2024_lc/test_1/images/test1_q1.png hoặc bấm 'Tải ảnh lên'"
                 value={currentQ.imageUrl || ""}
                 onChange={(e) => updateCurrentQuestion({ imageUrl: e.target.value })}
-                className="w-full px-3.5 py-2 rounded-xl border border-slate-200 text-xs font-medium focus:outline-hidden focus:border-blue-500 bg-white"
+                className={`w-full px-3.5 py-2 rounded-xl border text-xs font-medium focus:outline-hidden ${
+                  currentQ.imageUrl?.trim() && isDictationMediaBroken(currentQ.imageUrl)
+                    ? "border-rose-400 bg-rose-50/40 text-rose-900 focus:border-rose-500"
+                    : "border-slate-200 bg-white focus:border-blue-500"
+                }`}
               />
-              {currentQ.imageUrl?.trim() && (
-                <div className="pt-1">
-                  <img
-                    src={currentQ.imageUrl}
-                    alt="Preview"
-                    className="h-24 w-auto rounded-xl border border-slate-200 object-contain bg-white p-1"
-                  />
-                </div>
-              )}
+              {currentQ.imageUrl?.trim() &&
+                (isDictationMediaBroken(currentQ.imageUrl) ? (
+                  <div className="p-2 rounded-xl bg-rose-50 border border-rose-300 text-rose-800 text-[11px] font-semibold flex items-center gap-1.5">
+                    <AlertCircle className="w-3.5 h-3.5 text-rose-600 shrink-0" />
+                    <span>
+                      Không tìm thấy tệp hình ảnh tại đường dẫn{" "}
+                      <code className="font-mono bg-rose-100 px-1 rounded">{currentQ.imageUrl.trim()}</code>.
+                    </span>
+                  </div>
+                ) : (
+                  <div className="pt-1">
+                    <img
+                      src={currentQ.imageUrl}
+                      alt="Preview"
+                      onError={() => markDictationUrlBroken(currentQ.imageUrl)}
+                      onLoad={() => markDictationUrlValid(currentQ.imageUrl)}
+                      className="h-24 w-auto rounded-xl border border-slate-200 object-contain bg-white p-1"
+                    />
+                  </div>
+                ))}
             </div>
 
             <div>
@@ -1704,23 +2219,112 @@ export const DictationFormModal: React.FC<DictationFormModalProps> = ({
                     Nếu điền các phương án bên dưới, học viên sẽ vừa luyện chọn đáp án chuẩn TOEIC vừa luyện chép chính tả
                   </p>
                 </div>
-                <div className="flex items-center gap-1.5">
-                  <span className="text-[11px] font-bold text-slate-600">Đáp án đúng:</span>
-                  <select
-                    value={currentQ.correctAnswer || "A"}
-                    onChange={(e) =>
-                      updateCurrentQuestion({
-                        correctAnswer: e.target.value as DictationQuestion["correctAnswer"],
-                      })
-                    }
-                    className="px-2.5 py-1 rounded-lg border border-emerald-300 bg-emerald-50 text-emerald-800 text-xs font-bold focus:outline-hidden"
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    disabled={inlineAiStatus !== null}
+                    onClick={async () => {
+                      if (!currentQ.audioUrl?.trim() && !currentQ.fullTranscript?.trim()) {
+                        setErrorMsg(`Câu ${safeIdx + 1} cần có Audio URL trước để AI nghe và điền các đáp án A/B/C/D.`);
+                        return;
+                      }
+                      setErrorMsg(null);
+                      setInlineAiStatus("Đang nghe toàn bộ Audio & tách phương án A/B/C/D...");
+                      try {
+                        const { updated } = await executeFullAiListeningPipeline({
+                          qIdx: safeIdx,
+                          targetQ: currentQ,
+                          defaultPart: dictationFormPart,
+                          onProgress: setInlineAiStatus,
+                          forceRetranscribeAudio: Boolean(currentQ.audioUrl?.trim()),
+                        });
+                        setDictationQuestionsList((prev) =>
+                          prev.map((item, idx) => (idx === safeIdx ? updated : item))
+                        );
+                      } catch (err) {
+                        setErrorMsg(
+                          err instanceof Error ? err.message : "AI không thể tự điền đáp án cho câu này."
+                        );
+                      } finally {
+                        setInlineAiStatus(null);
+                      }
+                    }}
+                    className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-violet-600 hover:bg-violet-700 text-white text-[11px] font-bold transition cursor-pointer disabled:opacity-60 shadow-2xs"
+                    title="Nghe trọn vẹn cả file Audio, chép toàn bộ lời thoại và tự động điền vào các ô Phương án A, B, C, D kèm bản dịch & đáp án đúng"
                   >
-                    {(currentQPart === "Part 2" ? ["A", "B", "C"] : ["A", "B", "C", "D"]).map((ans) => (
-                      <option key={ans} value={ans}>{ans}</option>
-                    ))}
-                  </select>
+                    {inlineAiStatus ? (
+                      <>
+                        <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
+                        <span>Đang điền A/B/C/D...</span>
+                      </>
+                    ) : (
+                      <>
+                        <Sparkles className="w-3.5 h-3.5 text-amber-200 shrink-0" />
+                        <span>AI Tự nghe cả Audio &amp; Điền A/B/C/D</span>
+                      </>
+                    )}
+                  </button>
+
+                  {currentQPart === "Part 1" &&
+                    Boolean(currentQ.imageUrl?.trim() && currentQ.options?.A?.trim() && currentQ.options?.B?.trim()) && (
+                      <button
+                        type="button"
+                        disabled={inlineAiStatus !== null}
+                        onClick={async () => {
+                          setErrorMsg(null);
+                          setInlineAiStatus("AI Vision đang nhìn tranh đối chiếu A/B/C/D...");
+                          try {
+                            const match = await predictPart1AnswerFromImageInBrowser(
+                              currentQ.imageUrl || "",
+                              currentQ.options || {},
+                              setInlineAiStatus
+                            );
+                            if (match) {
+                              const chosenEn = currentQ.options?.[match.bestKey] || "";
+                              const chosenVi = currentQ.optionTranslations?.[match.bestKey] || "";
+                              updateCurrentQuestion({
+                                correctAnswer: match.bestKey,
+                                explanation: `🖼️ AI Vision đối chiếu bức tranh chọn đáp án ${match.bestKey} (độ khớp ${match.confidencePercent}%): "${chosenEn}"${
+                                  chosenVi ? ` – ${chosenVi}` : ""
+                                }.`,
+                              });
+                            }
+                          } finally {
+                            setInlineAiStatus(null);
+                          }
+                        }}
+                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-bold transition cursor-pointer disabled:opacity-60"
+                        title="Dùng AI Vision (CLIP) nhìn bức tranh Part 1 để chọn chính xác đáp án A, B, C hay D"
+                      >
+                        <span>🖼️ Chấm tranh AI</span>
+                      </button>
+                    )}
+
+                  <div className="flex items-center gap-1.5">
+                    <span className="text-[11px] font-bold text-slate-600">Đáp án đúng:</span>
+                    <select
+                      value={currentQ.correctAnswer || "A"}
+                      onChange={(e) =>
+                        updateCurrentQuestion({
+                          correctAnswer: e.target.value as DictationQuestion["correctAnswer"],
+                        })
+                      }
+                      className="px-2.5 py-1 rounded-lg border border-emerald-300 bg-emerald-50 text-emerald-800 text-xs font-bold focus:outline-hidden"
+                    >
+                      {(currentQPart === "Part 2" ? ["A", "B", "C"] : ["A", "B", "C", "D"]).map((ans) => (
+                        <option key={ans} value={ans}>{ans}</option>
+                      ))}
+                    </select>
+                  </div>
                 </div>
               </div>
+
+              {inlineAiStatus && (
+                <div className="px-3 py-1.5 rounded-lg bg-violet-50 border border-violet-200 text-[11px] font-semibold text-violet-900 flex items-center gap-2">
+                  <Loader2 className="w-3.5 h-3.5 animate-spin text-violet-600 shrink-0" />
+                  <span>{inlineAiStatus}</span>
+                </div>
+              )}
 
               {(currentQPart === "Part 3" || currentQPart === "Part 4") && (
                 <input
@@ -2071,7 +2675,13 @@ export const LevelFormModal: React.FC<LevelFormModalProps> = ({
 }) => {
   const [activeIdx, setActiveIdx] = useState(0);
   const [uploadingField, setUploadingField] = useState<"audio" | "image" | null>(null);
+  const [inlineLevelAiStatus, setInlineLevelAiStatus] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const {
+    isMediaBroken: isLevelMediaBroken,
+    markUrlBroken: markLevelUrlBroken,
+    markUrlValid: markLevelUrlValid,
+  } = useQuestionsMediaVerification(showLevelModal, levelFormQuestionsList);
 
   if (!showLevelModal) return null;
 
@@ -2215,6 +2825,16 @@ export const LevelFormModal: React.FC<LevelFormModalProps> = ({
     }
   };
 
+  const brokenLevelAudioIndices = levelFormQuestionsList
+    .map((q, idx) => (q.audioUrl?.trim() && isLevelMediaBroken(q.audioUrl) ? idx : -1))
+    .filter((idx) => idx !== -1);
+
+  const emptySavedLevelAudioIndices = editingLevelCard
+    ? levelFormQuestionsList
+        .map((q, idx) => (!q.audioUrl?.trim() ? idx : -1))
+        .filter((idx) => idx !== -1)
+    : [];
+
   const triggerSubmitWithStatus = (e: React.FormEvent, targetStatus: "DRAFT" | "PUBLISHED") => {
     e.preventDefault();
     setLevelFormContentStatus(targetStatus);
@@ -2223,6 +2843,16 @@ export const LevelFormModal: React.FC<LevelFormModalProps> = ({
       return;
     }
     if (targetStatus === "PUBLISHED") {
+      const brokenIdx = levelFormQuestionsList.findIndex(
+        (q) => Boolean(q.audioUrl?.trim()) && isLevelMediaBroken(q.audioUrl)
+      );
+      if (brokenIdx !== -1) {
+        setActiveIdx(brokenIdx);
+        setErrorMsg(
+          `Không tìm thấy tệp âm thanh ở Câu ${brokenIdx + 1} ("${levelFormQuestionsList[brokenIdx].audioUrl}"). Vui lòng kiểm tra lại đường dẫn hoặc tải file Audio lên!`
+        );
+        return;
+      }
       const requiredKeys = levelFormPart === "Part 2" ? ["A", "B", "C"] : ["A", "B", "C", "D"];
       const invalidIdx = levelFormQuestionsList.findIndex((q) => {
         const opts = q.options || {};
@@ -2409,12 +3039,69 @@ export const LevelFormModal: React.FC<LevelFormModalProps> = ({
           />
 
           <div className="space-y-3 rounded-2xl border border-slate-200 bg-slate-50 p-4">
+            {brokenLevelAudioIndices.length > 0 && (
+              <div className="p-2.5 rounded-xl bg-rose-50 border border-rose-300 text-rose-900 text-xs flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-1.5 font-semibold">
+                  <AlertCircle className="w-4 h-4 text-rose-600 shrink-0" />
+                  <span>
+                    Không tìm thấy file Audio ở{" "}
+                    <strong className="text-rose-700">
+                      {brokenLevelAudioIndices.length} câu
+                    </strong>{" "}
+                    (đường dẫn không hợp lệ hoặc tệp chưa có trên máy chủ):{" "}
+                    {brokenLevelAudioIndices
+                      .slice(0, 10)
+                      .map((i) => `Câu ${i + 1}`)
+                      .join(", ")}
+                    {brokenLevelAudioIndices.length > 10 ? "..." : ""}
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setActiveIdx(brokenLevelAudioIndices[0])}
+                  className="px-2.5 py-1 rounded-lg bg-white hover:bg-rose-100 text-rose-700 border border-rose-300 text-[11px] font-bold transition cursor-pointer"
+                >
+                  Kiểm tra Câu {brokenLevelAudioIndices[0] + 1}
+                </button>
+              </div>
+            )}
+
+            {brokenLevelAudioIndices.length === 0 && emptySavedLevelAudioIndices.length > 0 && (
+              <div className="p-2.5 rounded-xl bg-amber-50 border border-amber-300 text-amber-900 text-xs flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-1.5 font-semibold">
+                  <AlertCircle className="w-4 h-4 text-amber-600 shrink-0" />
+                  <span>
+                    Chủ điểm đang lưu có{" "}
+                    <strong>
+                      {emptySavedLevelAudioIndices.length}/{levelFormQuestionsList.length} câu
+                    </strong>{" "}
+                    chưa điền đường dẫn Audio:{" "}
+                    {emptySavedLevelAudioIndices
+                      .slice(0, 10)
+                      .map((i) => `Câu ${i + 1}`)
+                      .join(", ")}
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setActiveIdx(emptySavedLevelAudioIndices[0])}
+                  className="px-2.5 py-1 rounded-lg bg-white hover:bg-amber-100 text-amber-800 border border-amber-300 text-[11px] font-bold transition cursor-pointer"
+                >
+                  Chuyển tới Câu {emptySavedLevelAudioIndices[0] + 1}
+                </button>
+              </div>
+            )}
+
             <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-slate-200">
               <div className="flex items-center gap-1.5 flex-wrap">
                 {levelFormQuestionsList.map((qItem, idx) => {
+                  const rawAudio = qItem.audioUrl?.trim() || "";
+                  const isAudioBroken = Boolean(rawAudio && isLevelMediaBroken(rawAudio));
+                  const isSavedEmpty = Boolean(editingLevelCard && !rawAudio);
+                  const hasValidAudio = Boolean(rawAudio && !isAudioBroken);
                   const reqKeys = levelFormPart === "Part 2" ? ["A", "B", "C"] : ["A", "B", "C", "D"];
                   const isReady = Boolean(
-                    qItem.audioUrl?.trim() &&
+                    hasValidAudio &&
                       qItem.fullTranscript?.trim() &&
                       reqKeys.every((k) => qItem.options?.[k]?.trim())
                   );
@@ -2423,14 +3110,29 @@ export const LevelFormModal: React.FC<LevelFormModalProps> = ({
                       key={idx}
                       type="button"
                       onClick={() => setActiveIdx(idx)}
+                      title={
+                        isAudioBroken
+                          ? `Câu ${idx + 1}: Không tìm thấy tệp âm thanh (${rawAudio})`
+                          : isSavedEmpty
+                          ? `Câu ${idx + 1}: Chưa có đường dẫn Audio`
+                          : undefined
+                      }
                       className={`px-2.5 py-1 rounded-lg text-xs font-bold transition cursor-pointer inline-flex items-center gap-1 ${
                         idx === safeIdx
                           ? "bg-blue-600 text-white shadow-2xs"
+                          : isAudioBroken
+                          ? "bg-rose-50 border border-rose-300 text-rose-800 hover:bg-rose-100"
+                          : isSavedEmpty
+                          ? "bg-amber-50 border border-amber-300 text-amber-800 hover:bg-amber-100"
                           : "bg-white border border-slate-200 text-slate-700 hover:bg-slate-100"
                       }`}
                     >
                       <span>Câu {idx + 1}</span>
-                      {isReady && <CheckCircle2 className={`w-3 h-3 ${idx === safeIdx ? "text-emerald-200" : "text-emerald-600"}`} />}
+                      {isReady ? (
+                        <CheckCircle2 className={`w-3 h-3 ${idx === safeIdx ? "text-emerald-200" : "text-emerald-600"}`} />
+                      ) : isAudioBroken || isSavedEmpty ? (
+                        <AlertCircle className={`w-3 h-3 ${idx === safeIdx ? "text-amber-200" : "text-rose-600"}`} />
+                      ) : null}
                     </button>
                   );
                 })}
@@ -2517,12 +3219,45 @@ export const LevelFormModal: React.FC<LevelFormModalProps> = ({
                 type="text"
                 placeholder="/ets_2024_lc/test_1/audio/test1_q1.mp3 hoặc bấm 'Tải file Audio lên'"
                 value={currentQ.audioUrl || ""}
-                onChange={(e) => updateCurrentQuestion({ audioUrl: e.target.value })}
-                className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs"
+                onChange={(e) => {
+                  updateCurrentQuestion({ audioUrl: e.target.value });
+                  if (errorMsg) setErrorMsg(null);
+                }}
+                className={`w-full rounded-xl border px-3 py-2 text-xs ${
+                  currentQ.audioUrl?.trim() && isLevelMediaBroken(currentQ.audioUrl)
+                    ? "border-rose-400 bg-rose-50/40 text-rose-900"
+                    : "border-slate-200 bg-white"
+                }`}
               />
-              {currentQ.audioUrl?.trim() && (
-                <audio key={currentQ.audioUrl} controls src={currentQ.audioUrl} className="w-full h-8 mt-1" preload="metadata" />
-              )}
+              {currentQ.audioUrl?.trim() ? (
+                isLevelMediaBroken(currentQ.audioUrl) ? (
+                  <div className="p-2.5 rounded-xl bg-rose-50 border border-rose-300 text-rose-800 text-[11px] font-semibold flex items-start gap-1.5">
+                    <AlertCircle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
+                    <span>
+                      Không tìm thấy tệp âm thanh tại đường dẫn{" "}
+                      <code className="font-mono bg-rose-100 px-1 py-0.5 rounded text-rose-900">
+                        {currentQ.audioUrl.trim()}
+                      </code>
+                      . Vui lòng kiểm tra lại đường dẫn hoặc bấm <strong>&quot;Tải file Audio lên&quot;</strong>!
+                    </span>
+                  </div>
+                ) : (
+                  <audio
+                    key={currentQ.audioUrl}
+                    controls
+                    src={currentQ.audioUrl}
+                    onError={() => markLevelUrlBroken(currentQ.audioUrl)}
+                    onLoadedMetadata={() => markLevelUrlValid(currentQ.audioUrl)}
+                    className="w-full h-8 mt-1"
+                    preload="metadata"
+                  />
+                )
+              ) : editingLevelCard ? (
+                <p className="text-[11px] font-semibold text-amber-700 flex items-center gap-1">
+                  <AlertCircle className="w-3.5 h-3.5 text-amber-600 shrink-0" />
+                  <span>Câu {safeIdx + 1} hiện chưa có đường dẫn tệp âm thanh MP3/WAV.</span>
+                </p>
+              ) : null}
             </div>
 
             <div className="space-y-1.5">
@@ -2555,17 +3290,32 @@ export const LevelFormModal: React.FC<LevelFormModalProps> = ({
                 placeholder="/ets_2024_lc/test_1/images/test1_q1.png hoặc bấm 'Tải ảnh lên'"
                 value={currentQ.imageUrl || ""}
                 onChange={(e) => updateCurrentQuestion({ imageUrl: e.target.value })}
-                className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs"
+                className={`w-full rounded-xl border px-3 py-2 text-xs ${
+                  currentQ.imageUrl?.trim() && isLevelMediaBroken(currentQ.imageUrl)
+                    ? "border-rose-400 bg-rose-50/40 text-rose-900"
+                    : "border-slate-200 bg-white"
+                }`}
               />
-              {currentQ.imageUrl?.trim() && (
-                <div className="pt-1">
-                  <img
-                    src={currentQ.imageUrl}
-                    alt="Preview"
-                    className="h-24 w-auto rounded-xl border border-slate-200 object-contain bg-white p-1"
-                  />
-                </div>
-              )}
+              {currentQ.imageUrl?.trim() &&
+                (isLevelMediaBroken(currentQ.imageUrl) ? (
+                  <div className="p-2 rounded-xl bg-rose-50 border border-rose-300 text-rose-800 text-[11px] font-semibold flex items-center gap-1.5">
+                    <AlertCircle className="w-3.5 h-3.5 text-rose-600 shrink-0" />
+                    <span>
+                      Không tìm thấy tệp hình ảnh tại đường dẫn{" "}
+                      <code className="font-mono bg-rose-100 px-1 rounded">{currentQ.imageUrl.trim()}</code>.
+                    </span>
+                  </div>
+                ) : (
+                  <div className="pt-1">
+                    <img
+                      src={currentQ.imageUrl}
+                      alt="Preview"
+                      onError={() => markLevelUrlBroken(currentQ.imageUrl)}
+                      onLoad={() => markLevelUrlValid(currentQ.imageUrl)}
+                      className="h-24 w-auto rounded-xl border border-slate-200 object-contain bg-white p-1"
+                    />
+                  </div>
+                ))}
             </div>
 
             <div>
@@ -2586,6 +3336,63 @@ export const LevelFormModal: React.FC<LevelFormModalProps> = ({
                 className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs"
               />
             </div>
+            <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+              <span className="text-xs font-bold text-slate-800">
+                Các phương án trắc nghiệm ({levelFormPart === "Part 2" ? "A / B / C" : "A / B / C / D"})
+              </span>
+              <button
+                type="button"
+                disabled={inlineLevelAiStatus !== null}
+                onClick={async () => {
+                  if (!currentQ.audioUrl?.trim() && !currentQ.fullTranscript?.trim()) {
+                    setErrorMsg(`Câu ${safeIdx + 1} cần có Audio URL trước để AI nghe và điền các đáp án.`);
+                    return;
+                  }
+                  setErrorMsg(null);
+                  setInlineLevelAiStatus("Đang nghe toàn bộ Audio & tách phương án A/B/C/D...");
+                  try {
+                    const { updated } = await executeFullAiListeningPipeline({
+                      qIdx: safeIdx,
+                      targetQ: currentQ,
+                      defaultPart: levelFormPart,
+                      onProgress: setInlineLevelAiStatus,
+                      forceRetranscribeAudio: Boolean(currentQ.audioUrl?.trim()),
+                    });
+                    setLevelFormQuestionsList((prev) =>
+                      prev.map((item, idx) => (idx === safeIdx ? updated : item))
+                    );
+                  } catch (err) {
+                    setErrorMsg(
+                      err instanceof Error ? err.message : "AI không thể tự điền đáp án cho câu này."
+                    );
+                  } finally {
+                    setInlineLevelAiStatus(null);
+                  }
+                }}
+                className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-violet-600 hover:bg-violet-700 text-white text-[11px] font-bold transition cursor-pointer disabled:opacity-60 shadow-2xs"
+                title="Nghe trọn vẹn cả file Audio, chép toàn bộ lời thoại và tự động điền vào các ô Lựa chọn A, B, C, D kèm bản dịch & đáp án đúng"
+              >
+                {inlineLevelAiStatus ? (
+                  <>
+                    <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
+                    <span>Đang điền A/B/C/D...</span>
+                  </>
+                ) : (
+                  <>
+                    <Sparkles className="w-3.5 h-3.5 text-amber-200 shrink-0" />
+                    <span>AI Tự nghe cả Audio &amp; Điền A/B/C/D</span>
+                  </>
+                )}
+              </button>
+            </div>
+
+            {inlineLevelAiStatus && (
+              <div className="px-3 py-1.5 rounded-lg bg-violet-50 border border-violet-200 text-[11px] font-semibold text-violet-900 flex items-center gap-2">
+                <Loader2 className="w-3.5 h-3.5 animate-spin text-violet-600 shrink-0" />
+                <span>{inlineLevelAiStatus}</span>
+              </div>
+            )}
+
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
               {((levelFormPart === "Part 2" ? ["A", "B", "C"] : ["A", "B", "C", "D"]) as readonly ("A" | "B" | "C" | "D")[]).map((key) => (
                 <div key={key} className="space-y-1 bg-white p-2.5 rounded-xl border border-slate-200/80">
