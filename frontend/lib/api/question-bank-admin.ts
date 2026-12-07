@@ -246,7 +246,7 @@ export interface QuestionBankConflictDetailDto {
   questionB: QuestionBankConflictQuestionDto;
 }
 
-export interface QuestionBankConflictPageDto extends PageResult<QuestionBankConflictItemDto> {}
+export type QuestionBankConflictPageDto = PageResult<QuestionBankConflictItemDto>;
 
 export interface VocabularyAiJobItemDto {
   wordId: string;

@@ -121,8 +121,8 @@ jobs:
       - name: Verify backend
         working-directory: backend
         env:
-          DB_URL: jdbc:postgresql://localhost:5432/toeic_ai_learning
-          DB_USERNAME: postgres
-          DB_PASSWORD: ci-password
+          TEST_DB_URL: jdbc:postgresql://localhost:5432/toeic_ai_learning
+          TEST_DB_USERNAME: postgres
+          TEST_DB_PASSWORD: ci-password
         run: |
           mvn --batch-mode --no-transfer-progress verify
