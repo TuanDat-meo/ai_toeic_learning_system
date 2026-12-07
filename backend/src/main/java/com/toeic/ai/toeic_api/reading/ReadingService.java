@@ -4,6 +4,7 @@ import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.util.Collections;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -14,9 +15,13 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
+import com.toeic.ai.toeic_api.vocabulary.VocabularyExtractionRequestedEvent;
+import com.toeic.ai.toeic_api.vocabulary.VocabularyExtractionService;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.context.event.ApplicationReadyEvent;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.context.event.EventListener;
 import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -31,6 +36,15 @@ public class ReadingService {
 
     private final JdbcTemplate jdbc;
     private final ObjectMapper objectMapper = new ObjectMapper();
+
+    @Autowired(required = false)
+    private ApplicationEventPublisher eventPublisher;
+
+    @Autowired(required = false)
+    private VocabularyExtractionService vocabularyExtractionService;
+
+    @Autowired(required = false)
+    private com.toeic.ai.toeic_api.questionbank.QuestionBankAggregationService questionBankAggregationService;
 
     public ReadingService(JdbcTemplate jdbc) {
         this.jdbc = jdbc;
@@ -162,6 +176,16 @@ public class ReadingService {
                 if (rawJson == null || rawJson.isBlank()) continue;
                 try {
                     JsonNode node = objectMapper.readTree(rawJson);
+                    String cardId = node.path("id").asText("").trim();
+                    String title = node.path("title").asText("").trim();
+                    String category = node.path("category").asText("").trim();
+                    boolean existsById = !cardId.isBlank() && Boolean.TRUE.equals(jdbc.queryForObject(
+                            "SELECT EXISTS (SELECT 1 FROM reading_exercise_cards WHERE id = ?)",
+                            Boolean.class, clamp(cardId, 64)));
+                    if (existsById || (!title.isBlank() && !category.isBlank()
+                            && findExistingCardIdByTitleAndCategory(title, category) != null)) {
+                        continue;
+                    }
                     syncFromImportItem(node);
                 } catch (Exception ex) {
                     log.warn("Skipped syncing reading import payload: {}", ex.getMessage());
@@ -200,7 +224,16 @@ public class ReadingService {
 
     @Transactional
     public void deleteCard(String cardId) {
-        int deleted = jdbc.update("DELETE FROM reading_exercise_cards WHERE id = ?", clamp(cardId, 64));
+        String clampedId = clamp(cardId, 64);
+        if (vocabularyExtractionService != null) {
+            vocabularyExtractionService.markSourceOrphaned(VocabularyExtractionService.SOURCE_READING_CARD, clampedId);
+        }
+        if (questionBankAggregationService != null) {
+            questionBankAggregationService.markSourceOrphaned(
+                    com.toeic.ai.toeic_api.questionbank.QuestionBankAggregationService.SOURCE_READING_CARD,
+                    clampedId);
+        }
+        int deleted = jdbc.update("DELETE FROM reading_exercise_cards WHERE id = ?", clampedId);
         if (deleted == 0) {
             throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Không tìm thấy bài đọc để xóa: " + cardId);
         }
@@ -299,7 +332,7 @@ public class ReadingService {
 
     @Transactional
     public void syncFromImportItem(JsonNode data) {
-        upsertFromNode(data, null);
+        upsertFromNode(data, null, true);
     }
 
     public String findExistingCardIdByTitleAndCategory(String title, String category) {
@@ -332,10 +365,16 @@ public class ReadingService {
         String title = firstText(node, "title");
         String category = firstText(node, "category").toLowerCase(Locale.ROOT);
         String existingId = findExistingCardIdByTitleAndCategory(title, category);
-        return upsertFromNode(node, existingId);
+        String cardId = upsertFromNode(node, existingId, false);
+        if (cardId != null) publishQuestionBankAggregation(cardId, title);
+        return cardId;
     }
 
     private String upsertFromNode(JsonNode data, String forcedId) {
+        return upsertFromNode(data, forcedId, true);
+    }
+
+    private String upsertFromNode(JsonNode data, String forcedId, boolean publishVocabExtraction) {
         NormalizedReadingCard card = normalizeCardData(data, forcedId);
         if (card == null) return null;
 
@@ -345,6 +384,10 @@ public class ReadingService {
                 && card.sampleQuestions().isEmpty()
                 && card.passages().isEmpty()
                 && (card.passageText() == null || card.passageText().isBlank());
+
+        if (!summaryPayload && !card.sampleQuestions().isEmpty()) {
+            preserveExistingReadingQuestionIds(card.id(), card.category(), card.sampleQuestions());
+        }
 
         String upsert = summaryPayload ? """
                 INSERT INTO reading_exercise_cards (
@@ -388,7 +431,127 @@ public class ReadingService {
                 card.subtitle(), card.tag(), card.status(), card.totalQuestions(),
                 card.passageText(), card.passageTextVi(),
                 toJson(card.passages()), toJson(card.theory()), toJson(card.sampleQuestions()));
+
+        if (data.hasNonNull("originTestId") && data.path("originTestId").isInt()) {
+            jdbc.update("UPDATE reading_exercise_cards SET origin_test_id = ? WHERE id = ?",
+                    data.path("originTestId").asInt(), card.id());
+        }
+
+        if (publishVocabExtraction && eventPublisher != null && vocabularyExtractionService != null) {
+            vocabularyExtractionService.updateSourceTitleIfUnlocked(
+                    VocabularyExtractionService.SOURCE_READING_CARD,
+                    card.id(),
+                    card.title()
+            );
+            List<VocabularyExtractionService.ExtractedWord> extracted = vocabularyExtractionService.extractFromReadingJson(
+                    toJson(card.theory()), toJson(card.sampleQuestions()));
+            if (!extracted.isEmpty()) {
+                eventPublisher.publishEvent(new VocabularyExtractionRequestedEvent(
+                        VocabularyExtractionService.SOURCE_READING_CARD,
+                        card.id(),
+                        card.title(),
+                        extracted
+                ));
+            }
+        }
+        if (publishVocabExtraction) publishQuestionBankAggregation(card.id(), card.title());
+
         return card.id();
+    }
+
+    private void publishQuestionBankAggregation(String cardId, String title) {
+        if (eventPublisher == null || questionBankAggregationService == null) return;
+        List<com.toeic.ai.toeic_api.questionbank.QuestionBankAggregationService.SourceQuestion> questions =
+                questionBankAggregationService.extractReadingQuestionsFromCard(cardId);
+        if (questions.isEmpty()) return;
+        if (questionBankAggregationService.areSourceQuestionsUnchanged(
+                com.toeic.ai.toeic_api.questionbank.QuestionBankAggregationService.SOURCE_READING_CARD,
+                cardId, questions)) return;
+        eventPublisher.publishEvent(new com.toeic.ai.toeic_api.questionbank.QuestionBankAggregationRequestedEvent(
+                com.toeic.ai.toeic_api.questionbank.QuestionBankAggregationService.SOURCE_READING_CARD,
+                cardId, title, questions));
+    }
+
+    private void preserveExistingReadingQuestionIds(
+            String cardId,
+            String category,
+            ArrayNode incomingQuestions) {
+        List<String> existingJsonList = jdbc.query(
+                "SELECT sample_questions::text FROM reading_exercise_cards WHERE id = ?",
+                (rs, rowNum) -> rs.getString(1), cardId);
+        Map<String, String> byId = new LinkedHashMap<>();
+        Map<String, String> byNumAndHash = new LinkedHashMap<>();
+        Map<String, String> byHash = new LinkedHashMap<>();
+        String bankPart = "part6".equalsIgnoreCase(category) ? "PART_6"
+                : "part7".equalsIgnoreCase(category) ? "PART_7" : "PART_5";
+
+        if (!existingJsonList.isEmpty() && existingJsonList.getFirst() != null) {
+            try {
+                JsonNode existingArr = objectMapper.readTree(existingJsonList.getFirst());
+                if (existingArr.isArray()) {
+                    for (JsonNode oldQ : existingArr) {
+                        String oldId = oldQ.path("id").asText("").trim();
+                        if (oldId.isBlank()) continue;
+                        byId.put(oldId, oldId);
+                        String qNum = oldQ.path("questionNum").asText("").trim();
+                        String hash = computeReadingQuestionHash(bankPart, oldQ);
+                        if (!qNum.isBlank()) {
+                            byNumAndHash.putIfAbsent(qNum + "|" + hash, oldId);
+                        }
+                        byHash.putIfAbsent(hash, oldId);
+                    }
+                }
+            } catch (Exception ignored) {
+                // Fallback to generating new UUIDs if existing JSON cannot be parsed
+            }
+        }
+
+        java.util.Set<String> claimedIds = new java.util.HashSet<>();
+        for (JsonNode qNode : incomingQuestions) {
+            if (!(qNode instanceof ObjectNode out)) continue;
+            String id = out.path("id").asText("").trim();
+            if (!id.isBlank() && claimedIds.add(id)) {
+                continue;
+            }
+            String qNum = out.path("questionNum").asText("").trim();
+            String hash = computeReadingQuestionHash(bankPart, out);
+            String matched = null;
+            if (!id.isBlank() && byId.containsKey(id) && !claimedIds.contains(id)) {
+                matched = id;
+            } else if (!qNum.isBlank()) {
+                String cand = byNumAndHash.get(qNum + "|" + hash);
+                if (cand != null && !claimedIds.contains(cand)) matched = cand;
+            }
+            if (matched == null) {
+                String cand = byHash.get(hash);
+                if (cand != null && !claimedIds.contains(cand)) matched = cand;
+            }
+            String finalId = matched != null ? matched : UUID.randomUUID().toString();
+            claimedIds.add(finalId);
+            out.put("id", finalId);
+        }
+    }
+
+    private String computeReadingQuestionHash(String bankPart, JsonNode q) {
+        Map<String, String> opts = new LinkedHashMap<>();
+        JsonNode optsArr = q.path("options");
+        List<String> letters = List.of("A", "B", "C", "D");
+        if (optsArr.isArray()) {
+            for (int i = 0; i < Math.min(4, optsArr.size()); i++) {
+                opts.put(letters.get(i), optsArr.get(i).asText(""));
+            }
+        }
+        int correctIdx = q.path("correctIndex").asInt(0);
+        String ans = correctIdx >= 0 && correctIdx < 4 ? letters.get(correctIdx) : "A";
+        return com.toeic.ai.toeic_api.questionbank.QuestionBankHashUtil.computeContentHash(
+                bankPart,
+                q.path("passageText").asText(null),
+                null,
+                q.path("question").asText(""),
+                opts,
+                ans,
+                null,
+                null);
     }
 
     private NormalizedReadingCard normalizeCardData(JsonNode data, String forcedId) {
@@ -498,7 +661,11 @@ public class ReadingService {
     private ObjectNode normalizeSampleQuestion(
             JsonNode q, int idx, String fallbackPassage, String fallbackPassageVi) {
         ObjectNode out = objectMapper.createObjectNode();
-        String qNum = firstText(q, "questionNum", "questionNumber", "id");
+        String existingId = firstText(q, "id");
+        if (!existingId.isBlank()) {
+            out.put("id", existingId);
+        }
+        String qNum = firstText(q, "questionNum", "questionNumber");
         out.put("questionNum", qNum.isBlank() ? String.valueOf(101 + idx) : qNum);
         out.put("question", firstText(q, "question", "questionText", "questionEn"));
         String bilingual = firstText(q, "bilingual", "questionVi");

@@ -151,6 +151,50 @@ public class AiContentGenerationService {
         return new GenerateResult(item, moderationEnabled, publishedTarget, message);
     }
 
+    public RawVocabularyQuestion generateRawVocabularyQuestion(
+            String word, String meaning, String example, List<String> distractorWords) {
+        if (geminiApiKey.isBlank()) {
+            throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE,
+                    "Dịch vụ AI chưa được cấu hình GEMINI_API_KEY.");
+        }
+        String promptVersion = "vocabulary-mcq-v1";
+        String prompt = """
+                Tạo một câu hỏi trắc nghiệm TOEIC bằng tiếng Anh để kiểm tra từ vựng mục tiêu.
+                Trả duy nhất JSON object với cấu trúc:
+                {"question":"...","options":{"A":"...","B":"...","C":"...","D":"..."},"correctAnswer":"A","explanation":"..."}
+                Yêu cầu:
+                - Câu hỏi phải có ngữ cảnh tự nhiên, không nhắc hoặc làm lộ từ đáp án.
+                - Có đúng 4 lựa chọn khác nhau; chỉ một lựa chọn đúng nghĩa mục tiêu.
+                - correctAnswer là một trong A/B/C/D và options dùng đủ A/B/C/D.
+                - Viết câu hỏi và lựa chọn bằng tiếng Anh.
+                Từ mục tiêu: %s
+                Nghĩa tham khảo: %s
+                Câu ví dụ tham khảo: %s
+                Các từ gây nhiễu tham khảo: %s
+                """.formatted(
+                safePromptValue(word), safePromptValue(meaning), safePromptValue(example),
+                String.join(", ", distractorWords == null ? List.of() : distractorWords));
+        try {
+            JsonNode payload = objectMapper.readTree(callGemini(prompt));
+            if (payload == null || !payload.isObject()) {
+                throw new ResponseStatusException(HttpStatus.BAD_GATEWAY,
+                        "AI trả về nội dung câu hỏi từ vựng không hợp lệ.");
+            }
+            return new RawVocabularyQuestion(payload, geminiModel, promptVersion);
+        } catch (ResponseStatusException exception) {
+            throw exception;
+        } catch (Exception exception) {
+            throw new ResponseStatusException(HttpStatus.BAD_GATEWAY,
+                    "AI trả về JSON câu hỏi từ vựng không hợp lệ.");
+        }
+    }
+
+    private String safePromptValue(String value) {
+        return value == null ? "" : value.replaceAll("[\\r\\n]+", " ").trim();
+    }
+
+    public record RawVocabularyQuestion(JsonNode payload, String model, String promptVersion) {}
+
     private String buildPrompt(String contentType, String topic, String part, String difficulty) {
         return switch (contentType) {
             case "QUESTION" -> """

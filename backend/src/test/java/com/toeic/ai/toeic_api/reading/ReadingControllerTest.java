@@ -14,9 +14,11 @@ import java.util.UUID;
 
 import org.junit.jupiter.api.Test;
 import org.springframework.security.core.Authentication;
+import org.springframework.test.util.ReflectionTestUtils;
 import org.springframework.web.multipart.MultipartFile;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.toeic.ai.toeic_api.billing.ContentEntitlementGuard;
 import com.toeic.ai.toeic_api.contentimport.ContentImportUploadService;
 import com.toeic.ai.toeic_api.contentimport.ContentType;
 import com.toeic.ai.toeic_api.contentimport.DocumentContentRecognizer;
@@ -34,6 +36,16 @@ class ReadingControllerTest {
     private final ReadingController controller = new ReadingController(reading, users, parser, upload, recognizer);
     private final UUID userId = UUID.randomUUID();
     private final Authentication auth = mock(Authentication.class);
+
+    @Test
+    void guardsReadingCardListWithReadingPracticeFeature() {
+        ContentEntitlementGuard guard = mock(ContentEntitlementGuard.class);
+        ReflectionTestUtils.setField(controller, "contentEntitlementGuard", guard);
+
+        controller.listCards(null, auth);
+
+        verify(guard).check(auth, "READING_PRACTICE");
+    }
 
     @Test
     void delegatesReadingCardsProgressAndAdminLifecycleWithParsedProgressValues() {

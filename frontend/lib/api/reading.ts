@@ -116,8 +116,11 @@ export function normalizeSampleQuestion(
 
   const vocabList = normalizeVocabArray(q.vocabList ?? q.vocabulary);
 
+  const preservedId = typeof q.id === 'string' && q.id.trim() ? q.id.trim() : undefined;
+
   return {
-    questionNum: String(q.questionNum ?? q.questionNumber ?? q.id ?? idx + 1),
+    ...(preservedId ? { id: preservedId } : {}),
+    questionNum: String(q.questionNum ?? q.questionNumber ?? idx + 1),
     passageText: typeof q.passageText === 'string' ? q.passageText : (typeof q.passageTextEn === 'string' ? q.passageTextEn : fallbackPassageText),
     passageTitle: typeof q.passageTitle === 'string' ? q.passageTitle : undefined,
     passageTextVi: typeof q.passageTextVi === 'string' ? q.passageTextVi : fallbackPassageTextVi,

@@ -60,7 +60,10 @@ public class ContentPayloadValidator {
             "vocabList", "vocabulary", "keywords");
     private static final Set<String> QUESTION_FIELDS = Set.of(
             "part", "questionText", "passage", "options", "correctAnswer", "explanation",
-            "skill", "difficulty", "imageUrl", "audioUrl", "code", "status");
+            "skill", "difficulty", "imageUrl", "audioUrl", "code", "status",
+            "sourceQuestionKey", "sourceDocumentTitle", "sourceDocumentVersion", "sourcePage",
+            "sourceLocation", "sourceQuestionNumber", "translation", "questionTranslation",
+            "optionTranslations", "transcript", "bilingualPassage", "trapNote", "vocabList", "tags");
     private static final Set<String> MOCK_TEST_FIELDS = Set.of(
             "title", "description", "durationMinutes", "questionCodes", "level");
 
@@ -887,6 +890,29 @@ public class ContentPayloadValidator {
         copyText(raw, out, "audioUrl", errors, false);
         copyText(raw, out, "code", errors, false);
         copyText(raw, out, "status", errors, false);
+        for (String field : Set.of(
+                "sourceQuestionKey", "sourceDocumentTitle", "sourceDocumentVersion", "sourcePage",
+                "sourceLocation", "sourceQuestionNumber", "translation", "questionTranslation",
+                "transcript", "bilingualPassage", "trapNote")) {
+            copyText(raw, out, field, errors, false);
+        }
+        normalizeStringArray(raw, out, "tags", errors);
+        JsonNode optionTranslationsNode = raw.get("optionTranslations");
+        if (optionTranslationsNode != null && !optionTranslationsNode.isNull()) {
+            if (optionTranslationsNode.isObject()) {
+                out.set("optionTranslations", optionTranslationsNode);
+            } else {
+                errors.add("Trường \"optionTranslations\" phải là object dạng {\"A\": \"...\"}.");
+            }
+        }
+        JsonNode vocabListNode = raw.get("vocabList");
+        if (vocabListNode != null && !vocabListNode.isNull()) {
+            if (vocabListNode.isArray()) {
+                out.set("vocabList", vocabListNode);
+            } else {
+                errors.add("Trường \"vocabList\" phải là một mảng.");
+            }
+        }
         normalizeQuestionPart(out, errors);
         normalizeQuestionDifficulty(out, errors);
         String status = out.path("status").asText("DRAFT").toUpperCase(Locale.ROOT);
@@ -1105,6 +1131,16 @@ public class ContentPayloadValidator {
                 errors.add("Trường \"options\" phải là mảng JSON hợp lệ.");
                 return;
             }
+        }
+        if (options.isObject()) {
+            ArrayNode converted = objectMapper.createArrayNode();
+            options.fields().forEachRemaining(entry -> {
+                ObjectNode item = objectMapper.createObjectNode();
+                item.put("id", entry.getKey());
+                item.put("text", entry.getValue().asText());
+                converted.add(item);
+            });
+            options = converted;
         }
         if (!options.isArray() || options.size() < 2 || options.size() > 4) {
             errors.add("Câu hỏi cần có từ 2 đến 4 lựa chọn.");

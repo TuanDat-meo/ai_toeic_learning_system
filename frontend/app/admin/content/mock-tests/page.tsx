@@ -30,6 +30,7 @@ import { MockTestAuditWorkspace } from "@/components/admin/content/mock-tests/Mo
 import { MockTestDeleteModal } from "@/components/admin/content/mock-tests/MockTestDeleteModal";
 import { MockTestCreateModal } from "@/components/admin/content/mock-tests/MockTestCreateModal";
 import { MockTestBulkImportModal } from "@/components/admin/content/mock-tests/MockTestBulkImportModal";
+import { MockTestComposeWizardModal } from "@/components/admin/content/mock-tests/MockTestComposeWizardModal";
 
 export default function AdminMockTestsPage() {
   const [activeMainTab, setActiveMainTab] = useState<MockTestAdminTab>("tests");
@@ -54,6 +55,8 @@ export default function AdminMockTestsPage() {
   // Modal Sửa / Import / Xóa
   const [showCreateTestModal, setShowCreateTestModal] = useState(false);
   const [showImportModal, setShowImportModal] = useState(false);
+  const [showComposeModal, setShowComposeModal] = useState(false);
+  const [composeInitialTestId, setComposeInitialTestId] = useState<number | null>(null);
   const [editingSevenPartTest, setEditingSevenPartTest] = useState<TestItem | null>(null);
   const [editingSevenPartQuestions, setEditingSevenPartQuestions] = useState<PracticeQuestion[]>([]);
   const [editingTest, setEditingTest] = useState<TestItem | null>(null);
@@ -298,6 +301,10 @@ export default function AdminMockTestsPage() {
           setEditingSevenPartQuestions([]);
           setShowImportModal(true);
         }}
+        onOpenComposeModal={() => {
+          setComposeInitialTestId(null);
+          setShowComposeModal(true);
+        }}
         onExportCsv={handleExportCsv}
       />
 
@@ -324,6 +331,10 @@ export default function AdminMockTestsPage() {
               onConfirmDeleteTest={setDeleteConfirmTest}
               onOpenDetail={handleOpenDetail}
               onOpenAudit={handleOpenAudit}
+              onOpenCompose={(t) => {
+                setComposeInitialTestId(t.id);
+                setShowComposeModal(true);
+              }}
               onToggleStatus={handleToggleTestStatus}
             />
           )}
@@ -438,6 +449,21 @@ export default function AdminMockTestsPage() {
         triggerToast={triggerToast}
         onImportSuccess={async () => {
           await refreshTests();
+          notifyMockTestsUpdated();
+        }}
+      />
+
+      <MockTestComposeWizardModal
+        isOpen={showComposeModal}
+        initialTestId={composeInitialTestId}
+        collections={collections}
+        onClose={() => {
+          setShowComposeModal(false);
+          setComposeInitialTestId(null);
+        }}
+        onSaved={(msg) => {
+          triggerToast(msg);
+          void refreshTests();
           notifyMockTestsUpdated();
         }}
       />

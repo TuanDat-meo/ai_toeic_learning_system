@@ -33,6 +33,9 @@ import com.toeic.ai.toeic_api.user.UserAccountService;
 public class ReadingController {
 
     private final ReadingService readingService;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.toeic.ai.toeic_api.billing.ContentEntitlementGuard contentEntitlementGuard;
     private final UserAccountService userAccountService;
     private final ImportFileParser importFileParser;
     private final ContentImportUploadService uploadService;
@@ -59,6 +62,9 @@ public class ReadingController {
 
     @GetMapping("/api/reading/cards")
     public List<ReadingExerciseCard> listCards(@RequestParam(required = false) String category, Authentication authentication) {
+        if (contentEntitlementGuard != null) {
+            contentEntitlementGuard.check(authentication, "READING_PRACTICE");
+        }
         UUID userId = extractUserId(authentication);
         return readingService.listCards(category, userId);
     }
@@ -72,6 +78,9 @@ public class ReadingController {
 
     @GetMapping("/api/reading/cards/{cardId}")
     public ReadingExerciseCard getCard(@PathVariable String cardId, Authentication authentication) {
+        if (contentEntitlementGuard != null) {
+            contentEntitlementGuard.check(authentication, "READING_PRACTICE");
+        }
         UUID userId = extractUserId(authentication);
         return readingService.getCard(cardId, userId);
     }
@@ -85,6 +94,9 @@ public class ReadingController {
     @PostMapping("/api/reading/cards/{cardId}/progress")
     @ResponseStatus(HttpStatus.OK)
     public void saveProgress(@PathVariable String cardId, @RequestBody Map<String, Object> body, Authentication authentication) {
+        if (contentEntitlementGuard != null) {
+            contentEntitlementGuard.check(authentication, "READING_PRACTICE");
+        }
         UUID userId = extractUserId(authentication);
         int studied = body.get("studiedQuestions") instanceof Number n ? n.intValue() : 0;
         int correct = body.get("correctAnswers") instanceof Number n ? n.intValue() : 0;

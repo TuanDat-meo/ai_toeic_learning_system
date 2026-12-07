@@ -12,7 +12,9 @@ import org.junit.jupiter.api.Test;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.Authentication;
 import org.springframework.security.core.authority.SimpleGrantedAuthority;
+import org.springframework.test.util.ReflectionTestUtils;
 
+import com.toeic.ai.toeic_api.billing.ContentEntitlementGuard;
 import com.toeic.ai.toeic_api.user.ManagedUser;
 import com.toeic.ai.toeic_api.user.UserAccountService;
 
@@ -70,5 +72,19 @@ class MockTestControllerTest {
         verify(service).deleteCollection("vol1", null);
         verify(service).getScoringConfig();
         verify(service).updateScoringConfig(null);
+    }
+
+    @Test
+    void guardsQuestionReadsAndSubmissionsWithTheMatchingMockTestFeature() {
+        ContentEntitlementGuard guard = mock(ContentEntitlementGuard.class);
+        ReflectionTestUtils.setField(controller, "contentEntitlementGuard", guard);
+
+        controller.getQuestions(3, "EXAM", student);
+        controller.getQuestions(3, "PRACTICE", student);
+        controller.submitAttempt(null, student);
+
+        verify(guard, org.mockito.Mockito.times(2)).check(student, "MOCK_TEST_EXAM");
+        verify(guard).check(student, "MOCK_TEST_PRACTICE");
+        verify(service, org.mockito.Mockito.times(2)).getTestQuestions(3);
     }
 }

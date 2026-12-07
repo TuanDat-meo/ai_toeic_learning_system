@@ -32,6 +32,7 @@ interface MockTestHeaderProps {
   totalCount: number;
   collections: MockTestCollectionItem[];
   onOpenImportModal?: () => void;
+  onOpenComposeModal?: () => void;
   onExportCsv: () => void;
 }
 
@@ -49,6 +50,7 @@ export const MockTestHeader: React.FC<MockTestHeaderProps> = ({
   totalCount,
   collections,
   onOpenImportModal,
+  onOpenComposeModal,
   onExportCsv,
 }) => {
   return (
@@ -77,6 +79,17 @@ export const MockTestHeader: React.FC<MockTestHeaderProps> = ({
             <ExternalLink size={16} className="text-indigo-600" aria-hidden="true" />
             <span>Giao diện User</span>
           </Link>
+          {onOpenComposeModal && (
+            <button
+              type="button"
+              onClick={onOpenComposeModal}
+              className="inline-flex h-11 items-center gap-2 rounded-xl bg-blue-600 px-4 text-sm font-semibold text-white shadow-sm shadow-blue-600/20 hover:bg-blue-700 cursor-pointer transition"
+              title="Soạn đề thi thử mới bằng cách chọn câu hỏi từ Ngân hàng câu hỏi"
+            >
+              <Layers size={16} aria-hidden="true" />
+              <span>Tạo đề từ ngân hàng</span>
+            </button>
+          )}
           {onOpenImportModal && (
             <button
               type="button"

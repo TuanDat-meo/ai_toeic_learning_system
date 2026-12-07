@@ -58,6 +58,11 @@ class BattleshipBattleServiceIntegrationTest {
                     INSERT INTO vocabulary_items (id, set_id, word, part_of_speech, meaning, order_index)
                     VALUES (?, ?, ?, 'Noun', ?, ?)
                     """, wordIds[i], setId, words[i], meanings[i], i);
+            jdbc.update("""
+                    INSERT INTO vocabulary_set_words (set_id, word_id, order_index)
+                    VALUES (?, ?, ?)
+                    ON CONFLICT (set_id, word_id) DO NOTHING
+                    """, setId, wordIds[i], i);
         }
     }
 

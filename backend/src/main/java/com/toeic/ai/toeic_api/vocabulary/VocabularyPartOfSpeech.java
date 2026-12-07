@@ -11,7 +11,7 @@ public final class VocabularyPartOfSpeech {
 
     private static final Map<String, List<String>> ALIASES = Map.of(
             "Noun", List.of("noun", "n", "danh tu"),
-            "Verb", List.of("verb", "v", "dong tu", "phrasal verb", "modal verb", "auxiliary verb"),
+            "Verb", List.of("verb", "v", "vi", "vt", "dong tu", "phrasal verb", "modal verb", "auxiliary verb"),
             "Adjective", List.of("adjective", "adj", "a", "tinh tu"),
             "Adverb", List.of("adverb", "adv", "trang tu", "pho tu"),
             "Pronoun", List.of("pronoun", "pron", "dai tu"),
@@ -39,6 +39,18 @@ public final class VocabularyPartOfSpeech {
             return String.join(" / ", normalizedParts);
         }
         return normalizeSingle(value);
+    }
+
+    /**
+     * Canonical lowercase key used for matching (lemma, pos_norm).
+     * Null and blank values map to "".
+     */
+    public static String normalizeCanonicalPosKey(String value) {
+        if (value == null || value.isBlank()) return "";
+        String cleaned = value.trim().replace(".", " ").replaceAll("\\s+", " ").trim();
+        if (cleaned.isBlank()) return "";
+        String normalized = normalize(cleaned);
+        return normalized == null ? "" : normalized.trim().toLowerCase(Locale.ROOT);
     }
 
     private static String normalizeSingle(String value) {
