@@ -39,6 +39,17 @@ public class QuestionBankAggregationController {
         return aggregationService.backfillAllSources(dryRun, limit, offset, resolveAdminId(authentication));
     }
 
+    @PostMapping("/api/admin/question-bank/aggregate/{origin}")
+    public QuestionBankAggregationService.BackfillReport backfillOrigin(
+            @PathVariable String origin,
+            @RequestParam(defaultValue = "true") boolean dryRun,
+            @RequestParam(defaultValue = "100") int limit,
+            @RequestParam(defaultValue = "0") int offset,
+            Authentication authentication) {
+        return aggregationService.backfillOrigin(
+                origin, dryRun, limit, offset, resolveAdminId(authentication));
+    }
+
     @PostMapping("/api/admin/question-bank/aggregation/reconcile-listening-keys")
     public QuestionBankAggregationService.ListeningKeyReconcileReport reconcileListeningLegacyKeys() {
         return aggregationService.reconcileListeningLegacyKeysDryRun();

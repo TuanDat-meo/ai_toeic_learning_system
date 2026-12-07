@@ -25,10 +25,12 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.test.context.ActiveProfiles;
 import org.springframework.web.context.WebApplicationContext;
 import org.springframework.web.server.ResponseStatusException;
 
 @SpringBootTest
+@ActiveProfiles("test")
 @Transactional
 class QuestionBankAdminStep4IntegrationTest {
 
@@ -88,7 +90,8 @@ class QuestionBankAdminStep4IntegrationTest {
                 "/api/admin/question-bank/v2/stimuli",
                 "/api/admin/question-bank/v2/aggregation/sources",
                 "/api/admin/question-bank/v2/duplicates",
-                "/api/admin/question-bank/v2/trash")) {
+                "/api/admin/question-bank/v2/trash",
+                "/api/admin/question-bank/v2/import/batches")) {
             mockMvc.perform(get(path)).andExpect(status().isUnauthorized());
             mockMvc.perform(get(path).with(user(studentEmail).roles("STUDENT"))).andExpect(status().isForbidden());
             mockMvc.perform(get(path).with(user(teacherEmail).roles("TEACHER")))
@@ -101,6 +104,75 @@ class QuestionBankAdminStep4IntegrationTest {
                         .with(user(studentEmail).roles("STUDENT"))
                         .contentType(MediaType.APPLICATION_JSON).content("{\"ids\":[1]}"))
                 .andExpect(status().isForbidden());
+    }
+
+    @Test
+    void questionLinksEndpointReturnsCanonicalSourceAndRequiresAdmin() throws Exception {
+        String sourceId = "links-" + UUID.randomUUID();
+        var sourceQuestion = new QuestionBankAggregationService.SourceQuestion(
+                "q-1", "PART_5", "Question links endpoint test", null, null, null, null,
+                Map.of("A", "A", "B", "B", "C", "C", "D", "D"), Map.of(), "A",
+                "Explanation", null, null, null, List.of(), "650-750", "Grammar",
+                null, null);
+        long questionId = aggregationService.sync(
+                QuestionBankAggregationService.SOURCE_READING_CARD, sourceId, "Links test", List.of(sourceQuestion))
+                .syncedQuestionIds().getFirst();
+        String path = "/api/admin/question-bank/v2/questions/" + questionId + "/links";
+
+        mockMvc.perform(get(path)).andExpect(status().isUnauthorized());
+        mockMvc.perform(get(path).with(user(studentEmail).roles("STUDENT"))).andExpect(status().isForbidden());
+        mockMvc.perform(get(path).with(user(adminEmail).roles("ADMIN")))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.questionId").value(Long.toString(questionId)))
+                .andExpect(jsonPath("$.sources[0].sourceType").value("READING_CARD"))
+                .andExpect(jsonPath("$.sources[0].sourceId").value(sourceId))
+                .andExpect(jsonPath("$.versions[0].id").value(Long.toString(questionId)))
+                .andExpect(jsonPath("$.locked").value(false));
+    }
+
+    @Test
+    void vocabularyLinkCanBeConfirmedAndRejectedWithAuditEndpoints() throws Exception {
+        String setId = "link-set-" + UUID.randomUUID().toString().substring(0, 8);
+        String wordId = "link-word-" + UUID.randomUUID().toString().substring(0, 8);
+        jdbc.update("""
+                INSERT INTO vocabulary_test_sets (id, title, year, category, status, origin)
+                VALUES (?, 'Question link set', '2024', 'TOEIC', 'PUBLISHED', 'MANUAL')
+                """, setId);
+        jdbc.update("""
+                INSERT INTO vocabulary_items (id, set_id, word, lemma, part_of_speech, pos_norm, meaning, approval_status)
+                VALUES (?, ?, 'connect', 'connect', 'verb', 'verb', 'kết nối', 'APPROVED')
+                """, wordId, setId);
+        QuestionBankQuestion question = questionBankService.createQuestion(req("Link decision question"));
+        long questionId = Long.parseLong(question.id());
+        jdbc.update("""
+                INSERT INTO question_bank_vocabulary (
+                    question_id, vocabulary_id, link_source, link_type, confirmed_by_admin
+                ) VALUES (?, ?, 'AUTO', 'AUTO_EXTRACTED', FALSE)
+                """, questionId, wordId);
+        String basePath = "/api/admin/question-bank/v2/questions/" + questionId
+                + "/vocabulary/" + wordId;
+
+        mockMvc.perform(post(basePath + "/confirm").with(csrf())
+                        .with(user(studentEmail).roles("STUDENT")))
+                .andExpect(status().isForbidden());
+        mockMvc.perform(post(basePath + "/confirm").with(csrf())
+                        .with(user(adminEmail).roles("ADMIN")))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("CONFIRMED"));
+        mockMvc.perform(get("/api/admin/question-bank/v2/questions/" + questionId + "/detail")
+                        .with(user(adminEmail).roles("ADMIN")))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.vocabularyLinks[0].confirmedByAdmin").value(true))
+                .andExpect(jsonPath("$.vocabularyLinks[0].linkType").value("MANUAL"));
+
+        mockMvc.perform(post(basePath + "/reject").with(csrf())
+                        .with(user(adminEmail).roles("ADMIN")))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("REJECTED"));
+        assertThat(jdbc.queryForObject("""
+                SELECT count(*) FROM question_bank_vocabulary
+                WHERE question_id = ? AND vocabulary_id = ? AND deleted_at IS NULL
+                """, Integer.class, questionId, wordId)).isZero();
     }
 
     @Test

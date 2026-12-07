@@ -114,7 +114,12 @@ public class ListeningService {
     @Transactional
     public void syncDictationCardFromMockTest(Map<String, Object> payload) {
         if (payload == null) return;
-        upsertDictationCardFromJson(objectMapper.valueToTree(payload), false);
+        JsonNode node = objectMapper.valueToTree(payload);
+        upsertDictationCardFromJson(node, false);
+        String title = firstText(node, "title");
+        String part = firstText(node, "part");
+        String cardId = findDictationCardIdByTitleAndPart(title, part);
+        if (cardId != null) publishListeningCardVocabExtraction(cardId, title, null);
     }
 
     private void upsertListeningUnitFromJson(JsonNode node) {
@@ -841,7 +846,9 @@ public class ListeningService {
         if (updated == 0) {
             throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Không tìm thấy bài nghe: " + id);
         }
-        return getCardForAdmin(id);
+        ListeningDictationCard card = getCardForAdmin(id);
+        publishListeningCardVocabExtraction(id, card.title(), null);
+        return card;
     }
 
     @Transactional
@@ -1994,7 +2001,10 @@ public class ListeningService {
         if (eventPublisher != null && questionBankAggregationService != null) {
             List<com.toeic.ai.toeic_api.questionbank.QuestionBankAggregationService.SourceQuestion> qbQuestions =
                     questionBankAggregationService.extractListeningQuestions(cardId);
-            if (!qbQuestions.isEmpty()) {
+            if (!qbQuestions.isEmpty()
+                    && !questionBankAggregationService.areSourceQuestionsUnchanged(
+                            com.toeic.ai.toeic_api.questionbank.QuestionBankAggregationService.SOURCE_LISTENING_DICTATION_CARD,
+                            cardId, qbQuestions)) {
                 eventPublisher.publishEvent(new com.toeic.ai.toeic_api.questionbank.QuestionBankAggregationRequestedEvent(
                         com.toeic.ai.toeic_api.questionbank.QuestionBankAggregationService.SOURCE_LISTENING_DICTATION_CARD,
                         cardId,

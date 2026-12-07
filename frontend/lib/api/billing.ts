@@ -165,15 +165,10 @@ export function getLearningFeatures() {
   return apiRequest<LearningFeature[]>("/api/admin/billing/features");
 }
 
+import { executeConsumeLearningFeature } from "./billingEntitlementHelper";
+
 export async function consumeLearningFeature(featureKey: string, operationId = crypto.randomUUID()) {
-  try {
-    const result = await writeAuthRequest<{ used: number }>("POST", "/api/billing/entitlements/use", { featureKey, operationId });
-    if (typeof window !== "undefined") window.dispatchEvent(new Event("learning-quota-updated"));
-    return result;
-  } catch (error) {
-    console.warn(`[Billing] consumeLearningFeature("${featureKey}") warning:`, error);
-    return { used: 0 };
-  }
+  return executeConsumeLearningFeature(writeAuthRequest, featureKey, operationId);
 }
 
 export function getStudentFeatureUsage() {

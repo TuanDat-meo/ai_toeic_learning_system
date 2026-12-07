@@ -70,4 +70,10 @@ export interface QuestionItem {
   sourceAudioPath?: string;
   sourceImagePath?: string;
   optionTranslations?: Record<string, string>;
+  tags?: string[];
+  stimulusId?: string | null;
+  groupOrder?: number | null;
+  locked?: boolean;
+  lockReason?: string | null;
+  version?: number;
 }

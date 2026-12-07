@@ -51,7 +51,9 @@ public class QuestionBankVocabularyService {
             String posNorm,
             String meaning,
             String approvalStatus,
-            String linkSource
+            String linkSource,
+            String linkType,
+            boolean confirmedByAdmin
     ) {}
 
     public record LinkedQuestionDto(
@@ -155,8 +157,8 @@ public class QuestionBankVocabularyService {
                 }
                 if (!dryRun) {
                     int inserted = jdbc.update("""
-                            INSERT INTO question_bank_vocabulary (question_id, vocabulary_id, link_source)
-                            VALUES (?, ?, 'AUTO')
+                            INSERT INTO question_bank_vocabulary (question_id, vocabulary_id, link_source, link_type)
+                            VALUES (?, ?, 'AUTO', 'AUTO_EXTRACTED')
                             ON CONFLICT (question_id, vocabulary_id) DO NOTHING
                             """, qId, canonicalId);
                     if (inserted > 0) {
@@ -177,7 +179,8 @@ public class QuestionBankVocabularyService {
     public List<LinkedVocabularyDto> getQuestionVocabulary(long questionId) {
         ensureQuestionExists(questionId);
         return jdbc.query("""
-                SELECT v.id, v.word, v.lemma, v.part_of_speech, v.pos_norm, v.meaning, v.approval_status, qv.link_source
+                SELECT v.id, v.word, v.lemma, v.part_of_speech, v.pos_norm, v.meaning, v.approval_status,
+                       qv.link_source, qv.link_type, qv.confirmed_by_admin
                 FROM question_bank_vocabulary qv
                 JOIN vocabulary_items v ON v.id = qv.vocabulary_id
                 WHERE qv.question_id = ? AND qv.deleted_at IS NULL AND v.deleted_at IS NULL
@@ -190,7 +193,9 @@ public class QuestionBankVocabularyService {
                 rs.getString("pos_norm"),
                 rs.getString("meaning"),
                 rs.getString("approval_status"),
-                rs.getString("link_source")), questionId);
+                rs.getString("link_source"),
+                rs.getString("link_type"),
+                rs.getBoolean("confirmed_by_admin")), questionId);
     }
 
     @Transactional
@@ -217,8 +222,9 @@ public class QuestionBankVocabularyService {
                     questionId, canonicalId);
             if (existing.isEmpty()) {
                 jdbc.update("""
-                        INSERT INTO question_bank_vocabulary (question_id, vocabulary_id, link_source)
-                        VALUES (?, ?, 'MANUAL')
+                        INSERT INTO question_bank_vocabulary (
+                            question_id, vocabulary_id, link_source, link_type, confirmed_by_admin
+                        ) VALUES (?, ?, 'MANUAL', 'MANUAL', TRUE)
                         """, questionId, canonicalId);
                 outcomes.add(new LinkBulkOutcome(canonicalId, "SUCCESS", "Đã thêm liên kết MANUAL"));
                 success++;
@@ -232,7 +238,8 @@ public class QuestionBankVocabularyService {
                 } else {
                     jdbc.update("""
                             UPDATE question_bank_vocabulary
-                            SET link_source = 'MANUAL', deleted_at = NULL
+                            SET link_source = 'MANUAL', link_type = 'MANUAL',
+                                confirmed_by_admin = TRUE, deleted_at = NULL
                             WHERE id = ?
                             """, ((Number) row.get("id")).longValue());
                     outcomes.add(new LinkBulkOutcome(canonicalId, "SUCCESS",
@@ -273,6 +280,33 @@ public class QuestionBankVocabularyService {
         recordAudit(adminId, "QB_VOCAB_LINK_REMOVE", String.valueOf(questionId),
                 "Soft-removed vocab links q=" + questionId + " success=" + success);
         return new LinkBulkResult(outcomes.size(), success, skipped, failed, outcomes);
+    }
+
+    @Transactional
+    public LinkBulkOutcome decideLink(long questionId, String vocabularyId, boolean approved, UUID adminId) {
+        ensureQuestionExists(questionId);
+        String canonicalId = vocabularyService.resolveCanonicalWordId(vocabularyId);
+        List<Long> linkIds = jdbc.query("""
+                SELECT id FROM question_bank_vocabulary
+                WHERE question_id = ? AND vocabulary_id = ? AND deleted_at IS NULL
+                """, (rs, rowNum) -> rs.getLong(1), questionId, canonicalId);
+        if (linkIds.isEmpty()) {
+            throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Không tìm thấy liên kết đang hoạt động.");
+        }
+        if (approved) {
+            jdbc.update("""
+                    UPDATE question_bank_vocabulary
+                    SET link_source = 'MANUAL', link_type = 'MANUAL', confirmed_by_admin = TRUE
+                    WHERE id = ?
+                    """, linkIds.getFirst());
+            recordAudit(adminId, "QB_VOCAB_LINK_CONFIRM", String.valueOf(questionId),
+                    "Confirmed vocabulary link q=" + questionId + " vocabulary=" + canonicalId);
+            return new LinkBulkOutcome(canonicalId, "CONFIRMED", "Đã xác nhận liên kết từ vựng");
+        }
+        jdbc.update("UPDATE question_bank_vocabulary SET deleted_at = now() WHERE id = ?", linkIds.getFirst());
+        recordAudit(adminId, "QB_VOCAB_LINK_REJECT", String.valueOf(questionId),
+                "Rejected vocabulary link q=" + questionId + " vocabulary=" + canonicalId);
+        return new LinkBulkOutcome(canonicalId, "REJECTED", "Đã từ chối liên kết từ vựng");
     }
 
     public PageResult<LinkedQuestionDto> getVocabularyQuestions(String rawWordId, int page, int size) {

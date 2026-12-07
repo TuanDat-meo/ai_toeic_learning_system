@@ -4,7 +4,7 @@ import React, { useCallback, useEffect, useState } from "react";
 import { CheckCircle2, Info, Layers, Lock, Save } from "lucide-react";
 import {
   bulkApproveQuestions,
-  bulkRejectQuestions,
+  bulkUnapproveQuestions,
   getStimulusDetailV2,
   listStimuliV2,
   updateStimulusGroup,
@@ -103,7 +103,7 @@ export const QuestionBankStimuliTab: React.FC<QuestionBankStimuliTabProps> = ({
     if (ids.length === 0) return;
     try {
       setSaving(true);
-      const res = approve ? await bulkApproveQuestions(ids) : await bulkRejectQuestions(ids);
+      const res = approve ? await bulkApproveQuestions(ids) : await bulkUnapproveQuestions(ids);
       onNotify(
         `${approve ? "Đã duyệt cả nhóm" : "Đã đưa cả nhóm về nháp"}: ${res.successCount}/${res.total} câu.`,
       );

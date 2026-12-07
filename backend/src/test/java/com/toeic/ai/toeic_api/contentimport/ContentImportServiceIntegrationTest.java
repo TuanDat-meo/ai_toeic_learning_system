@@ -234,17 +234,22 @@ class ContentImportServiceIntegrationTest {
 
     @Test
     void preservesMalformedNumberedVocabularyRowForEditingAndContinuesWithNextRow() {
+        String suffix = java.util.UUID.randomUUID().toString().replace("-", "")
+                .replace('0', 'g').replace('1', 'h').replace('2', 'i').replace('3', 'j').replace('4', 'k')
+                .replace('5', 'l').replace('6', 'm').replace('7', 'n').replace('8', 'o').replace('9', 'p');
+        String firstWord = "paytest" + suffix;
+        String secondWord = "PayableTest" + suffix;
         String text = """
                 Từ vựng    Phiên âm    Ví dụ
-                1267 pay(v/n) [pei]
+                1267 %s(v/n) [pei]
                 (v) trả, thanh toán
                 (n) tiền lương
                 1. Pay something back: trả lại tiền
                 2. Pay off a debt: trả hết nợ
                 3. Pay attention: chú ý
                 4. Pay something off: trả nợ
-                1268 Payable /ˈpeɪəbəl/ có thể trả
-                """;
+                1268 %s /ˈpeɪəbəl/ có thể trả
+                """.formatted(firstWord, secondWord);
 
         var preview = importService.previewExtractedText(
                 ContentType.VOCABULARY, "pay.pdf", text, null, null, "Test Vocabulary");
@@ -256,10 +261,10 @@ class ContentImportServiceIntegrationTest {
         assertThat(skipped.status()).isEqualTo("INVALID");
         assertThat(skipped.errors()).anyMatch(error -> error.contains("nhận dạng chắc chắn"));
         assertThat(skipped.rawData()).containsKey(DocumentContentRecognizer.RECOGNITION_SOURCE_FIELD);
-        assertThat(preview.items().get(1).normalizedData()).containsEntry("word", "Payable");
+        assertThat(preview.items().get(1).normalizedData()).containsEntry("word", secondWord);
 
         var updated = importService.updateVocabularyPreviewItem(preview.batch().id(), skipped.id(), Map.of(
-                "word", "pay",
+                "word", firstWord,
                 "meaning", "trả, thanh toán; tiền lương",
                 "partOfSpeech", "Verb",
                 "setName", "Test Vocabulary",
@@ -274,21 +279,24 @@ class ContentImportServiceIntegrationTest {
 
     @Test
     void updatesMultipleVocabularyPreviewRowsAndRevalidatesThemTogether() {
+        String suffix = java.util.UUID.randomUUID().toString().replace("-", "");
+        String firstWord = "abandon" + suffix;
+        String secondWord = "acceptance" + suffix;
         var file = new MockMultipartFile("file", "missing-meanings.json", "application/json",
                 """
                 [
-                  {"word":"abandon", "setName":"Test Vocabulary"},
-                  {"word":"acceptance", "setName":"Test Vocabulary"}
+                  {"word":"%s", "setName":"Test Vocabulary"},
+                  {"word":"%s", "setName":"Test Vocabulary"}
                 ]
-                """.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+                """.formatted(firstWord, secondWord).getBytes(java.nio.charset.StandardCharsets.UTF_8));
         var preview = previewVocabulary(file);
         assertThat(preview.batch().invalidCount()).isEqualTo(2);
 
         var updated = importService.updateVocabularyPreviewItems(preview.batch().id(), java.util.List.of(
                 new ContentImportService.VocabularyPreviewItemUpdate(preview.items().get(0).id(),
-                        Map.of("word", "abandon", "meaning", "từ bỏ", "setName", "Test Vocabulary")),
+                        Map.of("word", firstWord, "meaning", "từ bỏ", "setName", "Test Vocabulary")),
                 new ContentImportService.VocabularyPreviewItemUpdate(preview.items().get(1).id(),
-                        Map.of("word", "acceptance", "meaning", "sự chấp nhận", "setName", "Test Vocabulary"))));
+                        Map.of("word", secondWord, "meaning", "sự chấp nhận", "setName", "Test Vocabulary"))));
 
         assertThat(updated.batch().validCount()).isEqualTo(2);
         assertThat(updated.batch().invalidCount()).isZero();

@@ -15,13 +15,17 @@ import {
 import {
   addQuestionVocabularyLink,
   bulkApproveQuestions,
-  bulkRejectQuestions,
+  bulkUnapproveQuestions,
   createQuestionNewVersion,
+  decideQuestionVocabularyLink,
   getQuestionDetailV2,
+  getQuestionLinksV2,
   removeQuestionVocabularyLink,
   updateBankQuestion,
+  type AdminQuestionRowDto,
   type QuestionDetailDto,
   type QuestionOptionDto,
+  type QuestionSourceLinkDto,
 } from "@/lib/api/question-bank-admin";
 import {
   listAdminVocabWords,
@@ -34,6 +38,8 @@ import {
   getOriginDisplayLabel,
   getSourceStatusBadgeMeta,
   isQuestionLockConflictError,
+  compareQuestionSourceValues,
+  parseQuestionSourceMetadata,
 } from "@/lib/question-bank-admin-helpers";
 
 interface QuestionBankDetailDrawerProps {
@@ -44,6 +50,97 @@ interface QuestionBankDetailDrawerProps {
   onChanged: () => void;
 }
 
+function displaySourceValue(value: unknown): string {
+  if (value == null) return "—";
+  if (typeof value === "string") return value || "—";
+  try {
+    return JSON.stringify(value, null, 2) ?? "—";
+  } catch {
+    return String(value);
+  }
+}
+
+function comparisonLabel(status: ReturnType<typeof compareQuestionSourceValues>, field: string): string {
+  if (status === "MATCH") return "Khớp snapshot import";
+  if (status === "FORMAT_ONLY") return "Khác dấu câu/định dạng — cần rà soát";
+  if (status === "CONTENT_MISMATCH") return field === "correctAnswer" ? "Sai đáp án" : "Sai nội dung";
+  return "Không thể xác minh";
+}
+
+const SourceComparisonPanel: React.FC<{
+  source: QuestionSourceLinkDto;
+  question: AdminQuestionRowDto;
+}> = ({ source, question }) => {
+  const metadata = parseQuestionSourceMetadata(source.sourceMetadata);
+  const rawSnapshot = metadata?.originalSnapshot;
+  const snapshot = rawSnapshot && typeof rawSnapshot === "object" && !Array.isArray(rawSnapshot)
+    ? rawSnapshot as Record<string, unknown>
+    : null;
+  const currentOptions = Object.fromEntries(question.options.map((option) => [option.id, option.text]));
+  const fields: Array<{ key: string; label: string; original?: unknown; current?: unknown }> = [
+    { key: "questionText", label: "Nội dung câu hỏi", original: snapshot?.questionText, current: question.questionText },
+    { key: "options", label: "Các phương án", original: snapshot?.options, current: currentOptions },
+    { key: "correctAnswer", label: "Đáp án đúng", original: snapshot?.correctAnswer, current: question.correctAnswer },
+    { key: "explanation", label: "Giải thích", original: snapshot?.explanation, current: question.explanation },
+    { key: "translation", label: "Bản dịch", original: snapshot?.translation, current: question.questionTranslation || question.translation },
+    { key: "transcript", label: "Transcript", original: snapshot?.transcript, current: question.transcript },
+    { key: "passage", label: "Đoạn văn", original: snapshot?.passage, current: question.passage },
+    { key: "audioFile", label: "Audio", original: snapshot?.audioFile ?? snapshot?.audioUrl, current: question.audioUrl },
+    { key: "imageFile", label: "Hình ảnh", original: snapshot?.imageFile ?? snapshot?.imageUrl, current: question.imageUrl },
+  ];
+
+  return (
+    <div className="mt-2 space-y-2 rounded-lg bg-slate-50 p-2.5">
+      <div className="text-[11px] text-slate-600">
+        <p><strong>Tài liệu:</strong> {String(metadata?.sourceDocumentTitle || metadata?.sourceDocumentName || "Chưa ghi nhận")}</p>
+        <p><strong>Phiên bản:</strong> {String(metadata?.sourceDocumentVersion || "Không ghi nhận")} ·{" "}
+          <strong>Part:</strong> {String(metadata?.sourcePart || question.part)} ·{" "}
+          <strong>Câu:</strong> {String(metadata?.sourceQuestionNumber || source.sourceQuestionKey)} ·{" "}
+          <strong>Trang/vị trí:</strong> {String(metadata?.sourcePage || metadata?.sourceLocation || "Không ghi nhận")}
+        </p>
+      </div>
+      {!snapshot ? (
+        <p className="text-[11px] text-amber-800">
+          Không có snapshot nội dung gốc cho nguồn này; chưa thể đối chiếu độc lập với tài liệu gốc.
+        </p>
+      ) : (
+        <>
+          <p className="text-[11px] font-semibold text-amber-800">
+            Snapshot chỉ ghi lại dữ liệu lúc import, không phải xác nhận đã đối chiếu với tài liệu gốc.
+            Dấu câu khác biệt vẫn cần kiểm tra ngữ nghĩa.
+          </p>
+          <div className="space-y-2">
+            {fields.map((field) => {
+              const status = compareQuestionSourceValues(field.original, field.current);
+              const isMedia = field.key === "audioFile" || field.key === "imageFile";
+              return (
+                <div key={field.key} className="rounded border border-slate-200 bg-white p-2">
+                  <div className="mb-1 flex flex-wrap items-center justify-between gap-2 text-[10px]">
+                    <strong>{field.label}</strong>
+                    <span className={status === "CONTENT_MISMATCH" ? "text-rose-700" : status === "FORMAT_ONLY" || status === "UNVERIFIABLE" ? "text-amber-700" : "text-emerald-700"}>
+                      {isMedia ? "Liên kết hiện tại — chưa xác minh tệp" : comparisonLabel(status, field.key)}
+                    </span>
+                  </div>
+                  <div className="grid gap-2 md:grid-cols-2">
+                    <div className="min-w-0">
+                      <p className="text-[10px] font-semibold text-slate-500">Nguồn lúc import</p>
+                      <pre className="whitespace-pre-wrap break-words text-[11px] text-slate-700">{displaySourceValue(field.original)}</pre>
+                    </div>
+                    <div className="min-w-0">
+                      <p className="text-[10px] font-semibold text-slate-500">Question Bank hiện tại</p>
+                      <pre className="whitespace-pre-wrap break-words text-[11px] text-slate-700">{displaySourceValue(field.current)}</pre>
+                    </div>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </>
+      )}
+    </div>
+  );
+};
+
 export const QuestionBankDetailDrawer: React.FC<QuestionBankDetailDrawerProps> = ({
   questionId,
   onClose,
@@ -52,6 +149,7 @@ export const QuestionBankDetailDrawer: React.FC<QuestionBankDetailDrawerProps> =
   onChanged,
 }) => {
   const [detail, setDetail] = useState<QuestionDetailDto | null>(null);
+  const [sourceLinks, setSourceLinks] = useState<QuestionSourceLinkDto[]>([]);
   const [loading, setLoading] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -73,13 +171,30 @@ export const QuestionBankDetailDrawer: React.FC<QuestionBankDetailDrawerProps> =
   const [vocabResults, setVocabResults] = useState<AdminVocabWordDto[]>([]);
   const [vocabSearching, setVocabSearching] = useState(false);
 
+  useEffect(() => {
+    if (!questionId) return;
+    const prevFocus = document.activeElement as HTMLElement | null;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") onClose();
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => {
+      window.removeEventListener("keydown", onKeyDown);
+      prevFocus?.focus?.();
+    };
+  }, [questionId, onClose]);
+
   const loadDetail = useCallback(async (id: string) => {
     try {
       setLoading(true);
       setError(null);
       setLockConflict(false);
-      const res = await getQuestionDetailV2(id);
+      const [res, links] = await Promise.all([
+        getQuestionDetailV2(id),
+        getQuestionLinksV2(id),
+      ]);
       setDetail(res);
+      setSourceLinks(links.sources);
       const q = res.question;
       setQuestionText(q.questionText || "");
       setPassage(q.passage || "");
@@ -102,6 +217,7 @@ export const QuestionBankDetailDrawer: React.FC<QuestionBankDetailDrawerProps> =
       void loadDetail(questionId);
     } else {
       setDetail(null);
+      setSourceLinks([]);
     }
   }, [questionId, loadDetail]);
 
@@ -116,6 +232,7 @@ export const QuestionBankDetailDrawer: React.FC<QuestionBankDetailDrawerProps> =
       await updateBankQuestion(detail.question.id, {
         part: detail.question.part,
         questionText,
+        status: detail.question.status,
         passage: passage.trim() || null,
         audioUrl: audioUrl.trim() || null,
         imageUrl: imageUrl.trim() || null,
@@ -158,9 +275,17 @@ export const QuestionBankDetailDrawer: React.FC<QuestionBankDetailDrawerProps> =
   };
 
   const handleApproveReject = async (approve: boolean, ids: string[]) => {
+    const action = approve ? "duyệt" : "đưa về nháp";
+    if (!window.confirm(
+      `Bạn sắp ${action} ${ids.length} câu hỏi. ` +
+      (approve
+        ? "Câu thiếu nội dung/đáp án/options/media, câu trùng hoặc phiên bản cũ sẽ bị từ chối."
+        : "Câu đang bị khóa không thể chuyển về nháp.") +
+      " Tiếp tục?",
+    )) return;
     try {
       setSaving(true);
-      const res = approve ? await bulkApproveQuestions(ids) : await bulkRejectQuestions(ids);
+      const res = approve ? await bulkApproveQuestions(ids) : await bulkUnapproveQuestions(ids);
       onNotify(
         `${approve ? "Đã duyệt" : "Đã đưa về nháp"}: ${res.successCount} thành công, ${res.skippedCount} bỏ qua, ${res.failedCount} lỗi.`,
       );
@@ -210,19 +335,36 @@ export const QuestionBankDetailDrawer: React.FC<QuestionBankDetailDrawerProps> =
     }
   };
 
+  const handleDecideVocab = async (vocabularyId: string, decision: "confirm" | "reject") => {
+    if (!detail) return;
+    try {
+      await decideQuestionVocabularyLink(detail.question.id, vocabularyId, decision);
+      onNotify(decision === "confirm" ? "Đã xác nhận liên kết từ vựng." : "Đã từ chối liên kết từ vựng.");
+      onChanged();
+      await loadDetail(detail.question.id);
+    } catch (err) {
+      onNotify(normalizeAdminApiError(err).message);
+    }
+  };
+
   const q = detail?.question;
   const approvalMeta = getApprovalBadgeMeta(q?.approvalStatus);
   const sourceMeta = getSourceStatusBadgeMeta(q?.sourceStatus);
 
   return (
-    <div className="fixed inset-0 z-50 flex justify-end bg-slate-900/40 backdrop-blur-[1px]">
+    <div
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="qb-drawer-title"
+      className="fixed inset-0 z-50 flex justify-end bg-slate-900/40 backdrop-blur-[1px]"
+    >
       <div className="h-full w-full max-w-3xl overflow-y-auto bg-white shadow-2xl border-l border-slate-200 p-6 pb-24 space-y-5">
         <div className="flex items-start justify-between gap-3 border-b border-slate-200 pb-4">
           <div>
             <p className="text-xs font-mono text-slate-500">
               #{questionId} {q?.code ? `· ${q.code}` : ""}
             </p>
-            <h2 className="text-lg font-bold text-slate-900 mt-0.5">
+            <h2 id="qb-drawer-title" className="text-lg font-bold text-slate-900 mt-0.5">
               Chi tiết câu hỏi {q ? `(${q.part})` : ""}
             </h2>
           </div>
@@ -440,6 +582,22 @@ export const QuestionBankDetailDrawer: React.FC<QuestionBankDetailDrawerProps> =
                   <span className="font-mono">{q.sourceItemKey || "N/A"}</span>)
                 </p>
                 <div className="space-y-1">
+                  <p className="font-semibold text-slate-700">Các nguồn gắn với câu ({sourceLinks.length})</p>
+                  {sourceLinks.length === 0 ? (
+                    <p className="text-slate-500">Không có bản ghi nguồn mở rộng.</p>
+                  ) : sourceLinks.map((source) => (
+                    <div key={`${source.sourceType}:${source.sourceId}:${source.sourceQuestionKey}`}
+                      className="rounded-lg border border-slate-200 px-2.5 py-1.5">
+                      <p className="font-mono break-all">{source.sourceType} · {source.sourceId}</p>
+                      <p className="text-slate-500">
+                        {source.origin} / {source.sourceQuestionKey} · {source.sourceStatus}
+                      </p>
+                      <p className="text-[10px] text-slate-400">Đồng bộ: {source.syncedAt}</p>
+                      <SourceComparisonPanel source={source} question={q} />
+                    </div>
+                  ))}
+                </div>
+                <div className="space-y-1">
                   {detail.versionChain.map((v) => (
                     <button
                       key={v.id}
@@ -581,14 +739,32 @@ export const QuestionBankDetailDrawer: React.FC<QuestionBankDetailDrawerProps> =
                         </div>
                         {vl.meaning && <p className="text-slate-600">{vl.meaning}</p>}
                       </div>
-                      <button
-                        type="button"
-                        onClick={() => void handleRemoveVocab(vl.vocabularyId)}
-                        className="p-1.5 rounded-lg text-rose-600 hover:bg-rose-50 cursor-pointer"
-                        title="Gỡ liên kết (sẽ không tự hồi sinh)"
-                      >
-                        <Trash2 className="w-4 h-4" />
-                      </button>
+                      <div className="flex items-center gap-1">
+                        {!vl.confirmedByAdmin && (
+                          <>
+                            <button type="button"
+                              onClick={() => void handleDecideVocab(vl.vocabularyId, "confirm")}
+                              className="p-1.5 rounded-lg text-emerald-700 hover:bg-emerald-50 cursor-pointer"
+                              title="Xác nhận liên kết từ vựng">
+                              <CheckCircle2 className="w-4 h-4" />
+                            </button>
+                            <button type="button"
+                              onClick={() => void handleDecideVocab(vl.vocabularyId, "reject")}
+                              className="p-1.5 rounded-lg text-amber-700 hover:bg-amber-50 cursor-pointer"
+                              title="Từ chối liên kết từ vựng">
+                              <X className="w-4 h-4" />
+                            </button>
+                          </>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => void handleRemoveVocab(vl.vocabularyId)}
+                          className="p-1.5 rounded-lg text-rose-600 hover:bg-rose-50 cursor-pointer"
+                          title="Gỡ liên kết (sẽ không tự hồi sinh)"
+                        >
+                          <Trash2 className="w-4 h-4" />
+                        </button>
+                      </div>
                     </div>
                   ))}
                 </div>

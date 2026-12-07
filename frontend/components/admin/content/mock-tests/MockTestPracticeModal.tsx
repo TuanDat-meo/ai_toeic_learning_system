@@ -17,6 +17,7 @@ import {
   extractYearAndTestFromText,
   normalizeMockMediaUrl,
 } from "@/lib/mockTestImportParser";
+import { resolveQuestionMediaUrl } from "@/lib/mediaUrl";
 import {
   ArrowLeft,
   Languages,
@@ -1071,12 +1072,12 @@ export const MockTestPracticeModal: React.FC<MockTestPracticeModalProps> = ({
                 {currentQ && currentQ.imageUrl && (
                   <div className="bg-white rounded-2xl border border-slate-200/90 p-4 shadow-xs flex items-center justify-center overflow-hidden">
                     <img
-                      src={
+                      src={resolveQuestionMediaUrl(
                         normalizeMockMediaUrl(
                           currentQ.imageUrl,
                           extractYearAndTestFromText(test.volId, test.title)
                         ) || currentQ.imageUrl
-                      }
+                      )}
                       alt="Question stimulus"
                       className="max-h-[380px] w-auto max-w-full rounded-xl object-contain"
                     />
@@ -1086,12 +1087,12 @@ export const MockTestPracticeModal: React.FC<MockTestPracticeModalProps> = ({
                 {/* Âm thanh bài nghe */}
                 {currentQ && currentQ.audioUrl && (
                   <AudioWaveformPlayer
-                    audioUrl={
+                    audioUrl={resolveQuestionMediaUrl(
                       normalizeMockMediaUrl(
                         currentQ.audioUrl,
                         extractYearAndTestFromText(test.volId, test.title)
                       ) || currentQ.audioUrl
-                    }
+                    )}
                     isPlaying={isPlayingAudio}
                     onPlayPauseChange={(playing) => setIsPlayingAudio(playing)}
                     showSpeedControl={true}

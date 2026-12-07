@@ -131,8 +131,15 @@ export function deleteMockTest(testId: number): Promise<void> {
   return writeAuthRequest<void>('DELETE', `/api/admin/mock-tests/${testId}`);
 }
 
-export async function fetchMockTestQuestions(testId: number): Promise<PracticeQuestion[]> {
-  const list = await apiRequest<PracticeQuestion[]>(`/api/mock-tests/${testId}/questions`);
+export type MockTestAccessMode = "EXAM" | "PRACTICE";
+
+export async function fetchMockTestQuestions(
+  testId: number,
+  mode: MockTestAccessMode = "PRACTICE"
+): Promise<PracticeQuestion[]> {
+  const list = await apiRequest<PracticeQuestion[]>(
+    `/api/mock-tests/${testId}/questions?mode=${mode}`
+  );
   return (Array.isArray(list) ? list : []).map((question) =>
     enrichPracticeQuestion({
       ...question,

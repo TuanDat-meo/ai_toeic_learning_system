@@ -33,10 +33,12 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.test.context.ActiveProfiles;
 import org.springframework.web.context.WebApplicationContext;
 import org.springframework.web.server.ResponseStatusException;
 
 @SpringBootTest
+@ActiveProfiles("test")
 @Transactional
 class QuestionBankFoundationIntegrationTest {
 
@@ -119,8 +121,9 @@ class QuestionBankFoundationIntegrationTest {
     }
 
     @Test
-    void lockedQuestionRejectsCoreEditWith409AllowsMetadataAndNewVersionPreservesOldTest() throws Exception {
+    void lockedQuestionCoreEditCreatesNewVersionAndPreservesOldTest() throws Exception {
         QuestionBankQuestion created = questionBankService.createQuestion(baseRequest("Core question v1", "A", "Exp v1"));
+        created = questionBankService.approveQuestion(Long.parseLong(created.id()), adminId);
         long oldId = Long.parseLong(created.id());
         assertThat(created.approvalStatus()).isEqualTo("APPROVED");
         assertThat(created.origin()).isEqualTo("MANUAL");
@@ -136,9 +139,16 @@ class QuestionBankFoundationIntegrationTest {
 
         assertThat(questionBankService.isQuestionLocked(oldId)).isTrue();
 
-        assertThatThrownBy(() -> questionBankService.updateQuestion(oldId, baseRequest("Mutated core", "B", "Exp v1")))
-                .isInstanceOf(ResponseStatusException.class)
-                .satisfies(ex -> assertThat(((ResponseStatusException) ex).getStatusCode()).isEqualTo(HttpStatus.CONFLICT));
+        QuestionBankQuestion editedVersion = questionBankService.updateQuestion(
+                oldId, baseRequest("Mutated core", "B", "Exp v2"), adminId);
+        long editedVersionId = Long.parseLong(editedVersion.id());
+        assertThat(editedVersionId).isNotEqualTo(oldId);
+        assertThat(editedVersion.version()).isEqualTo(2);
+        assertThat(editedVersion.parentQuestionId()).isEqualTo(String.valueOf(oldId));
+        assertThat(editedVersion.isCurrent()).isTrue();
+        assertThat(editedVersion.questionText()).isEqualTo("Mutated core");
+        assertThat(jdbc.queryForObject(
+                "SELECT is_current FROM toeic_question_bank WHERE id = ?", Boolean.class, oldId)).isFalse();
 
         // Metadata-only update succeeds even when locked
         QuestionBankQuestion metaUpdated = questionBankService.updateQuestion(
@@ -146,17 +156,17 @@ class QuestionBankFoundationIntegrationTest {
         assertThat(metaUpdated.explanation()).isEqualTo("Updated metadata explanation");
 
         // Create new version via endpoint
-        String body = objectMapper.writeValueAsString(baseRequest("Core question v2", "B", "Exp v2"));
-        mockMvc.perform(post("/api/admin/question-bank/questions/" + oldId + "/new-version")
+        String body = objectMapper.writeValueAsString(baseRequest("Core question v3", "C", "Exp v3"));
+        mockMvc.perform(post("/api/admin/question-bank/questions/" + editedVersionId + "/new-version")
                         .with(user(adminEmail).roles("ADMIN"))
                         .with(csrf())
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(body))
                 .andExpect(status().isCreated())
-                .andExpect(jsonPath("$.version").value(2))
-                .andExpect(jsonPath("$.parentQuestionId").value(oldId))
+                .andExpect(jsonPath("$.version").value(3))
+                .andExpect(jsonPath("$.parentQuestionId").value(editedVersionId))
                 .andExpect(jsonPath("$.isCurrent").value(true))
-                .andExpect(jsonPath("$.code").value(created.code() + "~v2"));
+                .andExpect(jsonPath("$.code").value(created.code() + "~v3"));
 
         Boolean oldIsCurrent = jdbc.queryForObject(
                 "SELECT is_current FROM toeic_question_bank WHERE id = ?", Boolean.class, oldId);
@@ -204,7 +214,7 @@ class QuestionBankFoundationIntegrationTest {
         Map<String, Object> part5Row = bankRows1.stream()
                 .filter(r -> "PART_5".equals(r.get("part"))).findFirst().orElseThrow();
         assertThat(part5Row.get("stimulus_id")).isNull();
-        assertThat(part5Row.get("approval_status")).isEqualTo("APPROVED");
+        assertThat(part5Row.get("approval_status")).isEqualTo("DRAFT");
         long part5OldId = ((Number) part5Row.get("id")).longValue();
 
         // Mark Part 5 question as edited_by_admin = true, then re-import with overwriteExisting=true
@@ -246,7 +256,7 @@ class QuestionBankFoundationIntegrationTest {
         var rejectRes = questionBankService.bulkReject(List.of(id, 99999999L), adminId);
         assertThat(rejectRes.successCount()).isEqualTo(1);
         assertThat(rejectRes.failedCount()).isEqualTo(1);
-        assertThat(questionBankService.getQuestion(id).approvalStatus()).isEqualTo("DRAFT");
+        assertThat(questionBankService.getQuestion(id).approvalStatus()).isEqualTo("REJECTED");
 
         var approveRes = questionBankService.bulkApprove(List.of(id), adminId);
         assertThat(approveRes.successCount()).isEqualTo(1);

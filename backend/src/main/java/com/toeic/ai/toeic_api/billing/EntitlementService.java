@@ -33,6 +33,11 @@ public class EntitlementService {
     }
 
     @Transactional(readOnly = true)
+    public void assertEntitled(UUID userId, String featureKey) {
+        resolve(userId, featureKey, false);
+    }
+
+    @Transactional(readOnly = true)
     public void assertCanUse(UUID userId, String featureKey) {
         ActiveEntitlement entitlement = resolve(userId, featureKey, false);
         if (entitlement.usageFeatureKey() != null && entitlement.featureLimit() != null) {
@@ -85,6 +90,11 @@ public class EntitlementService {
             if (entitlement.usageFeatureKey() == null
                     || !includedUsageKeys.add(entitlement.usageFeatureKey())) continue;
 
+            if (entitlement.featureLimit() == null && entitlement.period() == null) {
+                usage.add(new FeatureQuotaUsage(entitlement.usageFeatureKey(), feature.name(),
+                        0L, null, null, null));
+                continue;
+            }
             Period currentPeriod = period(entitlement);
             usage.add(new FeatureQuotaUsage(entitlement.usageFeatureKey(), feature.name(),
                     currentUsage(entitlement.subscriptionId(), entitlement.usageFeatureKey(), currentPeriod.start()),
@@ -105,7 +115,10 @@ public class EntitlementService {
     @Transactional
     public long consumeUse(UUID userId, String featureKey, UUID operationId) {
         ActiveEntitlement entitlement = resolve(userId, featureKey, true);
-        if (entitlement.usageFeatureKey() == null) return 0;
+        if (entitlement.usageFeatureKey() == null
+                || (entitlement.featureLimit() == null && entitlement.period() == null)) {
+            return 0;
+        }
         Period period = period(entitlement);
         int newOperation = jdbc.update("""
                 INSERT INTO feature_usage_operations(user_subscription_id,feature_key,operation_id,period_start)
@@ -182,7 +195,8 @@ public class EntitlementService {
             }
         }
 
-        if (usageFeature != null && (planEntitlement.period() == null || planEntitlement.unit() == null)) {
+        if (usageFeature != null && planEntitlement.limit() != null
+                && (planEntitlement.period() == null || planEntitlement.unit() == null)) {
             throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Hạn mức của tính năng chưa được cấu hình đầy đủ.");
         }
         return new ActiveEntitlement(subscription.subscriptionId(), subscription.entitlements(),

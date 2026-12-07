@@ -3,6 +3,7 @@ package com.toeic.ai.toeic_api.questionbank;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.context.event.EventListener;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.event.TransactionPhase;
 import org.springframework.transaction.event.TransactionalEventListener;
@@ -46,5 +47,13 @@ public class QuestionBankAggregationEventListener {
                         event.sourceType(), event.sourceId(), ex.getMessage(), ex);
             }
         }
+    }
+
+    @EventListener
+    public void onQuestionSourceChanged(QuestionSourceChangedEvent event) {
+        QuestionBankAggregationService.SyncOutcome outcome = aggregationService.sync(
+                event.sourceType(), event.sourceId(), event.sourceTitle(), event.questions(),
+                event.overrideEdited());
+        event.complete(outcome);
     }
 }

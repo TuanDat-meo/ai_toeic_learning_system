@@ -1,15 +1,17 @@
 "use client";
 
 import React from "react";
-import { Plus, Bookmark, Pencil, Trash2, Languages, FileText, Headphones, ChevronRight } from "lucide-react";
+import { Plus, Bookmark, Pencil, Trash2, Languages, FileText, Headphones, ChevronRight, AlertCircle } from "lucide-react";
 import { DictationCardData, formatListeningSourceLabel } from "@/app/admin/content/listening/types";
+import { normalizeCleanMediaUrl, isSyntacticallyValidMediaUrl } from "@/lib/api/listening";
 
 interface ListeningDictationTabProps {
   selectedYear: string;
   setSelectedYear: (year: string) => void;
   availableSources?: string[];
-  statusFilter?: "ALL" | "PUBLISHED" | "DRAFT";
-  setStatusFilter?: (status: "ALL" | "PUBLISHED" | "DRAFT") => void;
+  statusFilter?: "ALL" | "PUBLISHED" | "DRAFT" | "MISSING_AUDIO";
+  setStatusFilter?: (status: "ALL" | "PUBLISHED" | "DRAFT" | "MISSING_AUDIO") => void;
+  brokenAudioUrlSet?: Set<string>;
   flaggedReviewIds: number[];
   testsGrouped: { [testNum: number]: DictationCardData[] };
   handleOpenAddDictation: () => void;
@@ -24,6 +26,7 @@ interface ListeningDictationTabProps {
 
 function AdminDictationCardItem({
   card,
+  brokenAudioUrlSet,
   handleOpenEditDictation,
   handleToggleDictationStatus,
   setDeleteDictationConfirm,
@@ -32,6 +35,7 @@ function AdminDictationCardItem({
   handleOpenDictationPractice,
 }: {
   card: DictationCardData;
+  brokenAudioUrlSet?: Set<string>;
   handleOpenEditDictation: (card: DictationCardData, e?: React.MouseEvent) => void;
   handleToggleDictationStatus?: (card: DictationCardData, e?: React.MouseEvent) => void;
   setDeleteDictationConfirm: (card: DictationCardData | null) => void;
@@ -40,16 +44,35 @@ function AdminDictationCardItem({
   handleOpenDictationPractice: (card: DictationCardData) => void;
 }) {
   const isDraft = card.contentStatus === "DRAFT";
+  const qList = Array.isArray(card.questions) ? card.questions : [];
+  const totalQ = qList.length || card.totalQuestions || 0;
+  const brokenAudioCount = qList.filter((q) => {
+    const clean = normalizeCleanMediaUrl(q.audioUrl);
+    if (!clean) return false;
+    return !isSyntacticallyValidMediaUrl(clean) || Boolean(brokenAudioUrlSet?.has(clean));
+  }).length;
+  const emptyAudioCount =
+    qList.length > 0
+      ? qList.filter((q) => !q.audioUrl?.trim()).length
+      : totalQ > 0
+      ? totalQ
+      : 0;
+  const missingAudioCount = brokenAudioCount + emptyAudioCount;
+  const hasMissingAudio = missingAudioCount > 0;
 
   return (
     <div
       className={`bg-white rounded-2xl border p-5 shadow-xs hover:shadow-md transition-all flex flex-col justify-between ${
-        isDraft ? "border-amber-300/90 bg-amber-50/15" : "border-slate-200/90 hover:border-blue-200"
+        hasMissingAudio
+          ? "border-rose-300/90 bg-rose-50/15"
+          : isDraft
+          ? "border-amber-300/90 bg-amber-50/15"
+          : "border-slate-200/90 hover:border-blue-200"
       }`}
     >
       <div>
-        <div className="flex items-center justify-between mb-3">
-          <div className="flex items-center gap-1.5">
+        <div className="flex items-center justify-between gap-2 mb-3">
+          <div className="flex items-center flex-wrap gap-1.5">
             <span className="px-3 py-1 rounded-full bg-blue-50 border border-blue-100 text-blue-700 text-xs font-bold">
               {card.part}
             </span>
@@ -65,6 +88,21 @@ function AdminDictationCardItem({
             >
               {isDraft ? "🟡 Bản nháp" : "🟢 Đã xuất bản"}
             </button>
+            {hasMissingAudio && (
+              <button
+                type="button"
+                onClick={(e) => handleOpenEditDictation(card, e)}
+                title="Bấm để mở bài và kiểm tra hoặc bổ sung file Audio"
+                className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-rose-100 text-rose-700 border border-rose-300 hover:bg-rose-200 transition cursor-pointer"
+              >
+                <AlertCircle className="w-3 h-3 shrink-0" />
+                <span>
+                  {brokenAudioCount > 0
+                    ? `Không thấy file (${missingAudioCount}/${totalQ})`
+                    : `Thiếu Audio (${missingAudioCount}/${totalQ})`}
+                </span>
+              </button>
+            )}
           </div>
 
           <div className="flex items-center gap-1.5 text-slate-400">
@@ -144,6 +182,22 @@ function AdminDictationCardItem({
             <span className="font-medium">Nguồn / Bộ đề:</span>
             <span className="font-mono text-slate-800 font-semibold">{formatListeningSourceLabel(card.year)}</span>
           </div>
+          <div className="flex justify-between items-center text-slate-600">
+            <span className="font-medium">Tệp âm thanh (Audio):</span>
+            {brokenAudioCount > 0 ? (
+              <span className="text-rose-700 font-bold">
+                ❌ Không tìm thấy file ({brokenAudioCount}/{totalQ} câu)
+              </span>
+            ) : hasMissingAudio ? (
+              <span className="text-amber-700 font-bold">
+                ⚠️ Chưa điền {missingAudioCount}/{totalQ} câu
+              </span>
+            ) : (
+              <span className="text-emerald-700 font-semibold">
+                ✅ Đủ {totalQ}/{totalQ} câu
+              </span>
+            )}
+          </div>
         </div>
       </div>
 
@@ -177,6 +231,7 @@ export const ListeningDictationTab: React.FC<ListeningDictationTabProps> = ({
   availableSources = ["2024", "2023", "2022"],
   statusFilter = "ALL",
   setStatusFilter,
+  brokenAudioUrlSet,
   flaggedReviewIds,
   testsGrouped,
   handleOpenAddDictation,
@@ -226,6 +281,7 @@ export const ListeningDictationTab: React.FC<ListeningDictationTabProps> = ({
                 { id: "ALL", label: "Tất cả" },
                 { id: "PUBLISHED", label: "🟢 Đã xuất bản" },
                 { id: "DRAFT", label: "🟡 Bản nháp" },
+                { id: "MISSING_AUDIO", label: "⚠️ Thiếu Audio" },
               ] as const).map((st) => (
                 <button
                   key={st.id}
@@ -288,6 +344,7 @@ export const ListeningDictationTab: React.FC<ListeningDictationTabProps> = ({
                 <AdminDictationCardItem
                   key={card.id}
                   card={card}
+                  brokenAudioUrlSet={brokenAudioUrlSet}
                   handleOpenEditDictation={handleOpenEditDictation}
                   handleToggleDictationStatus={handleToggleDictationStatus}
                   setDeleteDictationConfirm={setDeleteDictationConfirm}

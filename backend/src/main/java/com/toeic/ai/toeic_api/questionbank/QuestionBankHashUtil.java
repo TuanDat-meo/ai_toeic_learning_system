@@ -6,6 +6,8 @@ import java.security.NoSuchAlgorithmException;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.ArrayList;
+import java.util.Collections;
 
 /**
  * Single normalization and SHA-256 hashing utility for question bank deduplication and stimulus grouping.
@@ -30,11 +32,25 @@ public final class QuestionBankHashUtil {
         sb.append("passage=").append(normalizeText(passage)).append('|');
         sb.append("transcript=").append(normalizeText(transcript)).append('|');
         sb.append("q=").append(normalizeText(questionText)).append('|');
-        for (String key : List.of("A", "B", "C", "D")) {
-            String optVal = options == null ? "" : options.getOrDefault(key, options.getOrDefault(key.toLowerCase(Locale.ROOT), ""));
-            sb.append(key).append('=').append(normalizeText(optVal)).append('|');
+        List<String> optionValues = new ArrayList<>();
+        if (options != null) {
+            for (String key : List.of("A", "B", "C", "D")) {
+                String optVal = options.getOrDefault(key,
+                        options.getOrDefault(key.toLowerCase(Locale.ROOT), ""));
+                if (!optVal.isBlank()) optionValues.add(normalizeText(optVal));
+            }
         }
-        sb.append("ans=").append(normalizeText(correctAnswer).toUpperCase(Locale.ROOT)).append('|');
+        Collections.sort(optionValues);
+        for (String value : optionValues) sb.append("option=").append(value).append('|');
+        String answerKey = normalizeText(correctAnswer).toUpperCase(Locale.ROOT);
+        String answerContent = "";
+        if (options != null) {
+            answerContent = options.getOrDefault(answerKey,
+                    options.getOrDefault(answerKey.toLowerCase(Locale.ROOT), answerKey));
+        } else {
+            answerContent = answerKey;
+        }
+        sb.append("ans=").append(normalizeText(answerContent)).append('|');
         if (isListeningPart(normPart)) {
             sb.append("audio=").append(extractMediaIdentity(audioUrl)).append('|');
             sb.append("image=").append(extractMediaIdentity(imageUrl));
@@ -71,7 +87,7 @@ public final class QuestionBankHashUtil {
         if (url == null || url.isBlank()) {
             return "";
         }
-        String cleaned = url.trim();
+        String cleaned = url.trim().replace('\\', '/');
         int queryIdx = cleaned.indexOf('?');
         if (queryIdx >= 0) {
             cleaned = cleaned.substring(0, queryIdx);
@@ -80,9 +96,23 @@ public final class QuestionBankHashUtil {
         if (hashIdx >= 0) {
             cleaned = cleaned.substring(0, hashIdx);
         }
-        int slashIdx = Math.max(cleaned.lastIndexOf('/'), cleaned.lastIndexOf('\\'));
-        String tail = slashIdx >= 0 ? cleaned.substring(slashIdx + 1) : cleaned;
-        return tail.trim().toLowerCase(Locale.ROOT);
+        // Strip scheme + host (e.g. https://cdn.example.com/...)
+        int schemeIdx = cleaned.indexOf("://");
+        if (schemeIdx >= 0) {
+            int pathStart = cleaned.indexOf('/', schemeIdx + 3);
+            cleaned = pathStart >= 0 ? cleaned.substring(pathStart) : "";
+        }
+        cleaned = cleaned.toLowerCase(Locale.ROOT).replaceAll("/+", "/");
+        while (cleaned.startsWith("/")) {
+            cleaned = cleaned.substring(1);
+        }
+        for (String prefix : List.of("toeic-media/", "api/media-assets/", "api/question-media/", "api/media/")) {
+            if (cleaned.startsWith(prefix)) {
+                cleaned = cleaned.substring(prefix.length());
+                break;
+            }
+        }
+        return cleaned.trim();
     }
 
     private static boolean isListeningPart(String normPart) {

@@ -33,6 +33,9 @@ public class VocabularyController {
     @Autowired(required = false)
     private AuditLogService auditLogService;
 
+    @Autowired(required = false)
+    private com.toeic.ai.toeic_api.billing.ContentEntitlementGuard contentEntitlementGuard;
+
     public VocabularyController(VocabularyService vocabularyService, UserAccountService userAccountService) {
         this.vocabularyService = vocabularyService;
         this.userAccountService = userAccountService;
@@ -57,6 +60,9 @@ public class VocabularyController {
     public VocabularyService.VocabularyTestSet getSetDetails(
             @PathVariable String setId,
             Authentication authentication) {
+        if (contentEntitlementGuard != null) {
+            contentEntitlementGuard.check(authentication, "VOCABULARY");
+        }
         UUID userId = extractUserId(authentication);
         return vocabularyService.getSetDetails(setId, userId);
     }
@@ -76,6 +82,9 @@ public class VocabularyController {
             @PathVariable String wordId,
             @RequestParam String status,
             Authentication authentication) {
+        if (contentEntitlementGuard != null) {
+            contentEntitlementGuard.check(authentication, "VOCABULARY");
+        }
         UUID userId = extractUserId(authentication);
         if (userId != null) {
             vocabularyService.updateWordStatus(wordId, status, userId);
@@ -116,6 +125,9 @@ public class VocabularyController {
     public VocabularyService.VocabularyAnswerResult recordAnswer(
             @RequestBody VocabularyService.RecordVocabularyAnswerRequest request,
             Authentication authentication) {
+        if (contentEntitlementGuard != null) {
+            contentEntitlementGuard.check(authentication, "VOCABULARY");
+        }
         UUID userId = extractUserId(authentication);
         if (userId == null) {
             throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Phiên đăng nhập không hợp lệ.");
@@ -128,6 +140,9 @@ public class VocabularyController {
             @RequestParam(required = false) String setId,
             @RequestParam(defaultValue = "50") int limit,
             Authentication authentication) {
+        if (contentEntitlementGuard != null) {
+            contentEntitlementGuard.check(authentication, "VOCABULARY");
+        }
         UUID userId = extractUserId(authentication);
         if (userId == null) {
             throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Phiên đăng nhập không hợp lệ.");
@@ -140,6 +155,9 @@ public class VocabularyController {
     public VocabularyService.VocabularyGameSession startGameSession(
             @RequestBody VocabularyService.StartVocabularyGameRequest request,
             Authentication authentication) {
+        if (contentEntitlementGuard != null) {
+            contentEntitlementGuard.check(authentication, "VOCABULARY");
+        }
         UUID userId = extractUserId(authentication);
         if (userId == null) {
             throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Phiên đăng nhập không hợp lệ.");
@@ -151,6 +169,9 @@ public class VocabularyController {
     public VocabularyService.VocabularyGameSession getGameSession(
             @PathVariable UUID sessionId,
             Authentication authentication) {
+        if (contentEntitlementGuard != null) {
+            contentEntitlementGuard.check(authentication, "VOCABULARY");
+        }
         UUID userId = extractUserId(authentication);
         if (userId == null) {
             throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Phiên đăng nhập không hợp lệ.");
@@ -162,6 +183,9 @@ public class VocabularyController {
     public VocabularyService.BattleSessionState getBattleSessionState(
             @PathVariable UUID sessionId,
             Authentication authentication) {
+        if (contentEntitlementGuard != null) {
+            contentEntitlementGuard.check(authentication, "VOCABULARY");
+        }
         UUID userId = extractUserId(authentication);
         if (userId == null) {
             throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Phiên đăng nhập không hợp lệ.");
@@ -173,6 +197,9 @@ public class VocabularyController {
     public VocabularyService.VocabularyGameSession completeGameSession(
             @PathVariable UUID sessionId,
             Authentication authentication) {
+        if (contentEntitlementGuard != null) {
+            contentEntitlementGuard.check(authentication, "VOCABULARY");
+        }
         UUID userId = extractUserId(authentication);
         if (userId == null) {
             throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Phiên đăng nhập không hợp lệ.");
@@ -195,6 +222,9 @@ public class VocabularyController {
     public List<VocabularyService.WeakVocabularyWord> getWeakVocabularyWords(
             @RequestParam(defaultValue = "10") int limit,
             Authentication authentication) {
+        if (contentEntitlementGuard != null) {
+            contentEntitlementGuard.check(authentication, "VOCABULARY");
+        }
         UUID userId = extractUserId(authentication);
         if (userId == null) {
             throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Phiên đăng nhập không hợp lệ.");

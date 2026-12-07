@@ -29,11 +29,12 @@ export interface AudioWaveformPlayerProps {
   onAudioEnded?: () => void;
 }
 
-// Mảng 36 chiều cao mẫu sóng âm thanh tự nhiên (tỷ lệ 0 -> 100)
+// Mảng 88 chiều cao mẫu sóng âm thanh tự nhiên trải đều toàn bộ chiều ngang khung phát
 const WAVEFORM_HEIGHTS = [
-  35, 55, 75, 40, 90, 65, 45, 80, 60, 30, 70, 95, 50, 85, 40, 60,
-  75, 90, 35, 65, 80, 45, 70, 55, 30, 85, 60, 40, 95, 50, 75, 85,
-  45, 65, 35, 50
+  32, 54, 76, 42, 88, 64, 46, 82, 58, 30, 72, 94, 50, 84, 38, 62, 78, 90, 36, 66, 80, 44,
+  70, 56, 32, 86, 60, 40, 96, 52, 74, 84, 46, 64, 34, 58, 82, 48, 92, 68, 38, 74, 56, 30,
+  66, 88, 52, 78, 42, 60, 86, 94, 44, 68, 80, 36, 72, 54, 34, 84, 62, 46, 90, 50, 76, 64,
+  38, 82, 58, 42, 92, 66, 48, 78, 54, 32, 70, 86, 52, 74, 40, 62, 80, 48, 68, 56, 42, 34,
 ];
 
 function parseAudioUrlWithClipFragment(rawUrl?: string): {
@@ -550,10 +551,12 @@ export const AudioWaveformPlayer: React.FC<AudioWaveformPlayerProps> = ({
           }
           onAudioEnded?.();
         }}
-        onError={() => {
-          if (!normalizedUrl) return;
-          console.warn("Audio load error:", cleanSrc || normalizedUrl);
-          setErrorMessage("Không thể tải file âm thanh. Kiểm tra tệp media và đường dẫn nguồn của câu hỏi.");
+        onError={(e) => {
+          if (!audioUrl?.trim()) return;
+          console.error("Audio error event:", e);
+          setErrorMessage(
+            `Không tìm thấy hoặc không thể đọc tệp âm thanh tại đường dẫn "${audioUrl.trim().split("#")[0]}".`
+          );
         }}
         className="hidden"
       />
@@ -580,57 +583,25 @@ export const AudioWaveformPlayer: React.FC<AudioWaveformPlayerProps> = ({
         )}
       </div>
 
-      {errorMessage && (
-        <div className="p-2 bg-amber-50 text-amber-800 text-xs rounded-xl border border-amber-200">
-          ⚠️ {errorMessage}
+      {!audioUrl || !audioUrl.trim() ? (
+        <div className="p-2.5 bg-amber-50 text-amber-900 text-xs font-semibold rounded-xl border border-amber-200 flex items-center gap-2">
+          <span>⚠️</span>
+          <span>Câu hỏi này hiện chưa gắn đường dẫn tệp âm thanh (Audio URL).</span>
         </div>
-      )}
-
-      {/* HÀNG ĐIỀU KHIỂN CHÍNH */}
-      <div className="grid w-full grid-cols-[auto_minmax(0,1fr)] items-center gap-x-2 gap-y-2.5">
-        {/* NHÓM NÚT ĐIỀU HƯỚNG: TUA LÙI (-10s) - PLAY/PAUSE - TUA TỚI (+10s) */}
-        <div className="col-start-1 row-start-2 flex items-center gap-1 sm:gap-1.5 shrink-0">
-          {/* Nút tua lùi 10s */}
-          <button
-            type="button"
-            disabled={examMode}
-            onClick={() => handleRewind(3)}
-            className="w-9 h-9 sm:w-10 sm:h-10 rounded-full border border-slate-200 bg-slate-50 hover:bg-blue-50 hover:border-blue-300 text-slate-700 hover:text-blue-600 disabled:opacity-35 disabled:cursor-not-allowed flex flex-col items-center justify-center transition active:scale-95 cursor-pointer shadow-xs group"
-            title={examMode ? "Khóa tua trong chế độ Thi thật" : "Tua lại 3 giây"}
-          >
-            <RotateCcw className="w-3.5 h-3.5 transition-transform group-hover:-rotate-45" />
-            <span className="text-[9px] font-black -mt-0.5 tracking-tight">-10s</span>
-          </button>
-
-          {/* Nút Play / Pause tròn màu xanh lớn */}
-          <button
-            type="button"
-            disabled={isExamAudioLocked}
-            onClick={togglePlay}
-            className="w-11 h-11 sm:w-12 sm:h-12 rounded-full bg-blue-600 hover:bg-blue-700 disabled:bg-slate-400 disabled:cursor-not-allowed text-white flex items-center justify-center transition shadow-md shadow-blue-500/25 active:scale-95 shrink-0 cursor-pointer"
-            title={isExamAudioLocked ? "Đã phát hết lượt nghe trong chế độ Thi thật" : isPlaying ? "Tạm dừng" : "Phát audio"}
-          >
-            {isPlaying ? (
-              <Pause className="w-5 h-5 fill-white" />
-            ) : (
-              <Play className="w-5 h-5 ml-0.5 fill-white" />
-            )}
-          </button>
-
-          {/* Nút tua tới 10s */}
-          <button
-            type="button"
-            disabled={examMode}
-            onClick={() => handleForward(3)}
-            className="w-9 h-9 sm:w-10 sm:h-10 rounded-full border border-slate-200 bg-slate-50 hover:bg-blue-50 hover:border-blue-300 text-slate-700 hover:text-blue-600 disabled:opacity-35 disabled:cursor-not-allowed flex flex-col items-center justify-center transition active:scale-95 cursor-pointer shadow-xs group"
-            title={examMode ? "Khóa tua trong chế độ Thi thật" : "Tua tới 3 giây"}
-          >
-            <RotateCw className="w-3.5 h-3.5 transition-transform group-hover:rotate-45" />
-            <span className="text-[9px] font-black -mt-0.5 tracking-tight">+10s</span>
-          </button>
+      ) : !/^(https?:\/\/|blob:|data:|\/)/i.test(audioUrl.trim()) ? (
+        <div className="p-2.5 bg-rose-50 text-rose-800 text-xs font-semibold rounded-xl border border-rose-300 flex items-center gap-2">
+          <span>❌</span>
+          <span>Không tìm thấy tệp âm thanh tại đường dẫn không hợp lệ: &quot;{audioUrl.trim()}&quot;.</span>
         </div>
+      ) : errorMessage ? (
+        <div className="p-2.5 bg-rose-50 text-rose-800 text-xs font-semibold rounded-xl border border-rose-300">
+          ❌ {errorMessage}
+        </div>
+      ) : null}
 
-        {/* KHUNG PHÁT ÂM THANH / THANH SÓNG KÉO & CLICK ĐỂ TUA (OVERFLOW VISIBLE ĐỂ HIỆN BADGE THỜI GIAN) */}
+      {/* KHỐI SÓNG ÂM TRẢI DÀI 100% KHUNG & HÀNG NÚT ĐIỀU KHIỂN */}
+      <div className="flex w-full flex-col gap-3">
+        {/* HÀNG 1: THANH SÓNG ÂM TOÀN CHIỀU NGANG (100% WIDTH) */}
         <div
           onPointerDown={handlePointerDown}
           onPointerMove={handlePointerMove}
@@ -640,14 +611,17 @@ export const AudioWaveformPlayer: React.FC<AudioWaveformPlayerProps> = ({
           onPointerLeave={() => {
             if (!isDragging) setIsHovering(false);
           }}
-          title="Kéo hoặc nhấn vào bất kỳ vị trí nào để nghe từ đoạn đó"
+          className={`w-full py-1.5 select-none touch-none group ${
+            examMode ? "cursor-default" : "cursor-pointer"
+          }`}
+          title={examMode ? "Chế độ Thi thật: Khóa tua âm thanh" : "Kéo hoặc nhấn vào bất kỳ vị trí nào để nghe từ đoạn đó"}
         >
           {/* TRACK SÓNG ÂM (CÙNG HỆ QUY CHIẾU TỌA ĐỘ CHO CẢ CÁC THANH VÀ THANH DỌC) */}
-          <div ref={trackRef} className="relative w-full h-8 flex items-center min-w-0">
+          <div ref={trackRef} className="relative w-full h-9 flex items-center min-w-0">
             {/* Vạch kẻ chỉ thị vị trí chuột hover (khi chưa kéo) */}
-            {isHovering && !isDragging && duration > 0 && Math.abs(hoverPercent - activePercent) > 2.5 && (
+            {isHovering && !isDragging && !examMode && effectiveDuration > 0 && Math.abs(hoverPercent - activePercent) > 1.5 && (
               <div
-                className="absolute top-0 bottom-0 w-[1.5px] bg-blue-400/60 z-10 pointer-events-none"
+                className="absolute top-0 bottom-0 w-[1.5px] bg-blue-400/70 z-10 pointer-events-none"
                 style={{ left: `${hoverPercent}%` }}
               >
                 <div className="absolute -top-6 left-1/2 -translate-x-1/2 px-1.5 py-0.5 bg-slate-800/90 text-white font-mono text-[9px] font-medium rounded shadow-sm pointer-events-none whitespace-nowrap">
@@ -656,31 +630,30 @@ export const AudioWaveformPlayer: React.FC<AudioWaveformPlayerProps> = ({
               </div>
             )}
 
-            {/* Dãy các thanh sóng âm thanh (Đồng bộ 100% với thanh dọc dài) */}
-            <div className="w-full h-full flex items-center justify-between gap-[1.5px] sm:gap-[2px] pointer-events-none min-w-0">
+            {/* Dãy các thanh sóng âm thanh trải đều hết 100% khung */}
+            <div className="w-full h-full flex items-center justify-between gap-[2px] sm:gap-[3px] pointer-events-none min-w-0">
               {WAVEFORM_HEIGHTS.map((h, i) => {
                 const totalBars = WAVEFORM_HEIGHTS.length;
-                // Vị trí phần trăm (0% -> 100%) của thanh thứ i
                 const barPercent = totalBars > 1 ? (i / (totalBars - 1)) * 100 : 50;
-                // Thanh được tô màu xanh KHI VÀ CHỈ KHI vị trí của nó nằm trước hoặc ngay tại thanh dọc dài!
-                const isPlayed = barPercent <= activePercent + 0.5;
-                const isNearHead = isPlaying && !isDragging && Math.abs(barPercent - activePercent) < (100 / totalBars * 1.5);
+                const isPlayed = barPercent <= activePercent + 0.35;
+                const isNearHead =
+                  isPlaying && !isDragging && Math.abs(barPercent - activePercent) < (100 / totalBars) * 2;
 
-                // Chiều cao pixel từ 6px đến 28px
-                const baseHeightPx = Math.max(6, Math.min(28, Math.round(h * 0.28)));
-                const activeHeightPx = isPlaying && !isDragging && (isPlayed || isNearHead)
-                  ? Math.max(8, Math.min(28, Math.round(((h * ((i % 3) + 1)) % 100) * 0.28)))
-                  : baseHeightPx;
+                const baseHeightPx = Math.max(6, Math.min(32, Math.round(h * 0.32)));
+                const activeHeightPx =
+                  isPlaying && !isDragging && (isPlayed || isNearHead)
+                    ? Math.max(8, Math.min(34, Math.round(((h * ((i % 3) + 1)) % 100) * 0.32)))
+                    : baseHeightPx;
 
                 return (
                   <div
                     key={i}
-                    className={`flex-1 min-w-[1.5px] max-w-[4px] sm:max-w-[5px] rounded-full transition-all duration-150 ${
+                    className={`flex-1 min-w-[1.5px] rounded-full transition-all duration-150 ${
                       isPlayed
                         ? isNearHead
                           ? "bg-blue-600 scale-y-110 shadow-xs ring-1 ring-blue-400"
                           : "bg-blue-600"
-                        : "bg-slate-300 group-hover:bg-slate-400/80"
+                        : "bg-slate-300/90 group-hover:bg-slate-400/80"
                     }`}
                     style={{
                       height: `${activeHeightPx}px`,
@@ -697,25 +670,63 @@ export const AudioWaveformPlayer: React.FC<AudioWaveformPlayerProps> = ({
               } ease-out shadow-xs`}
               style={{ left: `${activePercent}%` }}
             >
-              {/* BADGE HIỂN THỊ THỜI GIAN NGAY TRÊN ĐẦU THANH DỌC DÀI */}
               <div
                 className={`absolute -top-7 left-1/2 -translate-x-1/2 px-2 py-0.5 bg-blue-600 text-white font-mono text-[10px] font-bold rounded-md shadow-md flex items-center justify-center whitespace-nowrap transition-transform duration-100 ${
                   isDragging ? "scale-100 opacity-100" : "scale-95 opacity-0"
                 }`}
               >
                 <span>{formatTime(activeDisplayTime)}</span>
-                {/* Mũi tên nhỏ chỉ thẳng xuống đỉnh thanh dọc */}
                 <div className="absolute -bottom-1 left-1/2 -translate-x-1/2 w-0 h-0 border-x-[3.5px] border-x-transparent border-t-[4px] border-t-blue-600" />
               </div>
 
-              {/* Núm tròn ở giữa thanh dọc giúp dễ quan sát vị trí đầu phát */}
-              <div className="absolute top-1/2 -translate-y-1/2 left-1/2 -translate-x-1/2 w-2.5 h-2.5 rounded-full bg-blue-600 ring-2 ring-white shadow-sm" />
+              <div className="absolute top-1/2 -translate-y-1/2 left-1/2 -translate-x-1/2 w-3 h-3 rounded-full bg-blue-600 ring-2 ring-white shadow-sm" />
             </div>
           </div>
         </div>
 
-        {/* THÔNG TIN THỜI GIAN THỰC & CÁC NÚT TIỆN ÍCH */}
-        <div className="col-start-2 row-start-2 flex min-w-0 flex-wrap items-center justify-end gap-1.5 sm:gap-2">
+        {/* HÀNG 2: NHÓM NÚT ĐIỀU KHIỂN TRÁI & ĐỒNG HỒ / TỐC ĐỘ PHẢI */}
+        <div className="flex w-full flex-wrap items-center justify-between gap-2">
+          {/* NHÓM NÚT ĐIỀU HƯỚNG: TUA LÙI (-10s) - PLAY/PAUSE - TUA TỚI (+10s) */}
+          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+            <button
+              type="button"
+              disabled={examMode}
+              onClick={() => handleRewind(3)}
+              className="w-9 h-9 sm:w-10 sm:h-10 rounded-full border border-slate-200 bg-slate-50 hover:bg-blue-50 hover:border-blue-300 text-slate-700 hover:text-blue-600 disabled:opacity-35 disabled:cursor-not-allowed flex flex-col items-center justify-center transition active:scale-95 cursor-pointer shadow-xs group"
+              title={examMode ? "Khóa tua trong chế độ Thi thật" : "Tua lại 3 giây"}
+            >
+              <RotateCcw className="w-3.5 h-3.5 transition-transform group-hover:-rotate-45" />
+              <span className="text-[9px] font-black -mt-0.5 tracking-tight">-10s</span>
+            </button>
+
+            <button
+              type="button"
+              disabled={isExamAudioLocked}
+              onClick={togglePlay}
+              className="w-11 h-11 sm:w-12 sm:h-12 rounded-full bg-blue-600 hover:bg-blue-700 disabled:bg-slate-400 disabled:cursor-not-allowed text-white flex items-center justify-center transition shadow-md shadow-blue-500/25 active:scale-95 shrink-0 cursor-pointer"
+              title={isExamAudioLocked ? "Đã phát hết lượt nghe trong chế độ Thi thật" : isPlaying ? "Tạm dừng" : "Phát audio"}
+            >
+              {isPlaying ? (
+                <Pause className="w-5 h-5 fill-white" />
+              ) : (
+                <Play className="w-5 h-5 ml-0.5 fill-white" />
+              )}
+            </button>
+
+            <button
+              type="button"
+              disabled={examMode}
+              onClick={() => handleForward(3)}
+              className="w-9 h-9 sm:w-10 sm:h-10 rounded-full border border-slate-200 bg-slate-50 hover:bg-blue-50 hover:border-blue-300 text-slate-700 hover:text-blue-600 disabled:opacity-35 disabled:cursor-not-allowed flex flex-col items-center justify-center transition active:scale-95 cursor-pointer shadow-xs group"
+              title={examMode ? "Khóa tua trong chế độ Thi thật" : "Tua tới 3 giây"}
+            >
+              <RotateCw className="w-3.5 h-3.5 transition-transform group-hover:rotate-45" />
+              <span className="text-[9px] font-black -mt-0.5 tracking-tight">+10s</span>
+            </button>
+          </div>
+
+          {/* THÔNG TIN THỜI GIAN THỰC & CÁC NÚT TIỆN ÍCH */}
+          <div className="flex min-w-0 flex-wrap items-center justify-end gap-1.5 sm:gap-2">
           {/* Badge đồng hồ mm:ss / mm:ss */}
           <span className="font-mono text-[11px] sm:text-xs font-bold text-slate-700 bg-slate-100 px-2 sm:px-2.5 py-1.5 sm:py-2 rounded-xl border border-slate-200/90 whitespace-nowrap">
             {formatTime(effectiveCurrentTime)} / {formatTime(effectiveDuration)}
@@ -759,6 +770,7 @@ export const AudioWaveformPlayer: React.FC<AudioWaveformPlayerProps> = ({
               )}
             </button>
           )}
+          </div>
         </div>
       </div>
     </div>

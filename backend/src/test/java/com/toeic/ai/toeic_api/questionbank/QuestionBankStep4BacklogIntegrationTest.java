@@ -165,12 +165,12 @@ class QuestionBankStep4BacklogIntegrationTest {
                 .andExpect(status().isOk());
 
         Integer activeBankRows = jdbc.queryForObject("""
-                SELECT count(*) FROM toeic_question_bank
+                SELECT count(*) FROM question_bank_sources
                 WHERE source_type = 'LISTENING_DICTATION_CARD' AND source_id = ?
                   AND source_status = 'ACTIVE' AND deleted_at IS NULL
                 """, Integer.class, cardId);
         Integer orphanedBankRows = jdbc.queryForObject("""
-                SELECT count(*) FROM toeic_question_bank
+                SELECT count(*) FROM question_bank_sources
                 WHERE source_type = 'LISTENING_DICTATION_CARD' AND source_id = ?
                   AND source_status = 'ORPHANED' AND deleted_at IS NULL
                 """, Integer.class, cardId);

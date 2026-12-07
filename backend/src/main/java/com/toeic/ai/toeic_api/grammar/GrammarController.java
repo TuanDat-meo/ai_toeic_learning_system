@@ -25,6 +25,9 @@ public class GrammarController {
     private final UserAccountService userAccountService;
     private final GrammarOperationsService operationsService;
 
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.toeic.ai.toeic_api.billing.ContentEntitlementGuard contentEntitlementGuard;
+
     public GrammarController(
             GrammarService grammarService,
             GrammarSuggestionService grammarSuggestionService,
@@ -38,12 +41,18 @@ public class GrammarController {
 
     @GetMapping("/api/grammar/topics")
     public List<GrammarService.GrammarTopic> listTopics(Authentication authentication) {
+        if (contentEntitlementGuard != null) {
+            contentEntitlementGuard.check(authentication, "GRAMMAR");
+        }
         UUID userId = extractUserId(authentication);
         return grammarService.listTopics(userId);
     }
 
     @GetMapping("/api/grammar/topics/{topicId}")
     public GrammarService.GrammarTopic getTopic(@PathVariable String topicId, Authentication authentication) {
+        if (contentEntitlementGuard != null) {
+            contentEntitlementGuard.check(authentication, "GRAMMAR");
+        }
         UUID userId = extractUserId(authentication);
         return grammarService.getTopic(topicId, userId);
     }
@@ -52,6 +61,9 @@ public class GrammarController {
     public Map<String, Object> getResumeIndex(
             @PathVariable String topicId,
             Authentication authentication) {
+        if (contentEntitlementGuard != null) {
+            contentEntitlementGuard.check(authentication, "GRAMMAR");
+        }
         UUID userId = extractUserId(authentication);
         if (userId == null) throw new org.springframework.web.server.ResponseStatusException(HttpStatus.UNAUTHORIZED);
         return grammarService.getResumeIndex(userId, topicId);
@@ -106,6 +118,9 @@ public class GrammarController {
     @PostMapping("/api/grammar/progress")
     @ResponseStatus(HttpStatus.OK)
     public GrammarService.GrammarAttemptResult saveProgress(@RequestBody GrammarService.SaveGrammarAttemptRequest request, Authentication authentication) {
+        if (contentEntitlementGuard != null) {
+            contentEntitlementGuard.check(authentication, "GRAMMAR");
+        }
         UUID userId = extractUserId(authentication);
         if (userId == null) throw new org.springframework.web.server.ResponseStatusException(HttpStatus.UNAUTHORIZED);
         if (request == null) throw new org.springframework.web.server.ResponseStatusException(HttpStatus.BAD_REQUEST, "Thiếu dữ liệu làm bài.");
@@ -296,6 +311,9 @@ public class GrammarController {
 
     @GetMapping("/api/grammar/review/due")
     public List<GrammarOperationsService.ReviewItem> dueReviews(Authentication authentication) {
+        if (contentEntitlementGuard != null) {
+            contentEntitlementGuard.check(authentication, "GRAMMAR");
+        }
         UUID userId = extractUserId(authentication);
         if (userId == null) throw new org.springframework.web.server.ResponseStatusException(HttpStatus.UNAUTHORIZED);
         return operationsService.dueReviews(userId);
@@ -330,6 +348,9 @@ public class GrammarController {
     public Map<String, Object> search(
             @org.springframework.web.bind.annotation.RequestParam String keyword,
             Authentication authentication) {
+        if (contentEntitlementGuard != null) {
+            contentEntitlementGuard.check(authentication, "GRAMMAR");
+        }
         UUID userId = extractUserId(authentication);
         return operationsService.search(userId, keyword);
     }
@@ -434,7 +455,11 @@ public class GrammarController {
     @GetMapping("/api/grammar/ai-explanations")
     public GrammarOperationsService.AiExplanationView getAiExplanation(
             @org.springframework.web.bind.annotation.RequestParam String questionId,
-            @org.springframework.web.bind.annotation.RequestParam String selectedOption) {
+            @org.springframework.web.bind.annotation.RequestParam String selectedOption,
+            Authentication authentication) {
+        if (contentEntitlementGuard != null) {
+            contentEntitlementGuard.check(authentication, "GRAMMAR");
+        }
         return operationsService.getAiExplanation(questionId, selectedOption);
     }
 
@@ -454,6 +479,9 @@ public class GrammarController {
     public GrammarOperationsService.ExamSessionView startExam(
             @RequestBody GrammarOperationsService.ExamStartRequest request,
             Authentication authentication) {
+        if (contentEntitlementGuard != null) {
+            contentEntitlementGuard.check(authentication, "GRAMMAR");
+        }
         UUID userId = extractUserId(authentication);
         if (userId == null) throw new org.springframework.web.server.ResponseStatusException(HttpStatus.UNAUTHORIZED);
         return operationsService.startExam(userId, request);
@@ -463,6 +491,9 @@ public class GrammarController {
     public GrammarOperationsService.ExamSessionView getExam(
             @PathVariable String id,
             Authentication authentication) {
+        if (contentEntitlementGuard != null) {
+            contentEntitlementGuard.check(authentication, "GRAMMAR");
+        }
         UUID userId = extractUserId(authentication);
         if (userId == null) throw new org.springframework.web.server.ResponseStatusException(HttpStatus.UNAUTHORIZED);
         return operationsService.getExamSession(id, userId);
@@ -473,6 +504,9 @@ public class GrammarController {
             @PathVariable String id,
             @RequestBody GrammarOperationsService.ExamSubmitRequest request,
             Authentication authentication) {
+        if (contentEntitlementGuard != null) {
+            contentEntitlementGuard.check(authentication, "GRAMMAR");
+        }
         UUID userId = extractUserId(authentication);
         if (userId == null) throw new org.springframework.web.server.ResponseStatusException(HttpStatus.UNAUTHORIZED);
         return operationsService.submitExam(id, userId, request);

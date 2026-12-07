@@ -25,6 +25,9 @@ public class ListeningController {
     private final ListeningService listeningService;
     private final UserAccountService userAccountService;
 
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.toeic.ai.toeic_api.billing.ContentEntitlementGuard contentEntitlementGuard;
+
     public ListeningController(ListeningService listeningService, UserAccountService userAccountService) {
         this.listeningService = listeningService;
         this.userAccountService = userAccountService;
@@ -32,6 +35,9 @@ public class ListeningController {
 
     @GetMapping("/api/listening/cards")
     public List<ListeningDictationCard> listCards(Authentication authentication) {
+        if (contentEntitlementGuard != null) {
+            contentEntitlementGuard.check(authentication, "LISTENING_PART_PRACTICE");
+        }
         UUID userId = extractUserId(authentication);
         return listeningService.listCards(userId);
     }
@@ -70,6 +76,9 @@ public class ListeningController {
 
     @GetMapping("/api/listening/units")
     public List<ListeningService.ListeningUnit> listUnits(Authentication authentication) {
+        if (contentEntitlementGuard != null) {
+            contentEntitlementGuard.check(authentication, "LISTENING_PART_PRACTICE");
+        }
         UUID userId = extractUserId(authentication);
         return listeningService.listUnits(userId);
     }
@@ -108,6 +117,9 @@ public class ListeningController {
 
     @GetMapping("/api/listening/cards/{cardId}")
     public ListeningDictationCard getCard(@PathVariable String cardId, Authentication authentication) {
+        if (contentEntitlementGuard != null) {
+            contentEntitlementGuard.check(authentication, "LISTENING_PART_PRACTICE");
+        }
         UUID userId = extractUserId(authentication);
         return listeningService.getCard(cardId, userId);
     }
@@ -115,6 +127,9 @@ public class ListeningController {
     @PostMapping("/api/listening/progress")
     @ResponseStatus(HttpStatus.OK)
     public void saveProgress(@RequestBody SaveListeningProgressRequest request, Authentication authentication) {
+        if (contentEntitlementGuard != null) {
+            contentEntitlementGuard.check(authentication, "LISTENING_PART_PRACTICE");
+        }
         UUID userId = extractUserId(authentication);
         listeningService.saveProgress(userId, request);
     }
@@ -123,6 +138,9 @@ public class ListeningController {
     @ResponseStatus(HttpStatus.OK)
     public void saveUnitProgress(@RequestBody ListeningService.SaveListeningUnitProgressRequest request,
             Authentication authentication) {
+        if (contentEntitlementGuard != null) {
+            contentEntitlementGuard.check(authentication, "LISTENING_DICTATION");
+        }
         UUID userId = extractUserId(authentication);
         listeningService.saveUnitProgress(userId, request);
     }
@@ -132,6 +150,9 @@ public class ListeningController {
     public ListeningService.ListeningAttemptRecord recordAttempt(
             @RequestBody ListeningService.SaveListeningAttemptRequest request,
             Authentication authentication) {
+        if (contentEntitlementGuard != null) {
+            contentEntitlementGuard.check(authentication, "LISTENING_PART_PRACTICE");
+        }
         UUID userId = extractUserId(authentication);
         return listeningService.recordAttempt(userId, request);
     }

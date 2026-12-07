@@ -392,7 +392,7 @@ export default function StudentMockTestsPage() {
         setSelectedVol={setSelectedVol}
         onOpenExam={async (test) => {
           try {
-            const qs = await fetchMockTestQuestions(test.id);
+            const qs = await fetchMockTestQuestions(test.id, "EXAM");
             if (qs.length === 0) {
               triggerToast("Đề thi này hiện chưa có câu hỏi.");
               return;
@@ -406,7 +406,7 @@ export default function StudentMockTestsPage() {
         }}
         onOpenPractice={async (test, isRedo = false) => {
           try {
-            const qs = await fetchMockTestQuestions(test.id);
+            const qs = await fetchMockTestQuestions(test.id, "PRACTICE");
             if (qs.length === 0) {
               triggerToast("Đề thi này hiện chưa có câu hỏi.");
               return;

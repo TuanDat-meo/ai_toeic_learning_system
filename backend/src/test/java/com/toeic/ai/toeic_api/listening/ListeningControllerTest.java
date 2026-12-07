@@ -14,7 +14,9 @@ import org.junit.jupiter.api.Test;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.Authentication;
 import org.springframework.security.core.authority.SimpleGrantedAuthority;
+import org.springframework.test.util.ReflectionTestUtils;
 
+import com.toeic.ai.toeic_api.billing.ContentEntitlementGuard;
 import com.toeic.ai.toeic_api.user.ManagedUser;
 import com.toeic.ai.toeic_api.user.UserAccountService;
 
@@ -25,6 +27,17 @@ class ListeningControllerTest {
     private final UUID userId = UUID.randomUUID();
     private final Authentication student = UsernamePasswordAuthenticationToken.authenticated(
             "student@example.test", "", List.of(new SimpleGrantedAuthority("ROLE_STUDENT")));
+
+    @Test
+    void guardsStudentCardAndUnitContentWithListeningPracticeFeature() {
+        ContentEntitlementGuard guard = mock(ContentEntitlementGuard.class);
+        ReflectionTestUtils.setField(controller, "contentEntitlementGuard", guard);
+
+        controller.listCards(student);
+        controller.listUnits(student);
+
+        verify(guard, times(2)).check(student, "LISTENING_PART_PRACTICE");
+    }
 
     @Test
     void routesStudentReadsProgressAttemptsAndAnalyticsWithResolvedOrAnonymousIdentity() {

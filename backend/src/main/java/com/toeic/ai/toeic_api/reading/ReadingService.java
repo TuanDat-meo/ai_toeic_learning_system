@@ -365,7 +365,9 @@ public class ReadingService {
         String title = firstText(node, "title");
         String category = firstText(node, "category").toLowerCase(Locale.ROOT);
         String existingId = findExistingCardIdByTitleAndCategory(title, category);
-        return upsertFromNode(node, existingId, false);
+        String cardId = upsertFromNode(node, existingId, false);
+        if (cardId != null) publishQuestionBankAggregation(cardId, title);
+        return cardId;
     }
 
     private String upsertFromNode(JsonNode data, String forcedId) {
@@ -452,19 +454,22 @@ public class ReadingService {
                 ));
             }
         }
-        if (publishVocabExtraction && eventPublisher != null && questionBankAggregationService != null) {
-            List<com.toeic.ai.toeic_api.questionbank.QuestionBankAggregationService.SourceQuestion> qbQuestions =
-                    questionBankAggregationService.extractReadingQuestionsFromCard(card.id());
-            if (!qbQuestions.isEmpty()) {
-                eventPublisher.publishEvent(new com.toeic.ai.toeic_api.questionbank.QuestionBankAggregationRequestedEvent(
-                        com.toeic.ai.toeic_api.questionbank.QuestionBankAggregationService.SOURCE_READING_CARD,
-                        card.id(),
-                        card.title(),
-                        qbQuestions
-                ));
-            }
-        }
+        if (publishVocabExtraction) publishQuestionBankAggregation(card.id(), card.title());
+
         return card.id();
+    }
+
+    private void publishQuestionBankAggregation(String cardId, String title) {
+        if (eventPublisher == null || questionBankAggregationService == null) return;
+        List<com.toeic.ai.toeic_api.questionbank.QuestionBankAggregationService.SourceQuestion> questions =
+                questionBankAggregationService.extractReadingQuestionsFromCard(cardId);
+        if (questions.isEmpty()) return;
+        if (questionBankAggregationService.areSourceQuestionsUnchanged(
+                com.toeic.ai.toeic_api.questionbank.QuestionBankAggregationService.SOURCE_READING_CARD,
+                cardId, questions)) return;
+        eventPublisher.publishEvent(new com.toeic.ai.toeic_api.questionbank.QuestionBankAggregationRequestedEvent(
+                com.toeic.ai.toeic_api.questionbank.QuestionBankAggregationService.SOURCE_READING_CARD,
+                cardId, title, questions));
     }
 
     private void preserveExistingReadingQuestionIds(

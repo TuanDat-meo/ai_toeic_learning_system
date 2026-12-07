@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useEffect, useState, useMemo } from "react";
-import { Sparkles } from "lucide-react";
+import { Sparkles, AlertTriangle } from "lucide-react";
 import { DictationCardData, DictationQuestion, LevelCategoryCardData } from "./types";
 import {
   createListeningCard,
@@ -15,6 +15,9 @@ import {
   updateListeningUnit,
   updateListeningUnitStatus,
   inferToeicPartByQuestionNumber,
+  normalizeCleanMediaUrl,
+  isSyntacticallyValidMediaUrl,
+  verifyListeningMediaUrls,
 } from "@/lib/api/listening";
 import { ListeningHeader, ListeningAdminTab } from "@/components/admin/content/listening/ListeningHeader";
 import {
@@ -189,7 +192,8 @@ export default function ListeningPage() {
   const [showReviewQuestionsModal, setShowReviewQuestionsModal] = useState(false);
 
   // CRUD Dictation
-  const [statusFilter, setStatusFilter] = useState<"ALL" | "PUBLISHED" | "DRAFT">("ALL");
+  const [statusFilter, setStatusFilter] = useState<"ALL" | "PUBLISHED" | "DRAFT" | "MISSING_AUDIO">("ALL");
+  const [brokenAudioUrlSet, setBrokenAudioUrlSet] = useState<Set<string>>(() => new Set());
   const [showDictationModal, setShowDictationModal] = useState(false);
   const [editingDictationCard, setEditingDictationCard] = useState<DictationCardData | null>(null);
   const [dictationFormTitle, setDictationFormTitle] = useState("");
@@ -632,13 +636,146 @@ export default function ListeningPage() {
     setDeleteConfirmTarget(null);
   };
 
-  const filterByPublicationStatus = <T extends { contentStatus?: string }>(items: T[]): T[] => {
+  useEffect(() => {
+    const allUrls: string[] = [];
+    const collectFromQuestions = (questions?: DictationQuestion[]) => {
+      if (!Array.isArray(questions)) return;
+      for (const q of questions) {
+        const clean = normalizeCleanMediaUrl(q.audioUrl);
+        if (clean) allUrls.push(clean);
+      }
+    };
+    dictationCards.forEach((c) => collectFromQuestions(c.questions));
+    [
+      ...part1Levels,
+      ...part1Categories,
+      ...part2Levels,
+      ...part2Categories,
+      ...part3Levels,
+      ...part3Categories,
+      ...part4Levels,
+      ...part4Categories,
+    ].forEach((u) => collectFromQuestions(u.questions));
+
+    if (allUrls.length === 0) {
+      setBrokenAudioUrlSet(new Set());
+      return;
+    }
+
+    let cancelled = false;
+    void verifyListeningMediaUrls(allUrls).then((broken) => {
+      if (!cancelled) {
+        setBrokenAudioUrlSet(new Set(broken));
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    dictationCards,
+    part1Levels,
+    part1Categories,
+    part2Levels,
+    part2Categories,
+    part3Levels,
+    part3Categories,
+    part4Levels,
+    part4Categories,
+  ]);
+
+  const isQuestionAudioProblematic = (rawUrl?: string): boolean => {
+    const clean = normalizeCleanMediaUrl(rawUrl);
+    if (!clean) return true;
+    if (!isSyntacticallyValidMediaUrl(clean)) return true;
+    return brokenAudioUrlSet.has(clean);
+  };
+
+  const countMissingAudioInCard = (card: {
+    questions?: DictationQuestion[];
+    totalQuestions?: number;
+    audioUrl?: string;
+  }): number => {
+    const qList = Array.isArray(card.questions) ? card.questions : [];
+    if (qList.length > 0) {
+      return qList.filter((q) => isQuestionAudioProblematic(q.audioUrl)).length;
+    }
+    const total = card.totalQuestions || 0;
+    if (total > 0 && isQuestionAudioProblematic(card.audioUrl)) {
+      return total;
+    }
+    return 0;
+  };
+
+  const filterByPublicationStatus = <
+    T extends { contentStatus?: string; questions?: DictationQuestion[]; totalQuestions?: number; audioUrl?: string }
+  >(
+    items: T[]
+  ): T[] => {
     if (statusFilter === "ALL") return items;
+    if (statusFilter === "MISSING_AUDIO") {
+      return items.filter((item) => countMissingAudioInCard(item) > 0);
+    }
     return items.filter((item) => {
       const norm = item.contentStatus === "DRAFT" ? "DRAFT" : "PUBLISHED";
       return norm === statusFilter;
     });
   };
+
+  const missingAudioSummary = useMemo(() => {
+    const allCards: Array<{
+      id: string;
+      title: string;
+      tab: "dictation" | "part1" | "part2" | "part3" | "part4";
+      missingCount: number;
+    }> = [];
+
+    dictationCards.forEach((c) => {
+      const m = countMissingAudioInCard(c);
+      if (m > 0) {
+        allCards.push({
+          id: c.id,
+          title: c.title || `Test ${c.testNumber} - ${c.part}`,
+          tab: "dictation",
+          missingCount: m,
+        });
+      }
+    });
+
+    const checkUnits = (
+      units: LevelCategoryCardData[],
+      tab: "part1" | "part2" | "part3" | "part4"
+    ) => {
+      units.forEach((u) => {
+        const m = countMissingAudioInCard(u);
+        if (m > 0) {
+          allCards.push({ id: u.id, title: u.title, tab, missingCount: m });
+        }
+      });
+    };
+
+    checkUnits([...part1Levels, ...part1Categories], "part1");
+    checkUnits([...part2Levels, ...part2Categories], "part2");
+    checkUnits([...part3Levels, ...part3Categories], "part3");
+    checkUnits([...part4Levels, ...part4Categories], "part4");
+
+    return {
+      cardsCount: allCards.length,
+      questionsCount: allCards.reduce((acc, item) => acc + item.missingCount, 0),
+      firstTab: allCards[0]?.tab || null,
+      sampleTitles: allCards.slice(0, 3).map((item) => `${item.title} (${item.missingCount} câu)`),
+    };
+  }, [
+    dictationCards,
+    part1Levels,
+    part1Categories,
+    part2Levels,
+    part2Categories,
+    part3Levels,
+    part3Categories,
+    part4Levels,
+    part4Categories,
+    brokenAudioUrlSet,
+  ]);
 
   const availableSources = useMemo(() => {
     const base = ["2024", "2023", "2022"];
@@ -651,7 +788,7 @@ export default function ListeningPage() {
   const filteredDictationCards = useMemo(() => {
     const bySource = selectedYear === "ALL" ? dictationCards : dictationCards.filter((c) => c.year === selectedYear);
     return filterByPublicationStatus(bySource);
-  }, [dictationCards, selectedYear, statusFilter]);
+  }, [dictationCards, selectedYear, statusFilter, brokenAudioUrlSet]);
 
   const testsGrouped = useMemo(() => {
     const groups: { [testNum: number]: DictationCardData[] } = {};
@@ -777,6 +914,47 @@ export default function ListeningPage() {
       {/* ADMIN TABS ROUTING */}
       {activeAdminTab === "listening_units" && (
         <>
+          {missingAudioSummary.cardsCount > 0 && (
+            <div className="rounded-2xl border border-rose-300 bg-rose-50/90 px-4 py-3 flex flex-wrap items-center justify-between gap-3 shadow-2xs">
+              <div className="flex items-start gap-2.5">
+                <AlertTriangle className="w-5 h-5 text-rose-600 shrink-0 mt-0.5" />
+                <div className="text-xs text-rose-900 space-y-0.5">
+                  <p className="font-extrabold">
+                    Phát hiện {missingAudioSummary.cardsCount} bài luyện tập thiếu hoặc không tìm thấy tệp âm thanh ({missingAudioSummary.questionsCount} câu bị thiếu / lỗi đường dẫn Audio)
+                  </p>
+                  <p className="text-rose-700 font-medium">
+                    Tiêu biểu: {missingAudioSummary.sampleTitles.join(" • ")}
+                    {missingAudioSummary.cardsCount > 3 ? ` và ${missingAudioSummary.cardsCount - 3} bài khác...` : ""}
+                  </p>
+                </div>
+              </div>
+              <div className="flex items-center gap-2">
+                {statusFilter === "MISSING_AUDIO" ? (
+                  <button
+                    type="button"
+                    onClick={() => setStatusFilter("ALL")}
+                    className="px-3.5 py-1.5 rounded-xl bg-white hover:bg-slate-100 text-slate-700 border border-slate-300 text-xs font-bold transition cursor-pointer"
+                  >
+                    Bỏ lọc thiếu Audio
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setStatusFilter("MISSING_AUDIO");
+                      if (missingAudioSummary.firstTab && missingAudioSummary.firstTab !== activeTab) {
+                        setActiveTab(missingAudioSummary.firstTab);
+                      }
+                    }}
+                    className="px-3.5 py-1.5 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold transition shadow-2xs cursor-pointer"
+                  >
+                    🔍 Lọc xem các bài thiếu Audio ({missingAudioSummary.cardsCount})
+                  </button>
+                )}
+              </div>
+            </div>
+          )}
+
           {/* TAB CONTENT 1: NGHE CHÉP */}
           {activeTab === "dictation" && (
             <ListeningDictationTab
@@ -785,6 +963,7 @@ export default function ListeningPage() {
               availableSources={availableSources}
               statusFilter={statusFilter}
               setStatusFilter={setStatusFilter}
+              brokenAudioUrlSet={brokenAudioUrlSet}
               flaggedReviewIds={flaggedReviewIds}
               testsGrouped={testsGrouped}
               handleOpenAddDictation={handleOpenAddDictation}
@@ -806,6 +985,7 @@ export default function ListeningPage() {
               categories={filterByPublicationStatus(part1Categories)}
               statusFilter={statusFilter}
               setStatusFilter={setStatusFilter}
+              brokenAudioUrlSet={brokenAudioUrlSet}
               categorySectionTitle="Theo dạng tranh"
               categorySectionSubtitle="Cùng bộ câu ở trên, chia theo bức tranh mô tả gì."
               handleOpenAddLevel={handleOpenAddLevel}
@@ -826,6 +1006,7 @@ export default function ListeningPage() {
               categories={filterByPublicationStatus(part2Categories)}
               statusFilter={statusFilter}
               setStatusFilter={setStatusFilter}
+              brokenAudioUrlSet={brokenAudioUrlSet}
               categorySectionTitle="Theo dạng câu hỏi"
               categorySectionSubtitle="Phân loại câu hỏi Wh-, Yes/No, Lựa chọn và bẫy gián tiếp."
               handleOpenAddLevel={handleOpenAddLevel}
@@ -846,6 +1027,7 @@ export default function ListeningPage() {
               categories={filterByPublicationStatus(part3Categories)}
               statusFilter={statusFilter}
               setStatusFilter={setStatusFilter}
+              brokenAudioUrlSet={brokenAudioUrlSet}
               categorySectionTitle="Theo chủ đề hội thoại"
               categorySectionSubtitle="Công sở, dịch vụ, hội thoại 3 người và bài đọc kèm sơ đồ."
               handleOpenAddLevel={handleOpenAddLevel}
@@ -866,6 +1048,7 @@ export default function ListeningPage() {
               categories={filterByPublicationStatus(part4Categories)}
               statusFilter={statusFilter}
               setStatusFilter={setStatusFilter}
+              brokenAudioUrlSet={brokenAudioUrlSet}
               categorySectionTitle="Theo dạng bài nói"
               categorySectionSubtitle="Thông báo ga tàu, hộp thư thoại, bản tin thời tiết & bài phát biểu."
               handleOpenAddLevel={handleOpenAddLevel}

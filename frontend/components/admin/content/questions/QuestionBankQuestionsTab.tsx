@@ -13,7 +13,7 @@ import {
 } from "lucide-react";
 import {
   bulkApproveQuestions,
-  bulkRejectQuestions,
+  bulkUnapproveQuestions,
   getQuestionBankSummaryV2,
   listFilteredQuestionIdsV2,
   listQuestionBankV2,
@@ -35,6 +35,7 @@ interface QuestionBankQuestionsTabProps {
   initialLinkedVocabularyId?: string;
   onNotify: (message: string) => void;
   onContentChanged: () => void;
+  onEditQuestion?: (row: AdminQuestionRowDto) => void;
 }
 
 export const QuestionBankQuestionsTab: React.FC<QuestionBankQuestionsTabProps> = ({
@@ -42,6 +43,7 @@ export const QuestionBankQuestionsTab: React.FC<QuestionBankQuestionsTabProps> =
   initialLinkedVocabularyId = "",
   onNotify,
   onContentChanged,
+  onEditQuestion,
 }) => {
   const [summary, setSummary] = useState<QuestionBankSummaryDto | null>(null);
   const [items, setItems] = useState<AdminQuestionRowDto[]>([]);
@@ -69,6 +71,7 @@ export const QuestionBankQuestionsTab: React.FC<QuestionBankQuestionsTabProps> =
 
   // Selection & bulk
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
+  const [selectionMode, setSelectionMode] = useState<"FILTERED" | "CUSTOM" | null>(null);
   const [selectionNotice, setSelectionNotice] = useState<string | null>(null);
   const [bulkBusy, setBulkBusy] = useState(false);
   const [bulkResult, setBulkResult] = useState<BulkActionResultDto | null>(null);
@@ -146,9 +149,31 @@ export const QuestionBankQuestionsTab: React.FC<QuestionBankQuestionsTabProps> =
     void loadData();
   }, [loadData, refreshTrigger]);
 
+  useEffect(() => {
+    setSelectedIds([]);
+    setSelectionMode(null);
+    setSelectionNotice(null);
+    setBulkResult(null);
+  }, [
+    keyword,
+    debouncedKeyword,
+    part,
+    origin,
+    approvalStatus,
+    sourceStatus,
+    autoMode,
+    lockedMode,
+    usageMode,
+    vocabLinkMode,
+    duplicatesOnly,
+    includeAllVersions,
+    linkedVocabularyId,
+  ]);
+
   const toggleSelectPage = () => {
     const pageIds = items.map((i) => i.id);
     const allSelected = pageIds.length > 0 && pageIds.every((id) => selectedIds.includes(id));
+    setSelectionMode("CUSTOM");
     setSelectionNotice(null);
     if (allSelected) {
       setSelectedIds((prev) => prev.filter((id) => !pageIds.includes(id)));
@@ -162,6 +187,7 @@ export const QuestionBankQuestionsTab: React.FC<QuestionBankQuestionsTabProps> =
       setBulkBusy(true);
       const res = await listFilteredQuestionIdsV2(buildFilterObj());
       setSelectedIds(res.ids);
+      setSelectionMode("FILTERED");
       setSelectionNotice(
         res.truncated
           ? `Đã chọn tối đa 5.000/${res.totalMatched} câu hỏi khớp bộ lọc (giới hạn an toàn 5.000 mục).`
@@ -174,12 +200,27 @@ export const QuestionBankQuestionsTab: React.FC<QuestionBankQuestionsTabProps> =
     }
   };
 
-  const runBulkAction = async (fn: () => Promise<BulkActionResultDto>) => {
+  const runBulkAction = async (
+    action: string,
+    fn: () => Promise<BulkActionResultDto>,
+    warning?: string,
+  ) => {
+    const scope = selectionMode === "FILTERED"
+      ? `toàn bộ ${selectedIds.length} câu đã chọn theo bộ lọc`
+      : `${selectedIds.length} câu đã chọn`;
+    const confirmation = [
+      `Bạn sắp thực hiện "${action}" trên ${scope}.`,
+      warning,
+      "Câu không đạt điều kiện sẽ bị từ chối thao tác và được liệt kê trong kết quả.",
+      "Bạn có chắc chắn muốn tiếp tục?",
+    ].filter(Boolean).join("\n\n");
+    if (typeof window !== "undefined" && !window.confirm(confirmation)) return;
     try {
       setBulkBusy(true);
       const res = await fn();
       setBulkResult(res);
       setSelectedIds([]);
+      setSelectionMode(null);
       setSelectionNotice(null);
       onContentChanged();
       await loadData();
@@ -412,6 +453,7 @@ export const QuestionBankQuestionsTab: React.FC<QuestionBankQuestionsTabProps> =
               type="button"
               onClick={() => {
                 setSelectedIds([]);
+                setSelectionMode(null);
                 setSelectionNotice(null);
               }}
               className="px-2 py-1 rounded-lg text-slate-600 hover:bg-slate-200 cursor-pointer"
@@ -425,7 +467,11 @@ export const QuestionBankQuestionsTab: React.FC<QuestionBankQuestionsTabProps> =
           <button
             type="button"
             disabled={bulkBusy || selectedIds.length === 0}
-            onClick={() => void runBulkAction(() => bulkApproveQuestions(selectedIds))}
+            onClick={() => void runBulkAction(
+              "Duyệt",
+              () => bulkApproveQuestions(selectedIds),
+              "Chỉ duyệt câu có đủ nội dung, đáp án/options hợp lệ, media cần thiết, không trùng nghiêm trọng và là phiên bản hiện hành.",
+            )}
             className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl bg-emerald-600 text-white font-semibold hover:bg-emerald-700 disabled:opacity-40 cursor-pointer"
           >
             <CheckCircle2 className="w-3.5 h-3.5" /> Duyệt đã chọn
@@ -433,7 +479,7 @@ export const QuestionBankQuestionsTab: React.FC<QuestionBankQuestionsTabProps> =
           <button
             type="button"
             disabled={bulkBusy || selectedIds.length === 0}
-            onClick={() => void runBulkAction(() => bulkRejectQuestions(selectedIds))}
+            onClick={() => void runBulkAction("Đưa về nháp", () => bulkUnapproveQuestions(selectedIds))}
             className="px-3 py-1.5 rounded-xl border border-amber-300 bg-amber-50 text-amber-800 font-semibold hover:bg-amber-100 disabled:opacity-40 cursor-pointer"
           >
             Đưa về nháp
@@ -441,7 +487,11 @@ export const QuestionBankQuestionsTab: React.FC<QuestionBankQuestionsTabProps> =
           <button
             type="button"
             disabled={bulkBusy || selectedIds.length === 0}
-            onClick={() => void runBulkAction(() => softDeleteDuplicateQuestionsV2(selectedIds))}
+            onClick={() => void runBulkAction(
+              "Xóa mềm câu trùng",
+              () => softDeleteDuplicateQuestionsV2(selectedIds),
+              "Câu đang bị khóa hoặc đã được sử dụng có thể không xóa được.",
+            )}
             className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl bg-rose-600 text-white font-semibold hover:bg-rose-700 disabled:opacity-40 cursor-pointer"
           >
             <Trash2 className="w-3.5 h-3.5" /> Xóa mềm
@@ -471,11 +521,20 @@ export const QuestionBankQuestionsTab: React.FC<QuestionBankQuestionsTabProps> =
               Đóng
             </button>
           </div>
-          {bulkResult.items.filter((i) => i.status !== "SUCCESS").slice(0, 5).map((item) => (
-            <p key={`${item.id}-${item.status}`} className="text-rose-700">
-              #{item.id} ({item.status}): {item.reason}
-            </p>
-          ))}
+          {bulkResult.items.some((i) => i.status !== "SUCCESS") && (
+            <details className="pt-1">
+              <summary className="cursor-pointer font-semibold text-rose-700">
+                Xem tất cả {bulkResult.items.filter((i) => i.status !== "SUCCESS").length} câu bị bỏ qua hoặc lỗi
+              </summary>
+              <div className="mt-2 max-h-56 space-y-1 overflow-auto">
+                {bulkResult.items.filter((i) => i.status !== "SUCCESS").map((item) => (
+                  <p key={`${item.id}-${item.status}`} className="text-rose-700">
+                    #{item.id} ({item.status}): {item.reason}
+                  </p>
+                ))}
+              </div>
+            </details>
+          )}
         </div>
       )}
 
@@ -528,13 +587,15 @@ export const QuestionBankQuestionsTab: React.FC<QuestionBankQuestionsTabProps> =
                       <input
                         type="checkbox"
                         checked={selectedIds.includes(q.id)}
-                        onChange={() =>
+                        onChange={() => {
+                          setSelectionMode("CUSTOM");
+                          setSelectionNotice(null);
                           setSelectedIds((prev) =>
                             prev.includes(q.id)
                               ? prev.filter((id) => id !== q.id)
                               : [...prev, q.id],
-                          )
-                        }
+                          );
+                        }}
                       />
                     </td>
                     <td className="p-3 align-top">
@@ -593,13 +654,24 @@ export const QuestionBankQuestionsTab: React.FC<QuestionBankQuestionsTabProps> =
                       <div>Từ vựng: {q.linkedVocabularyCount}</div>
                     </td>
                     <td className="p-3 align-top text-right">
-                      <button
-                        type="button"
-                        onClick={() => setDrawerQuestionId(q.id)}
-                        className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-slate-200 hover:bg-slate-100 font-semibold text-slate-700 cursor-pointer"
-                      >
-                        <Eye className="w-3.5 h-3.5" /> Chi tiết
-                      </button>
+                      <div className="inline-flex items-center gap-1.5">
+                        {onEditQuestion && (
+                          <button
+                            type="button"
+                            onClick={() => onEditQuestion(q)}
+                            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-indigo-200 bg-indigo-50/70 hover:bg-indigo-100 font-semibold text-indigo-700 cursor-pointer"
+                          >
+                            Sửa
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => setDrawerQuestionId(q.id)}
+                          className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-slate-200 hover:bg-slate-100 font-semibold text-slate-700 cursor-pointer"
+                        >
+                          <Eye className="w-3.5 h-3.5" /> Chi tiết
+                        </button>
+                      </div>
                     </td>
                   </tr>
                 );

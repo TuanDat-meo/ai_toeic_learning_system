@@ -46,6 +46,9 @@ public class GrammarService {
     @Autowired(required = false)
     private VocabularyExtractionService vocabularyExtractionService;
 
+    @Autowired(required = false)
+    private com.toeic.ai.toeic_api.questionbank.QuestionBankAggregationService questionBankAggregationService;
+
     public GrammarService(JdbcTemplate jdbc) {
         this.jdbc = jdbc;
     }
@@ -400,6 +403,7 @@ public class GrammarService {
             );
         }
         publishGrammarTopicVocabExtraction(id, title);
+        publishGrammarQuestionBankAggregation(id, title);
 
         return getTopic(id, null);
     }
@@ -524,6 +528,7 @@ public class GrammarService {
             );
         }
         publishGrammarTopicVocabExtraction(id, title);
+        publishGrammarQuestionBankAggregation(id, title);
         return getTopic(id, null);
     }
 
@@ -608,6 +613,11 @@ public class GrammarService {
                     updated_at = now()
                 WHERE id = ?
                 """, id);
+        if (questionBankAggregationService != null) {
+            questionBankAggregationService.markSourceOrphaned(
+                    com.toeic.ai.toeic_api.questionbank.QuestionBankAggregationService.SOURCE_GRAMMAR_TOPIC,
+                    id);
+        }
     }
 
     @Transactional
@@ -625,6 +635,11 @@ public class GrammarService {
                 """, id);
         if (rows == 0) {
             throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Không tìm thấy chủ điểm: " + id);
+        }
+        if (questionBankAggregationService != null) {
+            questionBankAggregationService.markSourceOrphaned(
+                    com.toeic.ai.toeic_api.questionbank.QuestionBankAggregationService.SOURCE_GRAMMAR_TOPIC,
+                    id);
         }
     }
 
@@ -652,7 +667,9 @@ public class GrammarService {
             }
             throw new ResponseStatusException(HttpStatus.CONFLICT, "Chủ điểm chưa được lưu trữ.");
         }
-        return getTopic(id, null);
+        GrammarTopic restored = getTopic(id, null);
+        publishGrammarQuestionBankAggregation(id, restored.title());
+        return restored;
     }
 
     @Transactional
@@ -667,6 +684,8 @@ public class GrammarService {
         String questionsJson = toJsonString(currentQuestions);
 
         jdbc.update("UPDATE grammar_topics SET questions = ?::jsonb, updated_at = now() WHERE id = ?", questionsJson, topicId);
+        publishGrammarTopicVocabExtraction(topicId, topic.title());
+        publishGrammarQuestionBankAggregation(topicId, topic.title());
         return getTopic(topicId, null);
     }
 
@@ -692,6 +711,8 @@ public class GrammarService {
         currentQuestions.set(questionIndex, updatedQuestion);
         jdbc.update("UPDATE grammar_topics SET questions = ?::jsonb, updated_at = now() WHERE id = ?",
                 toJsonString(currentQuestions), topicId);
+        publishGrammarTopicVocabExtraction(topicId, topic.title());
+        publishGrammarQuestionBankAggregation(topicId, topic.title());
         return getTopic(topicId, null);
     }
 
@@ -711,6 +732,8 @@ public class GrammarService {
         }
         jdbc.update("UPDATE grammar_topics SET questions = ?::jsonb, updated_at = now() WHERE id = ?",
                 toJsonString(currentQuestions), topicId);
+        publishGrammarTopicVocabExtraction(topicId, topic.title());
+        publishGrammarQuestionBankAggregation(topicId, topic.title());
         return getTopic(topicId, null);
     }
 
@@ -792,6 +815,12 @@ public class GrammarService {
         }
         for (String id : ids) {
             jdbc.update("UPDATE grammar_topics SET status = ?, updated_at = now() WHERE id = ? AND status <> 'ARCHIVED'", status, id);
+            String title = jdbc.query(
+                    "SELECT title FROM grammar_topics WHERE id = ? AND status <> 'ARCHIVED'",
+                    rs -> rs.next() ? rs.getString("title") : null, id);
+            if (title != null) {
+                publishGrammarQuestionBankAggregation(id, title);
+            }
         }
     }
 
@@ -803,6 +832,8 @@ public class GrammarService {
                     "Không thể chuyển chủ điểm đã lưu trữ về bản nháp. Hãy khôi phục trước.");
         }
         jdbc.update("UPDATE grammar_topics SET status = 'DRAFT', updated_at = now() WHERE id = ?", id);
+        String title = jdbc.query("SELECT title FROM grammar_topics WHERE id = ?", rs -> rs.next() ? rs.getString("title") : null, id);
+        publishGrammarQuestionBankAggregation(id, title);
     }
 
     private void validatePublishableTopic(String status, List<Map<String, Object>> questions, String topicId) {
@@ -896,6 +927,10 @@ public class GrammarService {
             }
             if (vocabularyExtractionService != null) {
                 vocabularyExtractionService.markSourceOrphaned(VocabularyExtractionService.SOURCE_GRAMMAR_TOPIC, id);
+            }
+            if (questionBankAggregationService != null) {
+                questionBankAggregationService.markSourceOrphaned(
+                        com.toeic.ai.toeic_api.questionbank.QuestionBankAggregationService.SOURCE_GRAMMAR_TOPIC, id);
             }
             jdbc.update("DELETE FROM grammar_topics WHERE id = ?", id);
         }
@@ -1318,6 +1353,8 @@ public class GrammarService {
             if (wordFamilyWordsJson != null) {
                 syncWordFamilyWords(topicId, readWordFamilyWords(data.path("wordFamilyWords")));
             }
+            publishGrammarTopicVocabExtraction(topicId, title);
+            publishGrammarQuestionBankAggregation(topicId, title);
         } else {
             Integer maxOrder = jdbc.queryForObject(
                     "SELECT COALESCE(MAX(order_index) + 1, 0) FROM grammar_topics", Integer.class);
@@ -1340,22 +1377,66 @@ public class GrammarService {
                 syncWordFamilyWords(topicId, readWordFamilyWords(data.path("wordFamilyWords")));
             }
             publishGrammarTopicVocabExtraction(topicId, title);
+            publishGrammarQuestionBankAggregation(topicId, title);
         }
+    }
+
+    private void publishGrammarQuestionBankAggregation(String topicId, String title) {
+        if (eventPublisher == null || questionBankAggregationService == null || topicId == null || topicId.isBlank()) {
+            return;
+        }
+        List<com.toeic.ai.toeic_api.questionbank.QuestionBankAggregationService.SourceQuestion> qbQuestions =
+                questionBankAggregationService.extractGrammarQuestionsFromTopic(topicId);
+        if (qbQuestions.isEmpty()) return;
+        if (questionBankAggregationService.areSourceQuestionsUnchanged(
+                com.toeic.ai.toeic_api.questionbank.QuestionBankAggregationService.SOURCE_GRAMMAR_TOPIC,
+                topicId, qbQuestions)) {
+            return;
+        }
+        eventPublisher.publishEvent(new com.toeic.ai.toeic_api.questionbank.QuestionBankAggregationRequestedEvent(
+                com.toeic.ai.toeic_api.questionbank.QuestionBankAggregationService.SOURCE_GRAMMAR_TOPIC,
+                topicId,
+                title,
+                qbQuestions
+        ));
     }
 
     private void publishGrammarTopicVocabExtraction(String topicId, String title) {
         if (eventPublisher == null || vocabularyExtractionService == null || topicId == null || topicId.isBlank()) {
             return;
         }
+        vocabularyExtractionService.updateSourceTitleIfUnlocked(
+                VocabularyExtractionService.SOURCE_GRAMMAR_TOPIC, topicId, title);
         List<String> wordIds = jdbc.queryForList(
                 "SELECT vocabulary_item_id FROM grammar_topic_vocabulary_words WHERE topic_id = ? ORDER BY order_index",
                 String.class, topicId);
-        if (!wordIds.isEmpty()) {
+        List<VocabularyExtractionService.ExtractedWord> extracted = new ArrayList<>();
+        List<String> qJsonList = jdbc.query(
+                "SELECT questions::text FROM grammar_topics WHERE id = ?",
+                (rs, rowNum) -> rs.getString(1), topicId);
+        if (!qJsonList.isEmpty() && qJsonList.getFirst() != null) {
+            try {
+                JsonNode qArr = objectMapper.readTree(qJsonList.getFirst());
+                if (qArr.isArray()) {
+                    for (JsonNode q : qArr) {
+                        JsonNode vocabNode = q.path("vocabList");
+                        if (vocabNode.isArray()) {
+                            List<Map<String, Object>> vocabMaps = objectMapper.convertValue(
+                                    vocabNode, new TypeReference<List<Map<String, Object>>>() {});
+                            String context = q.path("questionText").asText(q.path("question").asText(""));
+                            extracted.addAll(vocabularyExtractionService.extractFromMapList(vocabMaps, context));
+                        }
+                    }
+                }
+            } catch (Exception ignored) {
+            }
+        }
+        if (!wordIds.isEmpty() || !extracted.isEmpty()) {
             eventPublisher.publishEvent(new VocabularyExtractionRequestedEvent(
                     VocabularyExtractionService.SOURCE_GRAMMAR_TOPIC,
                     topicId,
                     title,
-                    List.of(),
+                    extracted,
                     wordIds
             ));
         }

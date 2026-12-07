@@ -1,14 +1,24 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
+  BULK_UNAPPROVE_QUESTIONS_PATH,
   canApplyQuestionBackfill,
   canApplyVocabReconcile,
   chunkIdsForBulk,
+  compareQuestionSourceValues,
   collectGroupQuestionIds,
   isQuestionLockConflictError,
   MAX_BULK_BATCH_SIZE,
   mergeBulkOutcomes,
+  parseQuestionSourceMetadata,
 } from "../../lib/question-bank-admin-helpers.ts";
+
+test("bulk unapprove targets the unapprove API, not the reject API", () => {
+  assert.equal(
+    BULK_UNAPPROVE_QUESTIONS_PATH,
+    "/api/admin/question-bank/questions/unapprove",
+  );
+});
 
 test("chunkIdsForBulk splits >500 IDs into 500-item batches and deduplicates", () => {
   const ids = Array.from({ length: 1205 }, (_, i) => String(i + 1));
@@ -72,4 +82,27 @@ test("isQuestionLockConflictError detects HTTP 409 and lock conflict messages", 
   assert.equal(isQuestionLockConflictError(409, "Conflict"), true);
   assert.equal(isQuestionLockConflictError(400, "Câu hỏi đang bị khóa bởi đề đã xuất bản"), true);
   assert.equal(isQuestionLockConflictError(400, "Trường nội dung không được để trống"), false);
+});
+
+test("source comparison normalizes HTML and whitespace without erasing punctuation", () => {
+  assert.equal(compareQuestionSourceValues("<p>We&nbsp;agree.</p>", "We agree."), "MATCH");
+  assert.equal(compareQuestionSourceValues("We agree.", "We agree"), "FORMAT_ONLY");
+  assert.equal(compareQuestionSourceValues("We do agree.", "We do not agree."), "CONTENT_MISMATCH");
+  assert.equal(compareQuestionSourceValues("A", null), "UNVERIFIABLE");
+});
+
+test("source comparison handles JSON option maps independent of key order", () => {
+  assert.equal(
+    compareQuestionSourceValues(
+      { B: "Second", A: "First" },
+      [{ id: "A", text: "First" }, { id: "B", text: "Second" }],
+    ),
+    "MATCH",
+  );
+});
+
+test("source metadata parser safely rejects invalid and non-object JSON", () => {
+  assert.deepEqual(parseQuestionSourceMetadata('{"sourcePage":"4"}'), { sourcePage: "4" });
+  assert.equal(parseQuestionSourceMetadata("not-json"), null);
+  assert.equal(parseQuestionSourceMetadata("[]"), null);
 });

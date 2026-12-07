@@ -100,6 +100,13 @@ public class QuestionBankController {
         return questionBankService.rejectQuestion(id, resolveAdminId(authentication));
     }
 
+    @PostMapping("/{id}/unapprove")
+    public QuestionBankQuestion unapproveQuestion(
+            @PathVariable long id,
+            Authentication authentication) {
+        return questionBankService.unapproveQuestion(id, resolveAdminId(authentication));
+    }
+
     @PostMapping("/approve")
     public QuestionBankService.BulkActionResult bulkApprove(
             @RequestBody BulkIdsRequest request,
@@ -118,8 +125,17 @@ public class QuestionBankController {
                 resolveAdminId(authentication));
     }
 
+    @PostMapping("/unapprove")
+    public QuestionBankService.BulkActionResult bulkUnapprove(
+            @RequestBody BulkIdsRequest request,
+            Authentication authentication) {
+        return questionBankService.bulkUnapprove(
+                request == null ? null : request.ids(),
+                resolveAdminId(authentication));
+    }
+
     @PostMapping("/approve-by-source")
-    public QuestionBankService.ApproveBySourceResult approveBySource(
+    public QuestionBankService.BulkActionResult approveBySource(
             @RequestBody ApproveBySourceRequest request,
             Authentication authentication) {
         return questionBankService.approveBySource(

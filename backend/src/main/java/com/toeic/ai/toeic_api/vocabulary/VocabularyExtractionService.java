@@ -612,6 +612,15 @@ public class VocabularyExtractionService {
     }
 
     private SetResolution findOrCreateSourceSet(String sourceType, String sourceId, String origin, String formattedTitle) {
+        jdbc.execute((org.springframework.jdbc.core.ConnectionCallback<Void>) connection -> {
+            try (var statement = connection.prepareStatement(
+                    "SELECT pg_advisory_xact_lock(hashtextextended(?, 0))")) {
+                statement.setString(1, "vocabulary-source-set:" + sourceType + ":" + sourceId);
+                statement.execute();
+            }
+            return null;
+        });
+
         // Check soft-deleted set first so we can restore it cleanly
         List<Map<String, Object>> deletedSets = jdbc.queryForList("""
                 SELECT id, name_locked

@@ -1,5 +1,6 @@
-import { apiRequest, writeAuthRequest } from './client';
+import { apiRequest, uploadAuthRequest, writeAuthRequest } from './client';
 import {
+  BULK_UNAPPROVE_QUESTIONS_PATH,
   chunkIdsForBulk,
   mergeBulkOutcomes,
   type BulkActionResultDto,
@@ -32,6 +33,11 @@ export interface AdminQuestionRowDto {
   skill: string | null;
   difficulty: string | null;
   explanation: string | null;
+  transcript: string | null;
+  translation: string | null;
+  questionTranslation: string | null;
+  bilingualPassage: string | null;
+  optionTranslations: Record<string, string>;
   status: string;
   approvalStatus: string;
   origin: string | null;
@@ -53,6 +59,7 @@ export interface AdminQuestionRowDto {
   lockReason: string | null;
   usedInTestsCount: number;
   linkedVocabularyCount: number;
+  tags?: string[];
 }
 
 export interface FilteredIdsResult {
@@ -102,6 +109,8 @@ export interface VocabLinkDetailDto {
   meaning: string | null;
   approvalStatus: string;
   linkSource: string;
+  linkType: string;
+  confirmedByAdmin: boolean;
   setTitles: string[];
 }
 
@@ -127,6 +136,27 @@ export interface QuestionDetailDto {
   vocabularyLinks: VocabLinkDetailDto[];
   stimulus: StimulusGroupSummaryDto | null;
   groupQuestions: AdminQuestionRowDto[];
+}
+
+export interface QuestionSourceLinkDto {
+  origin: string;
+  sourceType: string;
+  sourceId: string;
+  sourceQuestionKey: string;
+  sourceStatus: string;
+  sourceMetadata: string;
+  syncedAt: string;
+}
+
+export interface QuestionLinksDto {
+  questionId: string;
+  sources: QuestionSourceLinkDto[];
+  vocabulary: VocabLinkDetailDto[];
+  mockTests: LockTestRefDto[];
+  versions: VersionRefDto[];
+  duplicates: AdminQuestionRowDto[];
+  locked: boolean;
+  lockReason: string | null;
 }
 
 export interface StimulusDetailDto {
@@ -167,6 +197,79 @@ export interface DuplicateGroupDto {
   items: DuplicateQuestionItemDto[];
 }
 
+export interface QuestionBankConflictItemDto {
+  id: number;
+  questionIdA: number;
+  questionIdB: number;
+  stem: string;
+  part: string;
+  status: string;
+  detectedAt: string;
+  questionALocked: boolean;
+  questionBLocked: boolean;
+  questionAPreview: string;
+  questionBPreview: string;
+}
+
+export interface QuestionBankConflictQuestionDto {
+  id: number;
+  code: string | null;
+  part: string;
+  questionText: string;
+  optionsJson: string;
+  correctAnswer: string;
+  explanation: string | null;
+  origin: string | null;
+  approvalStatus: string;
+  locked: boolean;
+  sources: Array<{
+    sourceType: string;
+    sourceId: string;
+    sourceQuestionKey: string;
+    sourceStatus: string;
+  }>;
+  vocabularyLinks: Array<{
+    vocabularyId: string;
+    word: string;
+    linkType: string;
+    confirmedByAdmin: boolean;
+  }>;
+}
+
+export interface QuestionBankConflictDetailDto {
+  id: number;
+  stem: string;
+  status: string;
+  detectedAt: string;
+  canonicalQuestionId: number | null;
+  questionA: QuestionBankConflictQuestionDto;
+  questionB: QuestionBankConflictQuestionDto;
+}
+
+export interface QuestionBankConflictPageDto extends PageResult<QuestionBankConflictItemDto> {}
+
+export interface VocabularyAiJobItemDto {
+  wordId: string;
+  status: 'ACCEPTED' | 'REJECTED' | 'SKIPPED';
+  questionId: number | null;
+  reason: string | null;
+}
+
+export interface VocabularyAiJobDto {
+  id: string;
+  setId: string | null;
+  status: 'QUEUED' | 'RUNNING' | 'COMPLETED' | 'FAILED';
+  totalWords: number;
+  generatedCount: number;
+  acceptedCount: number;
+  rejectedCount: number;
+  report: VocabularyAiJobItemDto[];
+  createdAt: string | null;
+  startedAt: string | null;
+  completedAt: string | null;
+  errorMessage: string | null;
+}
+
 export interface TrashQuestionDto {
   id: string;
   code: string | null;
@@ -202,6 +305,13 @@ export interface BackfillReportDto {
     matchedMockQuestionId: number | null;
     questionPreview: string;
   }>;
+  rejectedTotal: number;
+  rejectedQuestions: Array<{
+    sourceType: string;
+    sourceId: string;
+    sourceQuestionKey: string | null;
+    reason: string;
+  }>;
 }
 
 export interface VocabReconcileReportDto {
@@ -213,6 +323,57 @@ export interface VocabReconcileReportDto {
   skippedAmbiguous: number;
   skippedMissingWord: number;
   skippedAlreadyOrDeleted: number;
+}
+
+export interface QuestionBankSyncStatusDto {
+  totalQuestions: number;
+  orphanedCount: number;
+  missingDifficultyCount: number;
+  conflictCount: number;
+  byOrigin: Record<string, number>;
+  bySourceType: Record<string, number>;
+  byDifficulty: Record<string, number>;
+}
+
+export interface QuestionBankImportReportDto {
+  batchId: string;
+  dryRun: boolean;
+  totalRows: number;
+  newCount: number;
+  duplicateCount: number;
+  conflictCount: number;
+  importedCount: number;
+  errorCount: number;
+  mediaAssetsCreated: number;
+  mediaAssetsReused: number;
+  errors: Array<{
+    rowNumber: number;
+    sourceType: string;
+    sourceId: string | null;
+    sourceQuestionKey: string;
+    reason: string;
+  }>;
+}
+
+export interface QuestionBankImportBatchDto {
+  id: string;
+  fileName: string;
+  status: string;
+  totalRows: number;
+  createdCount: number;
+  duplicateCount: number;
+  conflictCount: number;
+  errorCount: number;
+  createdBy: string | null;
+  createdAt: string;
+  committedAt: string | null;
+}
+
+export interface QuestionBankImportRollbackDto {
+  batchId: string;
+  deletedCount: number;
+  skippedUsedCount: number;
+  skippedLockedCount: number;
 }
 
 export interface QuestionFilterParams {
@@ -227,6 +388,11 @@ export interface QuestionFilterParams {
   usage?: 'used' | 'unused' | '';
   approvalStatus?: string;
   sourceStatus?: string;
+  difficulty?: string;
+  difficultySource?: string;
+  status?: string;
+  hasConflict?: boolean;
+  vocabWordId?: string;
   autoGenerated?: boolean;
   duplicatesOnly?: boolean;
   includeDeleted?: boolean;
@@ -257,6 +423,11 @@ function buildQuestionQuery(params: QuestionFilterParams): string {
   if (params.sourceStatus && params.sourceStatus !== 'ALL') {
     qs.set('sourceStatus', params.sourceStatus);
   }
+  if (params.difficulty && params.difficulty !== 'ALL') qs.set('difficulty', params.difficulty);
+  if (params.difficultySource && params.difficultySource !== 'ALL') qs.set('difficultySource', params.difficultySource);
+  if (params.status && params.status !== 'ALL') qs.set('status', params.status);
+  if (typeof params.hasConflict === 'boolean') qs.set('hasConflict', String(params.hasConflict));
+  if (params.vocabWordId) qs.set('vocabWordId', params.vocabWordId);
   if (typeof params.autoGenerated === 'boolean') {
     qs.set('autoGenerated', String(params.autoGenerated));
   }
@@ -292,6 +463,12 @@ export async function getQuestionBankSummaryV2(): Promise<QuestionBankSummaryDto
 export async function getQuestionDetailV2(id: string): Promise<QuestionDetailDto> {
   return apiRequest<QuestionDetailDto>(
     `/api/admin/question-bank/v2/questions/${encodeURIComponent(id)}/detail`,
+  );
+}
+
+export async function getQuestionLinksV2(id: string): Promise<QuestionLinksDto> {
+  return apiRequest<QuestionLinksDto>(
+    `/api/admin/question-bank/v2/questions/${encodeURIComponent(id)}/links`,
   );
 }
 
@@ -333,6 +510,38 @@ export async function updateStimulusGroup(
 
 export async function listAggregationSourcesV2(): Promise<AggregationSourceDto[]> {
   return apiRequest<AggregationSourceDto[]>('/api/admin/question-bank/v2/aggregation/sources');
+}
+
+export async function getQuestionBankSyncStatus(): Promise<QuestionBankSyncStatusDto> {
+  return apiRequest<QuestionBankSyncStatusDto>('/api/admin/question-bank/v2/sync-status');
+}
+
+export async function importQuestionBankFile(
+  file: File,
+  dryRun: boolean,
+  mediaRoot?: string,
+): Promise<QuestionBankImportReportDto> {
+  const form = new FormData();
+  form.append('file', file);
+  const params = new URLSearchParams({ dryRun: String(dryRun) });
+  if (mediaRoot?.trim()) params.set('mediaRoot', mediaRoot.trim());
+  return uploadAuthRequest<QuestionBankImportReportDto>(
+    `/api/admin/question-bank/v2/import?${params.toString()}`,
+    form,
+  );
+}
+
+export async function listQuestionBankImportBatches(): Promise<QuestionBankImportBatchDto[]> {
+  return apiRequest<QuestionBankImportBatchDto[]>('/api/admin/question-bank/v2/import/batches');
+}
+
+export async function rollbackQuestionBankImportBatch(
+  batchId: string,
+): Promise<QuestionBankImportRollbackDto> {
+  return writeAuthRequest<QuestionBankImportRollbackDto>(
+    'POST',
+    `/api/admin/question-bank/v2/import/batches/${encodeURIComponent(batchId)}/rollback`,
+  );
 }
 
 export async function runAggregationBackfill(params: {
@@ -386,6 +595,42 @@ export async function excludeDuplicatePairV2(payload: {
     questionIdB: Number(payload.questionIdB),
     contentHash: payload.contentHash ?? null,
   });
+}
+
+export async function listQuestionBankConflicts(params: {
+  status?: string;
+  page?: number;
+  size?: number;
+}): Promise<QuestionBankConflictPageDto> {
+  const qs = new URLSearchParams({
+    status: params.status ?? 'OPEN',
+    page: String(params.page ?? 0),
+    size: String(params.size ?? 20),
+  });
+  return apiRequest<QuestionBankConflictPageDto>(`/api/admin/question-bank/v2/conflicts?${qs}`);
+}
+
+export async function getQuestionBankConflict(id: number): Promise<QuestionBankConflictDetailDto> {
+  return apiRequest<QuestionBankConflictDetailDto>(`/api/admin/question-bank/v2/conflicts/${id}`);
+}
+
+export async function resolveQuestionBankConflict(
+  id: number,
+  payload: { action: 'MERGE' | 'KEEP_BOTH' | 'IGNORE'; canonicalQuestionId?: number; note?: string },
+): Promise<{ conflictId: number; status: string; canonicalQuestionId: number | null; message: string }> {
+  return writeAuthRequest('POST', `/api/admin/question-bank/v2/conflicts/${id}/resolve`, payload);
+}
+
+export async function startVocabularyAiJob(payload: {
+  setId?: string;
+  wordIds?: string[];
+  maxQuestions?: number;
+}): Promise<VocabularyAiJobDto> {
+  return writeAuthRequest('POST', '/api/admin/question-bank/vocabulary-ai/jobs', payload);
+}
+
+export async function getVocabularyAiJob(id: string): Promise<VocabularyAiJobDto> {
+  return apiRequest<VocabularyAiJobDto>(`/api/admin/question-bank/vocabulary-ai/jobs/${id}`);
 }
 
 export async function listTrashQuestionsV2(params: {
@@ -445,6 +690,20 @@ export async function bulkRejectQuestions(ids: string[]): Promise<BulkActionResu
   return mergeBulkOutcomes(results);
 }
 
+export async function bulkUnapproveQuestions(ids: string[]): Promise<BulkActionResultDto> {
+  const batches = chunkIdsForBulk(ids);
+  const results: BulkActionResultDto[] = [];
+  for (const batch of batches) {
+    const res = await writeAuthRequest<BulkActionResultDto>(
+      'POST',
+      BULK_UNAPPROVE_QUESTIONS_PATH,
+      { ids: batch.map((x) => Number(x)) },
+    );
+    results.push(res);
+  }
+  return mergeBulkOutcomes(results);
+}
+
 export async function approveQuestionsBySource(
   sourceType: string,
   sourceId: string,
@@ -461,6 +720,7 @@ export async function updateBankQuestion(
   payload: {
     part: string;
     questionText: string;
+    status: string;
     passage?: string | null;
     audioUrl?: string | null;
     imageUrl?: string | null;
@@ -503,5 +763,51 @@ export async function removeQuestionVocabularyLink(
   await writeAuthRequest(
     'DELETE',
     `/api/admin/question-bank/questions/${encodeURIComponent(questionId)}/vocabulary/${encodeURIComponent(vocabularyId)}`,
+  );
+}
+
+export async function decideQuestionVocabularyLink(
+  questionId: string,
+  vocabularyId: string,
+  decision: 'confirm' | 'reject',
+): Promise<{ vocabularyId: string; status: string; reason: string }> {
+  return writeAuthRequest(
+    'POST',
+    `/api/admin/question-bank/v2/questions/${encodeURIComponent(questionId)}/vocabulary/${encodeURIComponent(vocabularyId)}/${decision}`,
+  );
+}
+
+export interface ConflictReevaluationCandidateDto {
+  conflictId: number;
+  questionIdA: number;
+  questionIdB: number;
+  part: string;
+  reason: string;
+}
+
+export interface ConflictReevaluationResultDto {
+  dryRun: boolean;
+  batchId: string | null;
+  scannedCount: number;
+  dismissedCount: number;
+  keptCount: number;
+  candidates: ConflictReevaluationCandidateDto[];
+}
+
+export async function reevaluateQuestionBankConflicts(
+  dryRun: boolean,
+): Promise<ConflictReevaluationResultDto> {
+  return writeAuthRequest(
+    'POST',
+    `/api/admin/question-bank/v2/conflicts/reevaluate?dryRun=${dryRun ? 'true' : 'false'}`,
+  );
+}
+
+export async function rollbackConflictReevaluation(
+  batchId: string,
+): Promise<{ batchId: string; reopenedCount: number; message: string }> {
+  return writeAuthRequest(
+    'POST',
+    `/api/admin/question-bank/v2/conflicts/reevaluate/rollback?batchId=${encodeURIComponent(batchId)}`,
   );
 }

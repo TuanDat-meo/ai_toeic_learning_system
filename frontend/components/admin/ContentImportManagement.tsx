@@ -657,6 +657,20 @@ export function ContentImportManagement() {
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
+          <Link
+            href="/admin/content/questions"
+            className="inline-flex h-11 items-center gap-2 rounded-xl border border-slate-200 bg-white px-4 text-sm font-semibold text-slate-700 shadow-xs transition hover:bg-slate-50"
+          >
+            <Database size={16} aria-hidden="true" />
+            Mở Ngân hàng câu hỏi
+          </Link>
+          <Link
+            href="/admin/content/mock-tests"
+            className="inline-flex h-11 items-center gap-2 rounded-xl border border-indigo-200 bg-indigo-50/70 px-4 text-sm font-semibold text-indigo-700 shadow-xs transition hover:bg-indigo-100"
+          >
+            <FileJson2 size={16} aria-hidden="true" />
+            Nhập đề thi thử (ETS)
+          </Link>
           <div className="hidden items-center gap-2 rounded-xl border border-blue-100 bg-blue-50 px-3 py-2 text-xs font-medium text-blue-800 sm:flex">
             <ShieldCheck size={16} aria-hidden="true" />
             Admin và giáo viên tạo preview · admin publish

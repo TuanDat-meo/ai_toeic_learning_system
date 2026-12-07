@@ -224,7 +224,9 @@ class MockTestComposeIntegrationTest {
                         .with(user(adminEmail).roles("ADMIN")))
                 .andExpect(status().isCreated())
                 .andReturn();
-        long newVersionId = objectMapper.readTree(verRes.getResponse().getContentAsString()).path("id").asLong();
+        JsonNode versionResponse = objectMapper.readTree(verRes.getResponse().getContentAsString());
+        long newVersionId = versionResponse.path("id").asLong();
+        assertThat(versionResponse.path("options").size()).isEqualTo(2);
         mockMvc.perform(post("/api/admin/question-bank/questions/" + newVersionId + "/approve").with(csrf())
                         .with(user(adminEmail).roles("ADMIN")))
                 .andExpect(status().isOk());

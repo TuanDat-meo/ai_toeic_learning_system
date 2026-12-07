@@ -77,13 +77,17 @@ class VocabularyExtractionIntegrationTest {
     @Test
     void reExtractionIsIdempotentAndDoesNotOverwriteEditedOrRemovedWords() {
         String sourceId = "src-ext-" + UUID.randomUUID().toString().substring(0, 8);
+        String testPrefix = "qbtest" + UUID.randomUUID().toString().replace("-", "").substring(0, 12);
+        String negotiateLemma = testPrefix + "negotiate";
+        String agendaLemma = testPrefix + "agenda";
+        String deadlineLemma = testPrefix + "deadline";
         var first = extractionService.extract(
                 VocabularyExtractionService.SOURCE_READING_CARD,
                 sourceId,
                 "Reading Lesson 1",
                 List.of(
-                        new VocabularyExtractionService.ExtractedWord("negotiate", "/nɪˈɡəʊʃieɪt/", "Verb", "đàm phán", "We negotiate terms.", null, "Context 1"),
-                        new VocabularyExtractionService.ExtractedWord("agenda", "/əˈdʒendə/", "Noun", "chương trình nghị sự", null, null, "Context 2")
+                        new VocabularyExtractionService.ExtractedWord(negotiateLemma, "/nɪˈɡəʊʃieɪt/", "Verb", "đàm phán", "We negotiate terms.", null, "Context 1"),
+                        new VocabularyExtractionService.ExtractedWord(agendaLemma, "/əˈdʒendə/", "Noun", "chương trình nghị sự", null, null, "Context 2")
                 ));
         assertThat(first.setId()).isNotNull();
         createdVocabSetIds.add(first.setId());
@@ -91,17 +95,17 @@ class VocabularyExtractionIntegrationTest {
         assertThat(first.createdWords()).isEqualTo(2);
 
         String negotiateId = jdbc.queryForObject(
-                "SELECT w.id FROM vocabulary_set_words sw JOIN vocabulary_items w ON w.id = sw.word_id WHERE sw.set_id = ? AND w.lemma = 'negotiate'",
-                String.class, first.setId());
+                "SELECT w.id FROM vocabulary_set_words sw JOIN vocabulary_items w ON w.id = sw.word_id WHERE sw.set_id = ? AND w.lemma = ?",
+                String.class, first.setId(), negotiateLemma);
         String agendaId = jdbc.queryForObject(
-                "SELECT w.id FROM vocabulary_set_words sw JOIN vocabulary_items w ON w.id = sw.word_id WHERE sw.set_id = ? AND w.lemma = 'agenda'",
-                String.class, first.setId());
+                "SELECT w.id FROM vocabulary_set_words sw JOIN vocabulary_items w ON w.id = sw.word_id WHERE sw.set_id = ? AND w.lemma = ?",
+                String.class, first.setId(), agendaLemma);
         createdWordIds.add(negotiateId);
         createdWordIds.add(agendaId);
 
         // Admin edits negotiate & removes agenda from the set (soft delete link)
         vocabularyService.updateWord(negotiateId, new VocabularyService.UpdateWordRequest(
-                "negotiate", "/nɪˈɡəʊʃieɪt/", "Verb", "thương lượng (admin sửa)", "EDITOR", true,
+                negotiateLemma, "/nɪˈɡəʊʃieɪt/", "Verb", "thương lượng (admin sửa)", "EDITOR", true,
                 "Admin example.", "", "B2", null, null, null, null, null, null, null, null));
         jdbc.update("UPDATE vocabulary_set_words SET deleted_at = now() WHERE set_id = ? AND word_id = ?", first.setId(), agendaId);
 
@@ -111,9 +115,9 @@ class VocabularyExtractionIntegrationTest {
                 sourceId,
                 "Reading Lesson 1 Renamed",
                 List.of(
-                        new VocabularyExtractionService.ExtractedWord("negotiate", "/nɪˈɡəʊʃieɪt/", "Verb", "nghĩa tự động ghi đè", null, null, null),
-                        new VocabularyExtractionService.ExtractedWord("agenda", "/əˈdʒendə/", "Noun", "chương trình", null, null, null),
-                        new VocabularyExtractionService.ExtractedWord("deadline", "/ˈdedlaɪn/", "Noun", "hạn chót", null, null, "Before deadline.")
+                        new VocabularyExtractionService.ExtractedWord(negotiateLemma, "/nɪˈɡəʊʃieɪt/", "Verb", "nghĩa tự động ghi đè", null, null, null),
+                        new VocabularyExtractionService.ExtractedWord(agendaLemma, "/əˈdʒendə/", "Noun", "chương trình", null, null, null),
+                        new VocabularyExtractionService.ExtractedWord(deadlineLemma, "/ˈdedlaɪn/", "Noun", "hạn chót", null, null, "Before deadline.")
                 ));
 
         assertThat(second.createdSet()).isFalse();
