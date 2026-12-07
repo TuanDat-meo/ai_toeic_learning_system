@@ -144,6 +144,8 @@ export function getOriginDisplayLabel(origin: string | null | undefined): string
       return 'Import';
     case 'GRAMMAR':
       return 'Ngữ pháp';
+    case 'VOCABULARY':
+      return 'Từ vựng';
     default:
       return origin || 'Chưa phân loại';
   }

@@ -306,6 +306,8 @@ export const QuestionBankQuestionsTab: React.FC<QuestionBankQuestionsTabProps> =
             <option value="ALL">Tất cả nguồn</option>
             <option value="READING">Reading</option>
             <option value="LISTENING">Listening</option>
+            <option value="GRAMMAR">Ngữ pháp</option>
+            <option value="VOCABULARY">Từ vựng</option>
             <option value="MOCK_TEST">Đề thi thử</option>
             <option value="MANUAL">Nhập tay</option>
           </select>

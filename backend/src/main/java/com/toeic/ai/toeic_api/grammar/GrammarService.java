@@ -1302,6 +1302,8 @@ public class GrammarService {
             validateTopic(title, englishTitle, part, targetScore, status, summary, formula, grammarGroup,
                     parentTopicId, difficulty, topicParts, theoryFields, metadataFields, exampleFields,
                     wordFamilyWords);
+        } else {
+            validateGrammarGroup(grammarGroup);
         }
 
         List<String> existing = jdbc.query(
@@ -1780,17 +1782,13 @@ public class GrammarService {
         if (part == null || !TOEIC_PARTS.contains(formatPart(part))) {
             throw badRequest("Part TOEIC không hợp lệ.");
         }
-        if (grammarGroup == null || grammarGroup.isBlank()
-                || !Boolean.TRUE.equals(jdbc.query(
-                        "SELECT EXISTS(SELECT 1 FROM grammar_categories WHERE code = ?)",
-                        rs -> rs.next() && rs.getBoolean(1), grammarGroup))) {
-            throw badRequest("Chọn một nhóm ngữ pháp đang tồn tại.");
-        }
+        validateGrammarGroup(grammarGroup);
         if (toeicParts == null || toeicParts.size() > TOEIC_PARTS.size()
                 || toeicParts.stream().anyMatch(value -> !TOEIC_PARTS.contains(value))
                 || toeicParts.stream().distinct().count() != toeicParts.size()) {
             throw badRequest("Các Part TOEIC phải là Part 5, Part 6 hoặc Part 7.");
         }
+
         if (parentTopicId != null) {
             if (parentTopicId.isBlank()
                     || !Boolean.TRUE.equals(jdbc.query(
@@ -1830,6 +1828,15 @@ public class GrammarService {
             if (wordFamilyWords.size() > 100) {
                 throw badRequest("Một Word Family không được vượt quá 100 từ.");
             }
+        }
+    }
+
+    private void validateGrammarGroup(String grammarGroup) {
+        if (grammarGroup == null || grammarGroup.isBlank()
+                || !Boolean.TRUE.equals(jdbc.query(
+                        "SELECT EXISTS(SELECT 1 FROM grammar_categories WHERE code = ?)",
+                        rs -> rs.next() && rs.getBoolean(1), grammarGroup))) {
+            throw badRequest("Chọn một nhóm ngữ pháp đang tồn tại.");
         }
     }
 

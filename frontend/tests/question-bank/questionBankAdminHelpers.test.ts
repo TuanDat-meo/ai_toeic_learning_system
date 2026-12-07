@@ -7,6 +7,7 @@ import {
   chunkIdsForBulk,
   compareQuestionSourceValues,
   collectGroupQuestionIds,
+  getOriginDisplayLabel,
   isQuestionLockConflictError,
   MAX_BULK_BATCH_SIZE,
   mergeBulkOutcomes,
@@ -105,4 +106,9 @@ test("source metadata parser safely rejects invalid and non-object JSON", () => 
   assert.deepEqual(parseQuestionSourceMetadata('{"sourcePage":"4"}'), { sourcePage: "4" });
   assert.equal(parseQuestionSourceMetadata("not-json"), null);
   assert.equal(parseQuestionSourceMetadata("[]"), null);
+});
+
+test("origin labels include grammar and vocabulary question sources", () => {
+  assert.equal(getOriginDisplayLabel("GRAMMAR"), "Ngữ pháp");
+  assert.equal(getOriginDisplayLabel("VOCABULARY"), "Từ vựng");
 });

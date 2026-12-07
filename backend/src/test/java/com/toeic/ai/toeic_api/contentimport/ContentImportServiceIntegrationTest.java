@@ -35,6 +35,42 @@ class ContentImportServiceIntegrationTest {
     private JdbcTemplate jdbcTemplate;
 
     @Test
+    void importsLegacyGrammarSourceUsingTheDefaultSystemGroup() throws Exception {
+        String suffix = java.util.UUID.randomUUID().toString().replace("-", "");
+        String code = "CD" + suffix.substring(0, 12).toUpperCase(java.util.Locale.ROOT);
+        String title = "Phát Âm import test " + suffix;
+        var file = new MockMultipartFile("file", "Chuyen_De_01_Phat_Am.json", "application/json",
+                """
+                {
+                  "id": 1,
+                  "topicCode": "%s",
+                  "codeName": "Phat_Am",
+                  "titleVi": "%s",
+                  "titleEn": "Pronunciation",
+                  "category": "Ngữ Âm (Phonetics)",
+                  "description": "Quy tắc phát âm tiếng Anh.",
+                  "coreTheory": "Hệ thống âm và quy tắc phát âm.",
+                  "jsonFile": "Chuyen_De_01_Phat_Am.json",
+                  "markdownFile": "Chuyen_De_01_Phat_Am.md"
+                }
+                """.formatted(code, title).getBytes(java.nio.charset.StandardCharsets.UTF_8));
+
+        assertThat(jdbcTemplate.queryForObject(
+                "SELECT count(*) FROM grammar_categories WHERE code = 'other' AND is_system",
+                Integer.class)).isEqualTo(1);
+
+        var preview = previewGrammar(file);
+        assertThat(preview.batch().validCount()).isEqualTo(1);
+
+        var published = importService.publish(preview.batch().id(), null);
+
+        assertThat(published.publishedCount()).isEqualTo(1);
+        assertThat(jdbcTemplate.queryForObject(
+                "SELECT grammar_group FROM grammar_topics WHERE code = ?", String.class, code))
+                .isEqualTo("other");
+    }
+
+    @Test
     void doesNotTreatDeletedGrammarTopicAsAnExistingImportDuplicate() {
         String suffix = java.util.UUID.randomUUID().toString().replace("-", "");
         String code = "I" + suffix.substring(0, 31);
