@@ -6,6 +6,12 @@ import { usePathname } from 'next/navigation';
 import { ArrowLeft, History, MessageCircle, MessageSquarePlus, Reply, Send, Sparkles, Trash2, X } from 'lucide-react';
 import { getCurrentUser, type AuthUser } from '@/lib/api/auth';
 import {
+  getStudentBillingOverview,
+  getStudentFeatureUsage,
+  type FeatureQuotaUsage,
+  type StudentSubscription,
+} from '@/lib/api/billing';
+import {
   askAiChat,
   chatHeartbeat,
   deleteAiChatSession,
@@ -124,10 +130,41 @@ export function StudentChatBubble() {
   const [isMockExamActive, setIsMockExamActive] = useState(false);
   const [aiLimit, setAiLimit] = useState(30);
   const [aiUsedToday, setAiUsedToday] = useState(0);
+  const [activeSubscription, setActiveSubscription] = useState<StudentSubscription | null>(null);
+  const [aiQuotaUsage, setAiQuotaUsage] = useState<FeatureQuotaUsage | null>(null);
   const listRef = useRef<HTMLDivElement>(null);
 
   const isAdminUser = user?.role === 'ADMIN';
   const activeQuickStarters = isAdminUser ? ADMIN_QUICK_STARTERS : STUDENT_QUICK_STARTERS;
+
+  const refreshStudentSubscriptionState = useCallback(async () => {
+    if (!user || user.role !== 'STUDENT') {
+      setActiveSubscription(null);
+      setAiQuotaUsage(null);
+      return;
+    }
+    const [billingRes, usageRes] = await Promise.allSettled([
+      getStudentBillingOverview(),
+      getStudentFeatureUsage(),
+    ]);
+    if (billingRes.status === 'fulfilled') {
+      setActiveSubscription(billingRes.value.currentSubscription);
+    }
+    if (usageRes.status === 'fulfilled') {
+      const ai = usageRes.value.find((item) => item.featureKey === 'AI_ASSISTANT') ?? null;
+      setAiQuotaUsage(ai);
+    }
+  }, [user]);
+
+  useEffect(() => {
+    void refreshStudentSubscriptionState();
+    window.addEventListener('toeic:subscription-updated', refreshStudentSubscriptionState);
+    window.addEventListener('learning-quota-updated', refreshStudentSubscriptionState);
+    return () => {
+      window.removeEventListener('toeic:subscription-updated', refreshStudentSubscriptionState);
+      window.removeEventListener('learning-quota-updated', refreshStudentSubscriptionState);
+    };
+  }, [refreshStudentSubscriptionState]);
 
   const loadAiSessions = useCallback(async () => {
     if (!user) {
@@ -284,9 +321,24 @@ export function StudentChatBubble() {
     setError('');
     setShowAiHistory(false);
     const today = new Date().toISOString().slice(0, 10);
-    const used = Number(localStorage.getItem(`toeic_ai_chat_count_${today}`) || 0);
-    if (!isAdminUser && aiLimit > 0 && used >= aiLimit) {
-      setError(`Bạn đã dùng hết ${aiLimit} lượt hỏi Trợ lý AI hôm nay. Vui lòng quay lại vào ngày mai!`);
+    const effectiveLimit = !isAdminUser && activeSubscription
+      ? activeSubscription.aiAccessMode === 'DISABLED'
+        ? -1
+        : activeSubscription.aiAccessMode === 'UNLIMITED'
+          ? 0
+          : (aiQuotaUsage?.limit ?? activeSubscription.maxAiQueriesPerDay ?? aiLimit)
+      : aiLimit;
+    const effectiveUsed = !isAdminUser && aiQuotaUsage
+      ? aiQuotaUsage.used
+      : Number(localStorage.getItem(`toeic_ai_chat_count_${today}`) || 0);
+
+    if (!isAdminUser && effectiveLimit === -1) {
+      setError('Gói học hiện tại chưa mở khóa Trợ lý AI. Vui lòng nâng cấp lên Gói Pro hoặc Premium để sử dụng!');
+      setSending(false);
+      return;
+    }
+    if (!isAdminUser && effectiveLimit > 0 && effectiveUsed >= effectiveLimit) {
+      setError(`Bạn đã dùng hết ${effectiveLimit} lượt hỏi Trợ lý AI hôm nay. Vui lòng quay lại vào ngày mai hoặc nâng cấp gói!`);
       setSending(false);
       return;
     }
@@ -315,8 +367,9 @@ export function StudentChatBubble() {
 
       try {
         if (!isAdminUser) {
-          localStorage.setItem(`toeic_ai_chat_count_${today}`, String(used + 1));
-          setAiUsedToday(used + 1);
+          localStorage.setItem(`toeic_ai_chat_count_${today}`, String(effectiveUsed + 1));
+          setAiUsedToday(effectiveUsed + 1);
+          void refreshStudentSubscriptionState();
         }
       } catch {}
 
@@ -428,7 +481,17 @@ export function StudentChatBubble() {
                 {tab === 'discussion' && <span className="font-normal text-emerald-600 text-xs">• {onlineCount} online</span>}
                 {tab === 'ai' && (
                   <span className="shrink-0 rounded-full bg-blue-50 px-2 py-0.5 text-[10px] font-semibold text-blue-700 border border-blue-200 dark:bg-blue-950/60 dark:text-blue-300 dark:border-blue-800">
-                    Lượt hôm nay: {isAdminUser || aiLimit === 0 ? '∞' : `${aiUsedToday}/${aiLimit}`}
+                    {isAdminUser
+                      ? 'Lượt hôm nay: ∞'
+                      : activeSubscription?.aiAccessMode === 'DISABLED'
+                        ? 'AI: Cần nâng cấp'
+                        : activeSubscription?.aiAccessMode === 'UNLIMITED'
+                          ? 'Lượt hôm nay: ∞'
+                          : activeSubscription?.aiAccessMode === 'LIMITED'
+                            ? `Lượt hôm nay: ${aiQuotaUsage?.used ?? aiUsedToday}/${aiQuotaUsage?.limit ?? activeSubscription.maxAiQueriesPerDay}`
+                            : aiLimit === 0
+                              ? 'Lượt hôm nay: ∞'
+                              : `Lượt hôm nay: ${aiUsedToday}/${aiLimit}`}
                   </span>
                 )}
               </h2>

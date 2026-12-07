@@ -2,6 +2,10 @@
 
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import {
+  CheckCheck,
+  Database,
+  Headphones,
+  Image as ImageIcon,
   AlertTriangle,
   ArrowDown,
   ArrowUp,
@@ -16,8 +20,17 @@ import {
   Search,
   Sparkles,
   Trash2,
+  Upload,
   X,
 } from "lucide-react";
+import { QUESTION_DIFFICULTY_BANDS } from "@/app/admin/content/questions/types";
+import { QuestionBankImportWorkflowPanel } from "@/components/admin/content/questions/QuestionBankImportWorkflowPanel";
+import {
+  bulkApproveQuestions,
+  getQuestionBankSummaryV2,
+  listFilteredQuestionIdsV2,
+  type QuestionBankSummaryDto,
+} from "@/lib/api/question-bank-admin";
 import {
   autoSuggestComposedQuestions,
   cloneComposedTestToDraft,
@@ -102,8 +115,10 @@ export const MockTestComposeWizardModal: React.FC<MockTestComposeWizardModalProp
   const [validation, setValidation] = useState<ValidationReportDto | null>(null);
   const [confirmCustomStructure, setConfirmCustomStructure] = useState(false);
 
-  // Candidate search
+  // Candidate search & Question Bank V2 sync
   const [candPart, setCandPart] = useState<string>("PART_1");
+  const [candDifficulty, setCandDifficulty] = useState<string>("ALL");
+  const [candSkill, setCandSkill] = useState<string>("ALL");
   const [candOrigin, setCandOrigin] = useState<string>("ALL");
   const [candUsage, setCandUsage] = useState<string>("");
   const [candKeyword, setCandKeyword] = useState<string>("");
@@ -113,6 +128,11 @@ export const MockTestComposeWizardModal: React.FC<MockTestComposeWizardModalProp
   const [candItems, setCandItems] = useState<CandidateQuestionDto[]>([]);
   const [candGroups, setCandGroups] = useState<CandidateGroupDto[]>([]);
   const [candLoading, setCandLoading] = useState<boolean>(false);
+  const [bankSummary, setBankSummary] = useState<QuestionBankSummaryDto | null>(null);
+  const [showBankImportPanel, setShowBankImportPanel] = useState<boolean>(false);
+  const [bankImportTick, setBankImportTick] = useState<number>(0);
+  const [approvingDrafts, setApprovingDrafts] = useState<boolean>(false);
+  const [wizardNotice, setWizardNotice] = useState<string | null>(null);
 
   // Auto-suggest preview
   const [suggestPreview, setSuggestPreview] = useState<AutoSuggestResponseDto | null>(null);
@@ -153,11 +173,23 @@ export const MockTestComposeWizardModal: React.FC<MockTestComposeWizardModalProp
     setDirty(false);
   }, []);
 
+  const loadBankSummary = useCallback(async () => {
+    try {
+      const sum = await getQuestionBankSummaryV2();
+      setBankSummary(sum);
+    } catch {
+      // Non-blocking: older sessions or restricted permissions still search candidates
+    }
+  }, []);
+
   useEffect(() => {
     if (!isOpen) return;
     setError(null);
+    setWizardNotice(null);
     setSuggestPreview(null);
     setConfirmCustomStructure(false);
+    setShowBankImportPanel(false);
+    void loadBankSummary();
     if (initialTestId) {
       setLoadingTest(true);
       getComposedTestDetail(initialTestId)
@@ -190,6 +222,8 @@ export const MockTestComposeWizardModal: React.FC<MockTestComposeWizardModalProp
       setCandLoading(true);
       const res = await searchComposeCandidates({
         part: candPart,
+        difficulty: candDifficulty,
+        skill: candSkill,
         origin: candOrigin,
         usage: candUsage,
         keyword: candKeyword,
@@ -205,7 +239,7 @@ export const MockTestComposeWizardModal: React.FC<MockTestComposeWizardModalProp
     } finally {
       setCandLoading(false);
     }
-  }, [candPart, candOrigin, candUsage, candKeyword, groupByStimulus, candPage]);
+  }, [candPart, candDifficulty, candSkill, candOrigin, candUsage, candKeyword, groupByStimulus, candPage]);
 
   useEffect(() => {
     if (isOpen && step === 2) {
@@ -395,6 +429,29 @@ export const MockTestComposeWizardModal: React.FC<MockTestComposeWizardModalProp
     }
   };
 
+  const handleQuickApprovePendingDrafts = async () => {
+    if (approvingDrafts || lockedForEditing) return;
+    setApprovingDrafts(true);
+    setError(null);
+    try {
+      const matched = await listFilteredQuestionIdsV2({ approvalStatus: "DRAFT" });
+      if (matched.ids.length === 0) {
+        setWizardNotice("Không còn câu hỏi Nháp (DRAFT) nào cần duyệt trong Ngân hàng.");
+        await loadBankSummary();
+        return;
+      }
+      const res = await bulkApproveQuestions(matched.ids);
+      setWizardNotice(
+        `Đã duyệt nhanh ${res.successCount}/${matched.ids.length} câu hỏi Ngân hàng sang APPROVED để ghép đề ngay!`
+      );
+      await Promise.all([loadBankSummary(), loadCandidates()]);
+    } catch (err) {
+      setError(normalizeAdminApiError(err).message);
+    } finally {
+      setApprovingDrafts(false);
+    }
+  };
+
   const handleAutoSuggest = async () => {
     try {
       setBusy(true);
@@ -458,8 +515,8 @@ export const MockTestComposeWizardModal: React.FC<MockTestComposeWizardModalProp
                 </span>
               )}
             </div>
-            <p className="text-xs text-amber-800 mt-0.5 font-medium">
-              Lưu ý Bước 5: Đề tạo từ ngân hàng chưa nên mở cho học viên thật trước khi hoàn tất chấm điểm phía server (Bước 6).
+            <p className="text-xs text-indigo-800 mt-0.5 font-medium">
+              Liên kết trực tiếp Ngân hàng câu hỏi đã duyệt (APPROVED) · Hỗ trợ Import V2 (Dry-run) &amp; tách nguyên nhóm Listening/Reading cho học viên thi ngay.
             </p>
           </div>
           <div className="flex items-center gap-2">
@@ -515,6 +572,19 @@ export const MockTestComposeWizardModal: React.FC<MockTestComposeWizardModalProp
           ))}
         </div>
 
+        {wizardNotice && (
+          <div className="mx-6 mt-3 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-2 text-xs text-emerald-900 flex items-center justify-between gap-2">
+            <span>{wizardNotice}</span>
+            <button
+              type="button"
+              onClick={() => setWizardNotice(null)}
+              className="font-semibold underline cursor-pointer"
+            >
+              Đóng
+            </button>
+          </div>
+        )}
+
         {error && (
           <div className="mx-6 mt-3 rounded-xl border border-rose-200 bg-rose-50 px-4 py-2.5 text-xs text-rose-800 flex items-center justify-between gap-2">
             <span>{error}</span>
@@ -533,7 +603,7 @@ export const MockTestComposeWizardModal: React.FC<MockTestComposeWizardModalProp
           {loadingTest ? (
             <div className="py-16 text-center text-sm text-slate-500">Đang tải dữ liệu đề thi...</div>
           ) : step === 1 ? (
-            <div className="max-w-3xl mx-auto space-y-5 text-xs">
+            <div className="w-full space-y-5 text-xs">
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <label className="block sm:col-span-2">
                   <span className="font-bold text-slate-700">Tên đề thi *</span>
@@ -661,6 +731,75 @@ export const MockTestComposeWizardModal: React.FC<MockTestComposeWizardModalProp
             <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 text-xs">
               {/* Left: Candidate Pool */}
               <div className="lg:col-span-7 space-y-3">
+                {/* Ngân hàng câu hỏi V2 Summary & Quick Import/Approve */}
+                <div className="rounded-2xl border border-indigo-200 bg-indigo-50/60 p-3 space-y-2">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex flex-wrap items-center gap-2 text-[11px]">
+                      <span className="inline-flex items-center gap-1 font-bold text-indigo-900">
+                        <Database className="w-3.5 h-3.5 text-indigo-600" />
+                        Kho Ngân hàng V2:
+                      </span>
+                      <span className="px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 font-bold">
+                        Đã duyệt: {bankSummary?.approvedCount ?? "..."} câu
+                      </span>
+                      {(bankSummary?.draftPendingCount ?? 0) > 0 && (
+                        <span className="px-2 py-0.5 rounded-full bg-amber-100 text-amber-800 font-bold">
+                          Chờ duyệt (DRAFT): {bankSummary?.draftPendingCount} câu
+                        </span>
+                      )}
+                    </div>
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      {(bankSummary?.draftPendingCount ?? 0) > 0 && !lockedForEditing && (
+                        <button
+                          type="button"
+                          disabled={approvingDrafts}
+                          onClick={() => void handleQuickApprovePendingDrafts()}
+                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-bold cursor-pointer disabled:opacity-50"
+                        >
+                          <CheckCheck className="w-3.5 h-3.5" />
+                          {approvingDrafts ? "Đang duyệt..." : "Duyệt nhanh câu nháp"}
+                        </button>
+                      )}
+                      {!lockedForEditing && (
+                        <button
+                          type="button"
+                          onClick={() => setShowBankImportPanel((v) => !v)}
+                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-indigo-300 bg-white hover:bg-indigo-100 text-indigo-800 text-[11px] font-bold cursor-pointer"
+                        >
+                          <Upload className="w-3.5 h-3.5" />
+                          {showBankImportPanel ? "Ẩn khung Import NH" : "Import vào Ngân hàng (Dry-run)"}
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                  {bankSummary?.byPart && (
+                    <div className="flex flex-wrap gap-1.5 text-[10px]">
+                      {TOEIC_PART_ORDER.map((p) => (
+                        <span
+                          key={p}
+                          className="px-1.5 py-0.5 rounded bg-white border border-indigo-100 text-slate-700 font-mono font-semibold"
+                        >
+                          {p.replace("PART_", "P")}: {bankSummary.byPart[p] ?? 0}
+                        </span>
+                      ))}
+                    </div>
+                  )}
+                </div>
+
+                {showBankImportPanel && !lockedForEditing && (
+                  <div className="rounded-2xl border border-indigo-200 bg-white p-3 max-h-[38vh] overflow-y-auto">
+                    <QuestionBankImportWorkflowPanel
+                      refreshTrigger={bankImportTick}
+                      onNotify={(msg) => setWizardNotice(msg)}
+                      onContentChanged={() => {
+                        setBankImportTick((n) => n + 1);
+                        void loadBankSummary();
+                        void loadCandidates();
+                      }}
+                    />
+                  </div>
+                )}
+
                 <div className="rounded-2xl border border-slate-200 p-3 space-y-2 bg-slate-50">
                   <div className="flex flex-wrap items-center gap-2">
                     <select
@@ -674,6 +813,36 @@ export const MockTestComposeWizardModal: React.FC<MockTestComposeWizardModalProp
                           {p.replace("_", " ")} ({countsByPart[p]}/{targetStructure[p]})
                         </option>
                       ))}
+                    </select>
+                    <select
+                      value={candDifficulty}
+                      onChange={(e) => {
+                        setCandDifficulty(e.target.value);
+                        setCandPage(0);
+                      }}
+                      aria-label="Lọc band điểm"
+                      className="rounded-xl border border-slate-200 bg-white px-2.5 py-1.5"
+                    >
+                      <option value="ALL">Mọi Band điểm</option>
+                      {QUESTION_DIFFICULTY_BANDS.map((band) => (
+                        <option key={band} value={band}>
+                          Band {band}
+                        </option>
+                      ))}
+                    </select>
+                    <select
+                      value={candSkill}
+                      onChange={(e) => {
+                        setCandSkill(e.target.value);
+                        setCandPage(0);
+                      }}
+                      aria-label="Lọc kỹ năng"
+                      className="rounded-xl border border-slate-200 bg-white px-2.5 py-1.5"
+                    >
+                      <option value="ALL">Mọi kỹ năng</option>
+                      <option value="Listening">Listening</option>
+                      <option value="Reading">Reading</option>
+                      <option value="Grammar">Grammar</option>
                     </select>
                     <select
                       value={candOrigin}
@@ -824,6 +993,21 @@ export const MockTestComposeWizardModal: React.FC<MockTestComposeWizardModalProp
                               <div className="flex flex-wrap items-center gap-1.5">
                                 <span className="font-bold">#{q.id}</span>
                                 <span className="px-1.5 py-0.5 rounded bg-slate-100 font-semibold">{q.part}</span>
+                                {q.difficulty && (
+                                  <span className="px-1.5 py-0.5 rounded bg-indigo-50 text-indigo-700 font-semibold">
+                                    {q.difficulty}
+                                  </span>
+                                )}
+                                {q.audioUrl && (
+                                  <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-sky-50 text-sky-700 font-semibold">
+                                    <Headphones className="w-3 h-3" /> Audio
+                                  </span>
+                                )}
+                                {q.imageUrl && (
+                                  <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-amber-50 text-amber-800 font-semibold">
+                                    <ImageIcon className="w-3 h-3" /> Ảnh
+                                  </span>
+                                )}
                                 {q.sourceStatus === "ORPHANED" && (
                                   <span className="px-1.5 py-0.5 rounded bg-orange-100 text-orange-800 font-semibold">
                                     ORPHANED
@@ -969,7 +1153,7 @@ export const MockTestComposeWizardModal: React.FC<MockTestComposeWizardModalProp
               </div>
             </div>
           ) : step === 3 ? (
-            <div className="max-w-4xl mx-auto space-y-4 text-xs">
+            <div className="w-full space-y-4 text-xs">
               <div className="flex items-center justify-between">
                 <h3 className="text-sm font-bold text-slate-900">Báo cáo kiểm tra hợp lệ phía máy chủ</h3>
                 <button
@@ -1055,7 +1239,7 @@ export const MockTestComposeWizardModal: React.FC<MockTestComposeWizardModalProp
               )}
             </div>
           ) : (
-            <div className="max-w-3xl mx-auto space-y-3 text-xs">
+            <div className="w-full space-y-3 text-xs">
               <div className="rounded-2xl border border-slate-200 bg-slate-50 p-3 flex items-center gap-2 text-slate-700">
                 <Eye className="w-4 h-4 text-blue-600" />
                 <span>Chế độ xem trước hiển thị đề như học viên thấy trong phòng thi (ẩn đáp án & metadata quản trị).</span>
@@ -1065,6 +1249,16 @@ export const MockTestComposeWizardModal: React.FC<MockTestComposeWizardModalProp
                   <div className="font-bold text-slate-900">
                     Câu {idx + 1} · {it.part.replace("_", " ")}
                   </div>
+                  {it.imageUrl && (
+                    <img
+                      src={it.imageUrl}
+                      alt={`Ảnh minh họa câu ${idx + 1}`}
+                      className="max-h-56 rounded-xl border border-slate-200 object-contain bg-white"
+                    />
+                  )}
+                  {it.audioUrl && (
+                    <audio controls preload="none" src={it.audioUrl} className="w-full h-9" />
+                  )}
                   {it.passage && <div className="rounded-xl bg-slate-50 p-3 whitespace-pre-wrap text-slate-700">{it.passage}</div>}
                   <p className="font-medium text-slate-900">{it.questionText}</p>
                   {it.options && it.options.length > 0 && (

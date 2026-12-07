@@ -75,7 +75,7 @@ public class MockTestService {
     public List<MockTestItem> listPublishedTests(String volId, UUID userId) {
         String sql = """
                 SELECT t.id, t.vol_id, t.title, t.difficulty, t.description,
-                       t.duration_minutes, t.status,
+                       t.duration_minutes, t.status, t.creation_source,
                        (SELECT COUNT(*) FROM mock_test_question_links ql WHERE ql.test_id = t.id) AS total_questions,
                        t.key_vocab::text AS key_vocab,
                        latest.score, latest.listening_score, latest.reading_score,
@@ -112,7 +112,7 @@ public class MockTestService {
     public List<MockTestItem> listTests(String volId, UUID userId) {
         String sql = """
                 SELECT t.id, t.vol_id, t.title, t.difficulty, t.description,
-                       t.duration_minutes, t.status,
+                       t.duration_minutes, t.status, t.creation_source,
                        (SELECT COUNT(*) FROM mock_test_question_links ql WHERE ql.test_id = t.id) AS total_questions,
                        t.key_vocab::text AS key_vocab,
                        latest.score, latest.listening_score, latest.reading_score,
@@ -308,13 +308,15 @@ public class MockTestService {
             }
         }
 
-        boolean hasDup = existingTestId != null || !dupListening.isEmpty() || !dupReading.isEmpty();
+        boolean hasDup = existingTestId != null;
         List<String> partsMsg = new ArrayList<>();
         if (existingTestTitle != null) partsMsg.add("Đề thi \"" + existingTestTitle + "\"");
         if (!dupListening.isEmpty()) partsMsg.add("Listening (" + String.join(", ", dupListening) + ")");
         if (!dupReading.isEmpty()) partsMsg.add("Reading (" + String.join(", ", dupReading) + ")");
         String msg = hasDup
-                ? "Dữ liệu đã tồn tại trong hệ thống: " + String.join(" | ", partsMsg) + ". Bấm \"Cập nhật lại bản mới\" để ghi đè."
+                ? "Đề thi đã tồn tại trong hệ thống: Đề thi \"" + existingTestTitle + "\". Bấm \"Cập nhật lại bản mới\" để ghi đè."
+                : (!dupListening.isEmpty() || !dupReading.isEmpty())
+                ? "Kho Đề thi thử chưa có đề này; các thẻ thành phần trùng tên (" + String.join(" | ", partsMsg) + ") sẽ được đồng bộ cập nhật khi lưu."
                 : "";
         return new MockTestDuplicateCheckResponse(
                 hasDup, existingTestId, existingTestTitle, existingTestStatus, dupListening, dupReading, msg);
@@ -364,7 +366,7 @@ public class MockTestService {
         boolean syncSubModules = request.syncToReadingAndListening() == null || request.syncToReadingAndListening();
 
         MockTestDuplicateCheckResponse dup = checkImportDuplicates(request);
-        if (dup.hasDuplicate() && !overwrite) {
+        if (dup.existingTestId() != null && !overwrite) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, dup.message());
         }
         if (dup.hasDuplicate() && dup.existingTestId() != null) {
@@ -395,7 +397,10 @@ public class MockTestService {
         String description = request.description() != null && !request.description().isBlank()
                 ? request.description().trim()
                 : "Đề thi thử TOEIC đầy đủ 7 Part (" + request.questions().size() + " câu · 120 phút: 45p Listening + 75p Reading).";
-        String keyVocab = toJson(request.keyVocab() == null ? List.of() : request.keyVocab());
+        List<Map<String, Object>> resolvedKeyVocab = (request.keyVocab() != null && !request.keyVocab().isEmpty())
+                ? request.keyVocab()
+                : extractTopKeyVocabFromImport(request.questions(), 45);
+        String keyVocab = toJson(resolvedKeyVocab);
 
         Integer testId = dup.existingTestId();
         if (testId != null) {
@@ -624,6 +629,16 @@ public class MockTestService {
                                 item.options().getOrDefault("D", "")
                         );
                         sq.put("options", optsArr);
+                        if (item.optionTranslations() != null && !item.optionTranslations().isEmpty()) {
+                            List<String> optMeanings = List.of(
+                                    item.optionTranslations().getOrDefault("A", ""),
+                                    item.optionTranslations().getOrDefault("B", ""),
+                                    item.optionTranslations().getOrDefault("C", ""),
+                                    item.optionTranslations().getOrDefault("D", "")
+                            );
+                            sq.put("optionMeanings", optMeanings);
+                            sq.put("optionTranslations", item.optionTranslations());
+                        }
                         int correctIdx = Math.max(0, List.of("A", "B", "C", "D").indexOf(item.correctAnswer()));
                         sq.put("correctIndex", correctIdx);
                         sq.put("explanation", item.explanation() != null ? item.explanation() : "");
@@ -1063,6 +1078,14 @@ public class MockTestService {
         Integer readingScore = rs.getObject("reading_score") != null ? rs.getInt("reading_score") : null;
         Double avgScore = rs.getObject("avg_score") != null ? rs.getDouble("avg_score") : 0.0;
         int attemptCount = rs.getInt("attempt_count");
+        String creationSource = "MANUAL";
+        try {
+            String rawSource = rs.getString("creation_source");
+            if (rawSource != null && !rawSource.isBlank()) {
+                creationSource = rawSource;
+            }
+        } catch (SQLException ignored) {
+        }
 
         return new MockTestItem(
                 testId,
@@ -1080,7 +1103,8 @@ public class MockTestService {
                 parseList(rs.getString("key_vocab")),
                 attempts,
                 avgScore,
-                attemptCount
+                attemptCount,
+                creationSource
         );
     }
 
@@ -1330,6 +1354,39 @@ public class MockTestService {
         if (deleted == 0) {
             throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Không tìm thấy bài nộp để xóa.");
         }
+    }
+
+    @Transactional
+    public void clearUserAttempts(int testId, UUID userId) {
+        if (userId == null) {
+            throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Vui lòng đăng nhập để xóa lịch sử làm bài.");
+        }
+        jdbc.update("DELETE FROM user_mock_test_attempts WHERE test_id = ? AND user_id = ?", testId, userId);
+    }
+
+    private List<Map<String, Object>> extractTopKeyVocabFromImport(
+            List<MockTestImportRequest.MockTestImportQuestionItem> questions,
+            int limit) {
+        if (questions == null || questions.isEmpty() || limit <= 0) {
+            return List.of();
+        }
+        Map<String, Map<String, Object>> unique = new LinkedHashMap<>();
+        for (MockTestImportRequest.MockTestImportQuestionItem q : questions) {
+            if (q == null || q.vocabList() == null) continue;
+            for (Map<String, Object> raw : q.vocabList()) {
+                if (raw == null) continue;
+                Object wordObj = raw.get("word");
+                String word = wordObj != null ? String.valueOf(wordObj).trim() : "";
+                if (word.isBlank()) continue;
+                String dedupeKey = word.toLowerCase(Locale.ROOT);
+                if (unique.containsKey(dedupeKey)) continue;
+                unique.put(dedupeKey, raw);
+                if (unique.size() >= limit) {
+                    return new ArrayList<>(unique.values());
+                }
+            }
+        }
+        return new ArrayList<>(unique.values());
     }
 
     private List<Integer> parseScoreTable(String json, boolean listening) {

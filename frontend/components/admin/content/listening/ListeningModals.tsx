@@ -34,11 +34,8 @@ import {
   detectAudioSlicesInBrowser,
   buildTranscriptSegmentsFromText,
   uploadListeningPackageOrExcel,
-  requestAiListeningAssist,
   predictPart1AnswerFromImageInBrowser,
-  isPart1VisionModelReady,
   warmupWhisperModelInBrowser,
-  transcribeAudioWithWhisperInBrowser,
   parseQuickPastedListeningQuestions,
   mapStructuredRowsToQuestions,
   buildSampleExcelXlsxBlob,
@@ -47,6 +44,7 @@ import {
   isSyntacticallyValidMediaUrl,
   verifyListeningMediaUrls,
 } from "@/lib/api/listening";
+import { executeFullAiListeningPipeline } from "@/lib/listeningAiPipeline";
 
 function useQuestionsMediaVerification(
   isOpen: boolean,
@@ -125,197 +123,6 @@ function useQuestionsMediaVerification(
   );
 
   return { isMediaBroken, markUrlBroken, markUrlValid };
-}
-
-async function executeFullAiListeningPipeline(params: {
-  qIdx: number;
-  targetQ: DictationQuestion;
-  defaultPart: "ALL" | "Part 1" | "Part 2" | "Part 3" | "Part 4";
-  onProgress: (msg: string) => void;
-  onPartialTranscript?: (partialTranscript: string, segments: TranscriptSegment[]) => void;
-  prefixLabel?: string;
-  forceRetranscribeAudio?: boolean;
-  forceVisionMatching?: boolean;
-}): Promise<{ updated: DictationQuestion; source: string; segmentCount: number }> {
-  const {
-    qIdx,
-    targetQ,
-    defaultPart,
-    onProgress,
-    onPartialTranscript,
-    prefixLabel = "",
-    forceRetranscribeAudio = false,
-    forceVisionMatching = false,
-  } = params;
-
-  const effectiveQPart =
-    targetQ.part || (defaultPart === "ALL" ? inferToeicPartByQuestionNumber(qIdx + 1) : defaultPart);
-
-  let transcriptText = (targetQ.fullTranscript || "").trim();
-  let detectedSegments: TranscriptSegment[] | undefined = targetQ.segments;
-  let audioDuration: number | undefined;
-
-  const hasExistingOptions = Boolean(
-    targetQ.options?.A?.trim() && targetQ.options?.B?.trim() && targetQ.options?.C?.trim()
-  );
-  const transcriptAlreadyHasFullOptions =
-    /\(\s*A\s*\).*\(\s*B\s*\)/i.test(transcriptText) ||
-    transcriptText.split(/(?<=[.?!])\s+/).filter((s) => s.trim().length > 3).length >= 4;
-
-  // Nếu câu hỏi cũ trong DB mới chỉ lưu 1 câu đáp án lẻ mà chưa có đủ 4 phương án A,B,C,D:
-  // Lưu lại câu lẻ đó làm gợi ý đáp án đúng, rồi BẮT BUỘC cho AI Whisper nghe lại TRỌN VẸN cả file Audio!
-  const knownAnswerSentenceHint =
-    !hasExistingOptions && transcriptText && !transcriptAlreadyHasFullOptions
-      ? transcriptText
-      : undefined;
-
-  const shouldListenFullAudio =
-    Boolean(targetQ.audioUrl?.trim()) &&
-    (forceRetranscribeAudio ||
-      !transcriptText ||
-      (!hasExistingOptions && !transcriptAlreadyHasFullOptions));
-
-  let didTranscribeFreshFromAudio = false;
-  if (shouldListenFullAudio && targetQ.audioUrl?.trim()) {
-    const sttResult = await transcribeAudioWithWhisperInBrowser(targetQ.audioUrl, (msg) =>
-      onProgress(prefixLabel ? `${prefixLabel} ${msg}` : msg)
-    );
-    if (sttResult.fullTranscript.trim()) {
-      transcriptText = sttResult.fullTranscript.trim();
-      detectedSegments = sttResult.segments;
-      audioDuration = sttResult.durationSeconds;
-      didTranscribeFreshFromAudio = true;
-      // Điền ngay Transcript tiếng Anh lên giao diện trước khi đợi bước dịch thuật (~200ms)
-      onPartialTranscript?.(transcriptText, sttResult.segments);
-    }
-  }
-
-  if (!transcriptText) {
-    throw new Error(`Câu ${qIdx + 1}: AI không nhận diện được lời thoại từ tệp âm thanh.`);
-  }
-
-  onProgress(
-    `${prefixLabel}AI Biên tập sư đang dịch toàn bộ bài Audio, tách gán phương án A/B/C/D & chấm đáp án đúng cho Câu ${qIdx + 1}...`
-  );
-
-  const hasImageAttached = Boolean(targetQ.imageUrl?.trim());
-  const aiEdit = await requestAiListeningAssist({
-    part: effectiveQPart,
-    transcript: transcriptText,
-    segments: detectedSegments?.map((s) => s.text).filter(Boolean),
-    knownAnswerSentenceHint,
-    question: didTranscribeFreshFromAudio ? undefined : targetQ.question,
-    options: didTranscribeFreshFromAudio || !hasExistingOptions ? undefined : targetQ.options,
-    correctAnswer: targetQ.correctAnswer,
-    autoDetectAnswer: true,
-    hasImage: hasImageAttached,
-  });
-
-  const nextOpts = {
-    A:
-      (didTranscribeFreshFromAudio ? aiEdit.options?.A?.trim() : targetQ.options?.A?.trim()) ||
-      aiEdit.options?.A?.trim() ||
-      targetQ.options?.A?.trim() ||
-      "",
-    B:
-      (didTranscribeFreshFromAudio ? aiEdit.options?.B?.trim() : targetQ.options?.B?.trim()) ||
-      aiEdit.options?.B?.trim() ||
-      targetQ.options?.B?.trim() ||
-      "",
-    C:
-      (didTranscribeFreshFromAudio ? aiEdit.options?.C?.trim() : targetQ.options?.C?.trim()) ||
-      aiEdit.options?.C?.trim() ||
-      targetQ.options?.C?.trim() ||
-      "",
-    D:
-      effectiveQPart === "Part 2"
-        ? ""
-        : (didTranscribeFreshFromAudio ? aiEdit.options?.D?.trim() : targetQ.options?.D?.trim()) ||
-          aiEdit.options?.D?.trim() ||
-          targetQ.options?.D?.trim() ||
-          "",
-  };
-
-  const nextOptTrans = {
-    A: aiEdit.optionTranslations?.A || targetQ.optionTranslations?.A || "",
-    B: aiEdit.optionTranslations?.B || targetQ.optionTranslations?.B || "",
-    C: aiEdit.optionTranslations?.C || targetQ.optionTranslations?.C || "",
-    D:
-      effectiveQPart === "Part 2"
-        ? ""
-        : aiEdit.optionTranslations?.D || targetQ.optionTranslations?.D || "",
-  };
-
-  const rawCandidateKey = (aiEdit.correctAnswer || targetQ.correctAnswer || "A")
-    .trim()
-    .toUpperCase();
-  let finalCorrectAnswer: "A" | "B" | "C" | "D" =
-    rawCandidateKey === "B" || rawCandidateKey === "C" || rawCandidateKey === "D"
-      ? rawCandidateKey
-      : "A";
-  let finalExplanation = aiEdit.explanation || targetQ.explanation || "";
-  let finalSource = aiEdit.source;
-  let extraNote = aiEdit.answerConfidenceNote || "";
-
-  // TỐI ƯU TỐC ĐỘ: Mô hình CLIP Vision nặng ~150MB nên chỉ tự chạy nếu đã nạp sẵn trong RAM hoặc người dùng chủ động bấm "Chấm tranh AI"
-  if (
-    effectiveQPart === "Part 1" &&
-    targetQ.imageUrl?.trim() &&
-    nextOpts.A &&
-    nextOpts.B &&
-    nextOpts.C &&
-    !knownAnswerSentenceHint &&
-    (forceVisionMatching || isPart1VisionModelReady())
-  ) {
-    const visionMatch = await predictPart1AnswerFromImageInBrowser(
-      targetQ.imageUrl,
-      nextOpts,
-      (msg) => onProgress(prefixLabel ? `${prefixLabel} ${msg}` : msg)
-    );
-    if (visionMatch) {
-      finalCorrectAnswer = visionMatch.bestKey;
-      const chosenEn = nextOpts[visionMatch.bestKey];
-      const chosenVi = nextOptTrans[visionMatch.bestKey];
-      finalExplanation = `🖼️ AI Vision đối chiếu bức tranh chọn đáp án ${visionMatch.bestKey} (độ khớp ${visionMatch.confidencePercent}%): "${chosenEn}"${
-        chosenVi ? ` – ${chosenVi}` : ""
-      }.`;
-      finalSource = `${aiEdit.source} + CLIP Vision`;
-      extraNote = "";
-    }
-  }
-
-  if (extraNote && !finalExplanation.includes(extraNote)) {
-    finalExplanation = `${finalExplanation} (${extraNote})`.trim();
-  }
-
-  const finalFullTranscript = (aiEdit.transcript || transcriptText).trim();
-  const finalFullVi = (aiEdit.vietnameseTranslation || targetQ.vietnameseTranslation || "").trim();
-
-  const finalSegments =
-    detectedSegments && detectedSegments.length > 0
-      ? buildTranscriptSegmentsFromText(finalFullTranscript, finalFullVi, audioDuration).map(
-          (seg, sIdx) => ({
-            ...seg,
-            startTime: detectedSegments?.[sIdx]?.startTime ?? seg.startTime,
-            endTime: detectedSegments?.[sIdx]?.endTime ?? seg.endTime,
-          })
-        )
-      : buildTranscriptSegmentsFromText(finalFullTranscript, finalFullVi, audioDuration);
-
-  const updated: DictationQuestion = {
-    ...targetQ,
-    fullTranscript: finalFullTranscript,
-    vietnameseTranslation: finalFullVi,
-    question: aiEdit.question || targetQ.question?.trim() || "",
-    options: nextOpts,
-    optionTranslations: nextOptTrans,
-    correctAnswer: finalCorrectAnswer,
-    explanation: finalExplanation,
-    trapNote: aiEdit.trapNote || targetQ.trapNote || "",
-    segments: finalSegments,
-  };
-
-  return { updated, source: finalSource, segmentCount: finalSegments.length };
 }
 
 interface SmartMediaAssistantProps {
@@ -846,10 +653,12 @@ const SmartListeningMediaAssistant: React.FC<SmartMediaAssistantProps> = ({
         const qIdx = eligibleIndices[step];
         const snapQ = questionsList[qIdx];
         if (!snapQ) continue;
+        const resolvedQPart = snapQ.part || (part === "ALL" ? undefined : part);
         const { updated } = await executeFullAiListeningPipeline({
           qIdx,
           targetQ: snapQ,
           defaultPart: part,
+          forceVisionMatching: resolvedQPart === "Part 1" && Boolean(snapQ.imageUrl?.trim()),
           onProgress: setAiProgressText,
           prefixLabel: `[${step + 1}/${eligibleIndices.length} • Câu ${qIdx + 1}] `,
         });

@@ -59,6 +59,7 @@ export interface QuestionItem {
   difficulty: QuestionDifficulty;
   explanation: string;
   status: "PUBLISHED" | "DRAFT";
+  approvalStatus?: "APPROVED" | "DRAFT" | "REJECTED" | string;
   createdAt?: string;
   translation?: string;
   questionTranslation?: string;

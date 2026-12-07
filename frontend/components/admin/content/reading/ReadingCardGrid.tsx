@@ -3,6 +3,7 @@
 import React from "react";
 import { formatReadingPartLabel } from "@/lib/readingPassageUtils";
 import { ExerciseCardData } from "@/app/admin/content/reading/types";
+import { PaginationBar, useClientPagination } from "@/components/common/PaginationBar";
 import {
   Pencil,
   Trash2,
@@ -280,6 +281,234 @@ function ReadingGridItem({
   );
 }
 
+function ReadingTableFrame({
+  items,
+  maxHeightClass,
+  isCardHighlighted,
+  onStartPractice,
+  onOpenTheory,
+  onOpenEditCard,
+  onOpenDeleteConfirm,
+  onToggleCardStatus,
+  footer,
+}: {
+  items: ExerciseCardData[];
+  maxHeightClass: string;
+  isCardHighlighted: (cardId: string) => boolean;
+  onStartPractice: (card: ExerciseCardData) => void;
+  onOpenTheory: (card: ExerciseCardData) => void;
+  onOpenEditCard: (card: ExerciseCardData, e?: React.MouseEvent) => void;
+  onOpenDeleteConfirm: (card: ExerciseCardData) => void;
+  onToggleCardStatus?: (card: ExerciseCardData) => void;
+  footer?: React.ReactNode;
+}) {
+  return (
+    <div className="bg-white rounded-3xl border border-slate-200/80 shadow-xs overflow-hidden">
+      <div className={`${maxHeightClass} overflow-auto`}>
+        <table className="w-full text-left border-collapse text-xs sm:text-sm min-w-[760px]">
+          <thead>
+            <tr className="bg-slate-50/95 border-b border-slate-200/80 text-slate-500 font-bold uppercase tracking-wider text-[11px] sm:text-xs whitespace-nowrap">
+              <th className="sticky top-0 z-20 bg-slate-50/95 backdrop-blur-xs shadow-[inset_0_-1px_0_0_rgb(226,232,240)] py-3.5 px-3 sm:px-4 min-w-[240px] sm:min-w-[280px]">
+                Chuyên đề bài đọc
+              </th>
+              <th className="sticky top-0 z-20 bg-slate-50/95 backdrop-blur-xs shadow-[inset_0_-1px_0_0_rgb(226,232,240)] py-3.5 px-3 sm:px-4 min-w-[130px] sm:min-w-[150px]">
+                Phần thi / Dạng bài
+              </th>
+              <th className="sticky top-0 z-20 bg-slate-50/95 backdrop-blur-xs shadow-[inset_0_-1px_0_0_rgb(226,232,240)] py-3.5 px-3 sm:px-4 text-center min-w-[90px] sm:min-w-[110px]">
+                Số câu hỏi
+              </th>
+              <th className="sticky top-0 z-20 bg-slate-50/95 backdrop-blur-xs shadow-[inset_0_-1px_0_0_rgb(226,232,240)] py-3.5 px-3 sm:px-4 min-w-[120px] sm:min-w-[140px]">
+                Trạng thái
+              </th>
+              <th className="sticky top-0 right-0 z-30 bg-slate-50/95 backdrop-blur-xs py-3.5 px-3 sm:px-4 text-center min-w-[140px] sm:min-w-[160px] border-l border-slate-200/80 shadow-[-6px_0_10px_-4px_rgba(0,0,0,0.06),inset_0_-1px_0_0_rgb(226,232,240)]">
+                Thao tác quản trị
+              </th>
+            </tr>
+          </thead>
+          <tbody className="divide-y divide-slate-100 font-medium text-slate-700">
+            {items.map((card) => (
+              <ReadingTableRow
+                key={card.id}
+                card={card}
+                isHighlighted={isCardHighlighted(card.id)}
+                onStartPractice={onStartPractice}
+                onOpenTheory={onOpenTheory}
+                onOpenEditCard={onOpenEditCard}
+                onOpenDeleteConfirm={onOpenDeleteConfirm}
+                onToggleCardStatus={onToggleCardStatus}
+              />
+            ))}
+          </tbody>
+        </table>
+      </div>
+      {footer}
+    </div>
+  );
+}
+
+function DraftReadingScrollSection({
+  items,
+  viewMode,
+  isCardHighlighted,
+  onStartPractice,
+  onOpenTheory,
+  onOpenEditCard,
+  onOpenDeleteConfirm,
+  onToggleCardStatus,
+}: {
+  items: ExerciseCardData[];
+  viewMode: "table" | "grid";
+  isCardHighlighted: (cardId: string) => boolean;
+  onStartPractice: (card: ExerciseCardData) => void;
+  onOpenTheory: (card: ExerciseCardData) => void;
+  onOpenEditCard: (card: ExerciseCardData, e?: React.MouseEvent) => void;
+  onOpenDeleteConfirm: (card: ExerciseCardData) => void;
+  onToggleCardStatus?: (card: ExerciseCardData) => void;
+}) {
+  if (viewMode === "table") {
+    return (
+      <ReadingTableFrame
+        items={items}
+        maxHeightClass="max-h-[248px] sm:max-h-[252px]"
+        isCardHighlighted={isCardHighlighted}
+        onStartPractice={onStartPractice}
+        onOpenTheory={onOpenTheory}
+        onOpenEditCard={onOpenEditCard}
+        onOpenDeleteConfirm={onOpenDeleteConfirm}
+        onToggleCardStatus={onToggleCardStatus}
+      />
+    );
+  }
+
+  return (
+    <div className="max-h-[320px] sm:max-h-[360px] overflow-y-auto p-0.5 pr-1.5">
+      <div className="grid grid-cols-1 @xl:grid-cols-2 @4xl:grid-cols-3 gap-4">
+        {items.map((card) => (
+          <ReadingGridItem
+            key={card.id}
+            card={card}
+            isHighlighted={isCardHighlighted(card.id)}
+            onStartPractice={onStartPractice}
+            onOpenTheory={onOpenTheory}
+            onOpenEditCard={onOpenEditCard}
+            onOpenDeleteConfirm={onOpenDeleteConfirm}
+            onToggleCardStatus={onToggleCardStatus}
+          />
+        ))}
+      </div>
+    </div>
+  );
+}
+
+function PaginatedReadingSection({
+  items,
+  viewMode,
+  isCardHighlighted,
+  onStartPractice,
+  onOpenTheory,
+  onOpenEditCard,
+  onOpenDeleteConfirm,
+  onToggleCardStatus,
+}: {
+  items: ExerciseCardData[];
+  viewMode: "table" | "grid";
+  isCardHighlighted: (cardId: string) => boolean;
+  onStartPractice: (card: ExerciseCardData) => void;
+  onOpenTheory: (card: ExerciseCardData) => void;
+  onOpenEditCard: (card: ExerciseCardData, e?: React.MouseEvent) => void;
+  onOpenDeleteConfirm: (card: ExerciseCardData) => void;
+  onToggleCardStatus?: (card: ExerciseCardData) => void;
+}) {
+  const defaultPageSize = viewMode === "table" ? 3 : 9;
+  const pageSizeOptions = viewMode === "table" ? [3, 6, 9, 18] : [9, 18, 27];
+  const {
+    currentPage,
+    totalPages,
+    pageSize,
+    totalItems,
+    firstVisibleIndex,
+    lastVisibleIndex,
+    paginatedItems,
+    setPage,
+    setPageSize,
+  } = useClientPagination(items, defaultPageSize);
+
+  if (items.length === 0) {
+    return (
+      <div className="p-6 text-center text-slate-400 bg-white rounded-2xl border border-dashed border-slate-200 text-xs">
+        Không có bài học nào trong mục này với bộ lọc hiện tại.
+      </div>
+    );
+  }
+
+  if (viewMode === "table") {
+    return (
+      <ReadingTableFrame
+        items={paginatedItems}
+        maxHeightClass="max-h-[380px] sm:max-h-[420px]"
+        isCardHighlighted={isCardHighlighted}
+        onStartPractice={onStartPractice}
+        onOpenTheory={onOpenTheory}
+        onOpenEditCard={onOpenEditCard}
+        onOpenDeleteConfirm={onOpenDeleteConfirm}
+        onToggleCardStatus={onToggleCardStatus}
+        footer={
+          <PaginationBar
+            currentPage={currentPage}
+            totalPages={totalPages}
+            pageSize={pageSize}
+            pageSizeOptions={pageSizeOptions}
+            totalItems={totalItems}
+            firstVisibleIndex={firstVisibleIndex}
+            lastVisibleIndex={lastVisibleIndex}
+            itemLabel="bài"
+            minItemsToShow={defaultPageSize}
+            onPageChange={setPage}
+            onPageSizeChange={setPageSize}
+            ariaLabel="Phân trang danh sách bài đọc quản trị"
+            className="rounded-none border-0 border-t border-slate-100 shadow-none"
+          />
+        }
+      />
+    );
+  }
+
+  return (
+    <div className="space-y-3">
+      <div className="max-h-[780px] sm:max-h-[840px] overflow-y-auto p-0.5 pr-1.5">
+        <div className="grid grid-cols-1 @xl:grid-cols-2 @4xl:grid-cols-3 gap-4">
+          {paginatedItems.map((card) => (
+            <ReadingGridItem
+              key={card.id}
+              card={card}
+              isHighlighted={isCardHighlighted(card.id)}
+              onStartPractice={onStartPractice}
+              onOpenTheory={onOpenTheory}
+              onOpenEditCard={onOpenEditCard}
+              onOpenDeleteConfirm={onOpenDeleteConfirm}
+              onToggleCardStatus={onToggleCardStatus}
+            />
+          ))}
+        </div>
+      </div>
+      <PaginationBar
+        currentPage={currentPage}
+        totalPages={totalPages}
+        pageSize={pageSize}
+        pageSizeOptions={pageSizeOptions}
+        totalItems={totalItems}
+        firstVisibleIndex={firstVisibleIndex}
+        lastVisibleIndex={lastVisibleIndex}
+        itemLabel="bài"
+        minItemsToShow={defaultPageSize}
+        onPageChange={setPage}
+        onPageSizeChange={setPageSize}
+        ariaLabel="Phân trang danh sách bài đọc quản trị"
+      />
+    </div>
+  );
+}
+
 export const ReadingCardGrid: React.FC<ReadingCardGridProps> = ({
   cards,
   viewMode,
@@ -327,90 +556,18 @@ export const ReadingCardGrid: React.FC<ReadingCardGridProps> = ({
     (c) => !testCards.some((tc) => tc.id === c.id) && !levelCards.some((lc) => lc.id === c.id)
   );
 
-  const renderCardGrid = (items: ExerciseCardData[], isDraftSection = false) => {
-    if (items.length === 0) {
-      return (
-        <div className="p-6 text-center text-slate-400 bg-white rounded-2xl border border-dashed border-slate-200 text-xs">
-          Không có bài học nào trong mục này với bộ lọc hiện tại.
-        </div>
-      );
-    }
-
-    if (viewMode === "table") {
-      return (
-        <div className="bg-white rounded-3xl border border-slate-200/80 shadow-xs overflow-hidden">
-          <div
-            className={`${
-              isDraftSection
-                ? "max-h-[285px] sm:max-h-[300px]"
-                : "max-h-[285px] sm:max-h-[305px]"
-            } overflow-auto`}
-          >
-            <table className="w-full text-left border-collapse text-xs sm:text-sm min-w-[760px]">
-              <thead>
-                <tr className="bg-slate-50/95 border-b border-slate-200/80 text-slate-500 font-bold uppercase tracking-wider text-[11px] sm:text-xs whitespace-nowrap">
-                  <th className="sticky top-0 z-20 bg-slate-50/95 backdrop-blur-xs shadow-[inset_0_-1px_0_0_rgb(226,232,240)] py-3.5 px-3 sm:px-4 min-w-[240px] sm:min-w-[280px]">
-                    Chuyên đề bài đọc
-                  </th>
-                  <th className="sticky top-0 z-20 bg-slate-50/95 backdrop-blur-xs shadow-[inset_0_-1px_0_0_rgb(226,232,240)] py-3.5 px-3 sm:px-4 min-w-[130px] sm:min-w-[150px]">
-                    Phần thi / Dạng bài
-                  </th>
-                  <th className="sticky top-0 z-20 bg-slate-50/95 backdrop-blur-xs shadow-[inset_0_-1px_0_0_rgb(226,232,240)] py-3.5 px-3 sm:px-4 text-center min-w-[90px] sm:min-w-[110px]">
-                    Số câu hỏi
-                  </th>
-                  <th className="sticky top-0 z-20 bg-slate-50/95 backdrop-blur-xs shadow-[inset_0_-1px_0_0_rgb(226,232,240)] py-3.5 px-3 sm:px-4 min-w-[120px] sm:min-w-[140px]">
-                    Trạng thái
-                  </th>
-                  <th className="sticky top-0 right-0 z-30 bg-slate-50/95 backdrop-blur-xs py-3.5 px-3 sm:px-4 text-center min-w-[140px] sm:min-w-[160px] border-l border-slate-200/80 shadow-[-6px_0_10px_-4px_rgba(0,0,0,0.06),inset_0_-1px_0_0_rgb(226,232,240)]">
-                    Thao tác quản trị
-                  </th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100 font-medium text-slate-700">
-                {items.map((card) => (
-                  <ReadingTableRow
-                    key={card.id}
-                    card={card}
-                    isHighlighted={isCardHighlighted(card.id)}
-                    onStartPractice={onStartPractice}
-                    onOpenTheory={onOpenTheory}
-                    onOpenEditCard={onOpenEditCard}
-                    onOpenDeleteConfirm={onOpenDeleteConfirm}
-                    onToggleCardStatus={onToggleCardStatus}
-                  />
-                ))}
-              </tbody>
-            </table>
-          </div>
-        </div>
-      );
-    }
-
-    return (
-      <div
-        className={`${
-          isDraftSection
-            ? "max-h-[275px] sm:max-h-[300px]"
-            : "max-h-[540px] sm:max-h-[600px]"
-        } overflow-y-auto p-0.5 pr-1.5`}
-      >
-        <div className="grid grid-cols-1 @xl:grid-cols-2 @4xl:grid-cols-3 @6xl:grid-cols-4 gap-4">
-          {items.map((card) => (
-            <ReadingGridItem
-              key={card.id}
-              card={card}
-              isHighlighted={isCardHighlighted(card.id)}
-              onStartPractice={onStartPractice}
-              onOpenTheory={onOpenTheory}
-              onOpenEditCard={onOpenEditCard}
-              onOpenDeleteConfirm={onOpenDeleteConfirm}
-              onToggleCardStatus={onToggleCardStatus}
-            />
-          ))}
-        </div>
-      </div>
-    );
-  };
+  const renderCardGrid = (items: ExerciseCardData[]) => (
+    <PaginatedReadingSection
+      items={items}
+      viewMode={viewMode}
+      isCardHighlighted={isCardHighlighted}
+      onStartPractice={onStartPractice}
+      onOpenTheory={onOpenTheory}
+      onOpenEditCard={onOpenEditCard}
+      onOpenDeleteConfirm={onOpenDeleteConfirm}
+      onToggleCardStatus={onToggleCardStatus}
+    />
+  );
 
   return (
     <div className="@container w-full space-y-8">
@@ -458,12 +615,16 @@ export const ReadingCardGrid: React.FC<ReadingCardGridProps> = ({
               </div>
             )}
           </div>
-          {renderCardGrid(draftCards, true)}
-          {draftCards.length > 3 && (
-            <p className="text-[11px] font-semibold text-amber-800/80 text-center">
-              Hiển thị 3 bản nháp gần nhất trong khung · Kéo xuống bên trong bảng để xem tiếp {draftCards.length - 3} bài còn lại
-            </p>
-          )}
+          <DraftReadingScrollSection
+            items={draftCards}
+            viewMode={viewMode}
+            isCardHighlighted={isCardHighlighted}
+            onStartPractice={onStartPractice}
+            onOpenTheory={onOpenTheory}
+            onOpenEditCard={onOpenEditCard}
+            onOpenDeleteConfirm={onOpenDeleteConfirm}
+            onToggleCardStatus={onToggleCardStatus}
+          />
         </section>
       )}
 

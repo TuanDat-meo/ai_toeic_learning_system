@@ -26,6 +26,7 @@ import {
   type LucideIcon,
 } from 'lucide-react';
 import { getCurrentUser, logout, type AuthUser } from '@/lib/api/auth';
+import { getStudentBillingOverview, type StudentSubscription } from '@/lib/api/billing';
 import { setPracticeProgressUser } from '@/lib/practiceProgress';
 import {
   getStudentAnnouncements,
@@ -93,6 +94,7 @@ export function Header() {
   const router = useRouter();
   const pathname = usePathname();
   const [user, setUser] = useState<AuthUser | null>(null);
+  const [activeSubscription, setActiveSubscription] = useState<StudentSubscription | null>(null);
   const [systemName, setSystemName] = useState('TOEIC AI');
   const [unreadAnnouncementCount, setUnreadAnnouncementCount] = useState(0);
   const [logoutError, setLogoutError] = useState('');
@@ -223,6 +225,30 @@ export function Header() {
   }, [router]);
 
   useEffect(() => {
+    if (!user || user.role !== 'STUDENT') {
+      setActiveSubscription(null);
+      return;
+    }
+    let active = true;
+    const refreshSubscription = async () => {
+      try {
+        const overview = await getStudentBillingOverview();
+        if (active) setActiveSubscription(overview.currentSubscription);
+      } catch {
+        // Ignore transient billing lookup failures in header
+      }
+    };
+    void refreshSubscription();
+    window.addEventListener('toeic:subscription-updated', refreshSubscription);
+    window.addEventListener('learning-quota-updated', refreshSubscription);
+    return () => {
+      active = false;
+      window.removeEventListener('toeic:subscription-updated', refreshSubscription);
+      window.removeEventListener('learning-quota-updated', refreshSubscription);
+    };
+  }, [user]);
+
+  useEffect(() => {
     let active = true;
     const refreshUnreadCount = async () => {
       try {
@@ -333,13 +359,34 @@ export function Header() {
           })}
         </nav>
 
-        <Link
-          href="/billing"
-          className="inline-flex h-9 shrink-0 items-center gap-1.5 rounded-xl bg-amber-500 px-2.5 text-xs font-bold text-white shadow-sm transition hover:bg-amber-600 sm:h-10 sm:gap-2 sm:px-4 sm:text-sm"
-        >
-          <Target className="size-4" aria-hidden="true" />
-          <span className="hidden sm:inline">Nâng cấp</span>
-        </Link>
+        {activeSubscription && activeSubscription.planCategory && activeSubscription.planCategory !== 'FREE' ? (
+          <Link
+            href="/billing"
+            title={`Đang sử dụng: ${activeSubscription.planName}`}
+            className={`inline-flex h-9 shrink-0 items-center gap-1.5 rounded-xl px-2.5 text-xs font-bold text-white shadow-sm transition sm:h-10 sm:gap-2 sm:px-3.5 sm:text-sm ${
+              activeSubscription.planCategory === 'PREMIUM'
+                ? 'bg-violet-600 hover:bg-violet-700'
+                : 'bg-emerald-600 hover:bg-emerald-700'
+            }`}
+          >
+            <Target className="size-4" aria-hidden="true" />
+            <span className="hidden sm:inline">
+              {activeSubscription.planCategory === 'PREMIUM'
+                ? 'Gói Premium'
+                : activeSubscription.planCategory === 'PRO'
+                  ? 'Gói Pro'
+                  : activeSubscription.planName}
+            </span>
+          </Link>
+        ) : (
+          <Link
+            href="/billing"
+            className="inline-flex h-9 shrink-0 items-center gap-1.5 rounded-xl bg-amber-500 px-2.5 text-xs font-bold text-white shadow-sm transition hover:bg-amber-600 sm:h-10 sm:gap-2 sm:px-4 sm:text-sm"
+          >
+            <Target className="size-4" aria-hidden="true" />
+            <span className="hidden sm:inline">Nâng cấp</span>
+          </Link>
+        )}
 
         <details ref={profileMenuRef} className="group relative shrink-0">
           <summary

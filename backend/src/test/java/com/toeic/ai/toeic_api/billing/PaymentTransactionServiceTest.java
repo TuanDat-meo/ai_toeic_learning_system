@@ -224,6 +224,41 @@ class PaymentTransactionServiceTest {
                 .isInstanceOf(ResponseStatusException.class).hasMessageContaining("409");
     }
 
+    @Test
+    void confirmsExpiredOrderManuallyAndActivatesSubscription() {
+        JdbcTemplate jdbc = mock(JdbcTemplate.class);
+        SubscriptionService subscriptions = mock(SubscriptionService.class);
+        UUID transactionId = UUID.randomUUID();
+        when(jdbc.update(anyString(), any(Object[].class))).thenReturn(1);
+        when(jdbc.queryForObject(anyString(), ArgumentMatchers.<RowMapper<Object>>any(), any(Object[].class)))
+                .thenReturn(transaction(transactionId, "SUCCESS"));
+        PaymentTransactionService service = new PaymentTransactionService(jdbc, subscriptions, mock(VietQrPaymentService.class));
+
+        PaymentTransaction result = service.confirm(transactionId);
+
+        ArgumentCaptor<String> sql = ArgumentCaptor.forClass(String.class);
+        verify(jdbc).update(sql.capture(), any(Object[].class));
+        assertThat(sql.getValue()).contains("'EXPIRED'");
+        assertThat(result.status()).isEqualTo("SUCCESS");
+        verify(subscriptions).activatePaidSubscription(transactionId);
+    }
+
+    @Test
+    void marksPendingTransactionAsFailedWithReason() {
+        JdbcTemplate jdbc = mock(JdbcTemplate.class);
+        SubscriptionService subscriptions = mock(SubscriptionService.class);
+        UUID transactionId = UUID.randomUUID();
+        when(jdbc.update(anyString(), any(Object[].class))).thenReturn(1);
+        when(jdbc.queryForObject(anyString(), ArgumentMatchers.<RowMapper<Object>>any(), any(Object[].class)))
+                .thenReturn(transaction(transactionId, "FAILED"));
+        PaymentTransactionService service = new PaymentTransactionService(jdbc, subscriptions, mock(VietQrPaymentService.class));
+
+        PaymentTransaction result = service.fail(transactionId, "Chưa nhận được tiền");
+
+        assertThat(result.status()).isEqualTo("FAILED");
+        verify(subscriptions, never()).activatePaidSubscription(any());
+    }
+
     private void assertBadRequest(PaymentTransactionService service, PaymentTransactionRequest request) {
         assertThatThrownBy(() -> service.create(request))
                 .isInstanceOf(ResponseStatusException.class).hasMessageContaining("400");

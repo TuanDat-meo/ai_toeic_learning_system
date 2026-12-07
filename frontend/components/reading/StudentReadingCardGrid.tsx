@@ -8,6 +8,7 @@ import {
 } from "lucide-react";
 import { ExerciseCardData } from "@/app/admin/content/reading/types";
 import { StudentCardProgressAction } from "@/components/common/StudentCardProgressAction";
+import { PaginationBar, useClientPagination } from "@/components/common/PaginationBar";
 import { useItemProgress } from "@/lib/practiceProgress";
 
 interface StudentReadingCardGridProps {
@@ -94,6 +95,65 @@ function StudentReadingCardItem({
   );
 }
 
+function PaginatedStudentReadingGrid({
+  items,
+  onStartPractice,
+  onOpenTheory,
+  onOpenSaved,
+  onResetCardProgress,
+}: {
+  items: ExerciseCardData[];
+  onStartPractice: (card: ExerciseCardData, startIndex?: number, isRedoWrong?: boolean) => void;
+  onOpenTheory: (card: ExerciseCardData) => void;
+  onOpenSaved?: (card: ExerciseCardData) => void;
+  onResetCardProgress?: (card: ExerciseCardData) => void;
+}) {
+  const {
+    currentPage,
+    totalPages,
+    pageSize,
+    totalItems,
+    firstVisibleIndex,
+    lastVisibleIndex,
+    paginatedItems,
+    setPage,
+    setPageSize,
+  } = useClientPagination(items, 12);
+
+  return (
+    <div className="space-y-3">
+      <div className="max-h-[700px] sm:max-h-[740px] overflow-y-auto p-1 pr-2">
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4">
+          {paginatedItems.map((card) => (
+            <StudentReadingCardItem
+              key={card.id}
+              card={card}
+              onStartPractice={onStartPractice}
+              onOpenTheory={onOpenTheory}
+              onOpenSaved={onOpenSaved}
+              onResetCardProgress={onResetCardProgress}
+            />
+          ))}
+        </div>
+      </div>
+      <PaginationBar
+        currentPage={currentPage}
+        totalPages={totalPages}
+        pageSize={pageSize}
+        pageSizeOptions={[12, 24, 36]}
+        totalItems={totalItems}
+        firstVisibleIndex={firstVisibleIndex}
+        lastVisibleIndex={lastVisibleIndex}
+        itemLabel="bài"
+        minItemsToShow={12}
+        onPageChange={setPage}
+        onPageSizeChange={setPageSize}
+        ariaLabel="Phân trang danh sách bài đọc"
+      />
+    </div>
+  );
+}
+
 export const StudentReadingCardGrid: React.FC<StudentReadingCardGridProps> = ({
   cards,
   onStartPractice,
@@ -151,24 +211,15 @@ export const StudentReadingCardGrid: React.FC<StudentReadingCardGridProps> = ({
       !levelCards.some((lc) => lc.id === c.id)
   );
 
-  const renderCardGrid = (items: ExerciseCardData[]) => {
-    return (
-      <div className="max-h-[480px] sm:max-h-[540px] overflow-y-auto p-1 pr-2">
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4">
-          {items.map((card) => (
-            <StudentReadingCardItem
-              key={card.id}
-              card={card}
-              onStartPractice={onStartPractice}
-              onOpenTheory={onOpenTheory}
-              onOpenSaved={onOpenSaved}
-              onResetCardProgress={onResetCardProgress}
-            />
-          ))}
-        </div>
-      </div>
-    );
-  };
+  const renderCardGrid = (items: ExerciseCardData[]) => (
+    <PaginatedStudentReadingGrid
+      items={items}
+      onStartPractice={onStartPractice}
+      onOpenTheory={onOpenTheory}
+      onOpenSaved={onOpenSaved}
+      onResetCardProgress={onResetCardProgress}
+    />
+  );
 
   return (
     <div className="space-y-6">

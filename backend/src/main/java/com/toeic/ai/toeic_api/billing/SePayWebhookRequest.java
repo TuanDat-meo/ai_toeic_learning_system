@@ -9,4 +9,16 @@ public record SePayWebhookRequest(
         Long transferAmount,
         String content,
         String code,
-        String transactionDate) { }
+        String transactionDate,
+        String description,
+        String referenceCode) {
+    public SePayWebhookRequest(
+            Long id,
+            String transferType,
+            Long transferAmount,
+            String content,
+            String code,
+            String transactionDate) {
+        this(id, transferType, transferAmount, content, code, transactionDate, null, null);
+    }
+}

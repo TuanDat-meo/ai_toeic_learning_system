@@ -224,6 +224,17 @@ class MockTestServiceTest {
         assertThrows(ResponseStatusException.class, () -> service.deleteSubmission(missing));
     }
 
+    @Test
+    void clearUserAttemptsDeletesOnlyOwnedAttemptsAndRequiresUser() {
+        UUID userId = UUID.randomUUID();
+        when(jdbc.update("DELETE FROM user_mock_test_attempts WHERE test_id = ? AND user_id = ?", 42, userId))
+                .thenReturn(2);
+        service.clearUserAttempts(42, userId);
+        verify(jdbc).update("DELETE FROM user_mock_test_attempts WHERE test_id = ? AND user_id = ?", 42, userId);
+
+        assertThrows(ResponseStatusException.class, () -> service.clearUserAttempts(42, null));
+    }
+
     private MockTestUpsertRequest request(String status) {
         return new MockTestUpsertRequest(
                 "vol2", "Practice 1", "Trung bình", "Instructions", 90, status, List.of());

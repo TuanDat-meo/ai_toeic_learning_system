@@ -12,6 +12,7 @@ import {
 } from "lucide-react";
 import { TestItem } from "@/app/admin/content/mock-tests/types";
 import type { MockTestCollectionItem } from "@/lib/api/mockTests";
+import { PaginationBar, useClientPagination } from "@/components/common/PaginationBar";
 import { StudentCardProgressAction } from "@/components/common/StudentCardProgressAction";
 
 interface StudentMockTestCardGridProps {
@@ -56,6 +57,7 @@ function StudentMockTestCardItem({
   onOpenPractice,
   onOpenTranscript,
   onOpenVocab,
+  onOpenHistory,
 }: {
   test: TestItem;
   collectionName: string;
@@ -63,9 +65,11 @@ function StudentMockTestCardItem({
   onOpenPractice: (test: TestItem, isRedo?: boolean) => void;
   onOpenTranscript: (test: TestItem) => void;
   onOpenVocab: (test: TestItem) => void;
+  onOpenHistory?: (test: TestItem) => void;
 }) {
   const totalQuestions = test.totalQuestions ?? 0;
   const diffBadge = getDifficultyBadge(test.difficulty);
+  const attemptsCount = test.attemptCount || test.historyAttempts?.length || 0;
 
   return (
     <div className="bg-white rounded-2xl border border-slate-200/90 p-5 shadow-xs hover:shadow-md hover:border-blue-300 transition-all flex flex-col justify-between">
@@ -75,9 +79,11 @@ function StudentMockTestCardItem({
           <span className="text-[10px] font-extrabold px-2.5 py-0.5 rounded-md bg-blue-50 text-blue-700 border border-blue-100">
             {collectionName}
           </span>
-          <span className={`text-[10px] font-bold px-2.5 py-0.5 rounded-full border ${diffBadge.classes}`}>
-            {diffBadge.label}
-          </span>
+          <div className="flex items-center gap-1.5 flex-wrap">
+            <span className={`text-[10px] font-bold px-2.5 py-0.5 rounded-full border ${diffBadge.classes}`}>
+              {diffBadge.label}
+            </span>
+          </div>
         </div>
 
         {/* Title */}
@@ -85,11 +91,55 @@ function StudentMockTestCardItem({
           <h3 className="text-base font-bold text-slate-900 line-clamp-1 group-hover:text-blue-600 transition-colors">
             {test.title}
           </h3>
-          <p className="text-xs text-slate-400 mt-0.5">{totalQuestions} câu hỏi • {test.durationMinutes ?? 0} phút</p>
+          <div className="flex items-center justify-between gap-2 mt-1 flex-wrap">
+            <p className="text-xs text-slate-400">
+              {totalQuestions} câu hỏi • {test.durationMinutes ?? 0} phút
+              {typeof test.score === "number" && (
+                <span className="ml-1.5 font-bold text-amber-600">• Gần nhất: {test.score}đ</span>
+              )}
+            </p>
+          </div>
+        </div>
+
+        {/* Quick tools: Transcript, Từ vựng & Lịch sử */}
+        <div className="flex items-center gap-1.5 flex-wrap pt-0.5">
+          {onOpenHistory && (
+            <button
+              type="button"
+              onClick={() => onOpenHistory(test)}
+              className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-bold border transition cursor-pointer ${
+                attemptsCount > 0
+                  ? "bg-amber-50 text-amber-800 border-amber-200 hover:bg-amber-100"
+                  : "bg-slate-50 text-slate-600 border-slate-200 hover:bg-slate-100"
+              }`}
+              title="Xem lịch sử các lượt thi thử đã nộp"
+            >
+              <History className="w-3 h-3" />
+              <span>Lịch sử ({attemptsCount})</span>
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={() => onOpenTranscript(test)}
+            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-bold bg-slate-50 text-slate-600 border border-slate-200 hover:bg-blue-50 hover:text-blue-700 hover:border-blue-200 transition cursor-pointer"
+            title="Tra cứu đáp án và Transcript bài nghe"
+          >
+            <FileText className="w-3 h-3" />
+            <span>Transcript</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => onOpenVocab(test)}
+            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-bold bg-slate-50 text-slate-600 border border-slate-200 hover:bg-indigo-50 hover:text-indigo-700 hover:border-indigo-200 transition cursor-pointer"
+            title="Mở sổ từ vựng trọng tâm của đề"
+          >
+            <Languages className="w-3 h-3" />
+            <span>Từ vựng</span>
+          </button>
         </div>
 
         {/* Khung thống kê và các nút điều khiển đúng chuẩn Ảnh 2 */}
-        <div className="pt-2">
+        <div className="pt-1">
           {totalQuestions > 0 ? (
             <StudentCardProgressAction
               progressKey={`mock-test-${test.id}`}
@@ -126,6 +176,7 @@ export const StudentMockTestCardGrid: React.FC<StudentMockTestCardGridProps> = (
   onOpenPractice,
   onOpenTranscript,
   onOpenVocab,
+  onOpenHistory,
 }) => {
   const [searchQuery, setSearchQuery] = useState("");
   const [selectedDifficulty, setSelectedDifficulty] = useState<string>("ALL");
@@ -152,6 +203,18 @@ export const StudentMockTestCardGrid: React.FC<StudentMockTestCardGridProps> = (
       return matchSearch && matchDiff;
     });
   }, [tests, searchQuery, selectedDifficulty]);
+
+  const {
+    currentPage,
+    totalPages,
+    pageSize,
+    totalItems,
+    firstVisibleIndex,
+    lastVisibleIndex,
+    paginatedItems,
+    setPage,
+    setPageSize,
+  } = useClientPagination(filteredTests, 9);
 
   return (
     <div className="space-y-6">
@@ -217,24 +280,42 @@ export const StudentMockTestCardGrid: React.FC<StudentMockTestCardGridProps> = (
 
       {/* Grid danh sách đề thi */}
       {filteredTests.length === 0 ? (
-        <div className="p-12 text-center text-slate-400 bg-white rounded-3xl border border-slate-200/80 text-xs">
-          Không tìm thấy đề thi TOEIC nào phù hợp với bộ lọc tìm kiếm.
+        <div className="p-12 text-center text-slate-500 bg-white rounded-3xl border border-slate-200/80 text-xs space-y-1">
+          <p className="font-semibold text-slate-700">Chưa có đề thi TOEIC nào được xuất bản hoặc phù hợp với bộ lọc.</p>
+          <p className="text-slate-400">Vui lòng đổi bộ sưu tập / từ khóa tìm kiếm hoặc xuất bản đề thi ở trang Quản trị.</p>
         </div>
       ) : (
-        <div className="max-h-[520px] sm:max-h-[580px] overflow-y-auto p-1 pr-2">
-          <div className="grid grid-cols-[repeat(auto-fill,minmax(min(100%,320px),1fr))] gap-4 sm:gap-5">
-            {filteredTests.map((test) => (
-              <StudentMockTestCardItem
-                key={test.id}
-                test={test}
-                collectionName={resolveCollectionBadgeName(test.volId, collections)}
-                onOpenExam={onOpenExam}
-                onOpenPractice={onOpenPractice}
-                onOpenTranscript={onOpenTranscript}
-                onOpenVocab={onOpenVocab}
-              />
-            ))}
+        <div className="space-y-3">
+          <div className="max-h-[720px] sm:max-h-[760px] overflow-y-auto p-1 pr-2">
+            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4 sm:gap-5">
+              {paginatedItems.map((test) => (
+                <StudentMockTestCardItem
+                  key={test.id}
+                  test={test}
+                  collectionName={resolveCollectionBadgeName(test.volId, collections)}
+                  onOpenExam={onOpenExam}
+                  onOpenPractice={onOpenPractice}
+                  onOpenTranscript={onOpenTranscript}
+                  onOpenVocab={onOpenVocab}
+                  onOpenHistory={onOpenHistory}
+                />
+              ))}
+            </div>
           </div>
+          <PaginationBar
+            currentPage={currentPage}
+            totalPages={totalPages}
+            pageSize={pageSize}
+            pageSizeOptions={[9, 18, 27]}
+            totalItems={totalItems}
+            firstVisibleIndex={firstVisibleIndex}
+            lastVisibleIndex={lastVisibleIndex}
+            itemLabel="đề thi"
+            minItemsToShow={9}
+            onPageChange={setPage}
+            onPageSizeChange={setPageSize}
+            ariaLabel="Phân trang danh sách đề thi thử"
+          />
         </div>
       )}
     </div>

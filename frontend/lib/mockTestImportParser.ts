@@ -644,7 +644,7 @@ export function parseJsonSevenParts(
       ? obj.testCode.replace(/_/g, " ")
       : undefined;
 
-  const detectedContext = extractYearAndTestFromText(
+  const rawJsonSources: Array<string | number | undefined | null> = [
     typeof obj.year === "string" || typeof obj.year === "number" ? String(obj.year) : undefined,
     typeof obj.testCode === "string" ? obj.testCode : undefined,
     typeof obj.title === "string" ? obj.title : undefined,
@@ -652,12 +652,27 @@ export function parseJsonSevenParts(
       ? `test_${obj.testNumber}`
       : undefined,
     fileName,
+  ];
+  const hasExplicitYearInJson = rawJsonSources.some(
+    (src) => src !== undefined && src !== null && (/\b(202[0-9])\b/.test(String(src)) || /ets[_\s-]*(202[0-9])/i.test(String(src)))
+  );
+  const hasExplicitTestInJson = rawJsonSources.some(
+    (src) =>
+      src !== undefined &&
+      src !== null &&
+      (/(?:^|[^a-z])test[_\s-]*0?\d/i.test(String(src)) || /\bT0?\d{1,2}[_-]/i.test(String(src)))
+  );
+
+  const detectedContext = extractYearAndTestFromText(
+    ...rawJsonSources,
     options?.year,
     options?.testNumber ? `test_${options.testNumber}` : undefined
   );
   const mediaContext: MockMediaContext = {
-    year: options?.year || detectedContext.year,
-    testNumber: options?.testNumber || detectedContext.testNumber,
+    year: hasExplicitYearInJson ? detectedContext.year : options?.year || detectedContext.year,
+    testNumber: hasExplicitTestInJson
+      ? detectedContext.testNumber
+      : options?.testNumber || detectedContext.testNumber,
     folderSlug: options?.folderSlug,
   };
 
@@ -1009,10 +1024,37 @@ export function parseJsonSevenParts(
       p1.length > 0 || p2.length > 0 || p3.length > 0 || p4.length > 0;
 
     if (hasExplicitListeningParts) {
-      p1.forEach((item, idx) => pushRawListeningNode(item, 1 + idx, "PART_1"));
-      p2.forEach((item, idx) => pushRawListeningNode(item, 7 + idx, "PART_2"));
-      p3.forEach((item, idx) => pushRawListeningNode(item, 32 + idx, "PART_3"));
-      p4.forEach((item, idx) => pushRawListeningNode(item, 71 + idx, "PART_4"));
+      const unitsHaveFullQuestions = units.some(
+        (u) =>
+          (Array.isArray(u.questions) && u.questions.length > 0) ||
+          Boolean(u.options && typeof u.options === "object")
+      );
+
+      if (unitsHaveFullQuestions) {
+        // Kế thừa đúng thứ tự ưu tiên của Listening Admin (prepareBulkListeningImportFile):
+        // dùng audioContentUnits làm nguồn chính để Transcript và Options (A-D) khớp đồng bộ 100%,
+        // tránh trộn lẫn options của mảng part1..part4 với transcript của audioContentUnits.
+        units.forEach((item, idx) => pushRawListeningNode(item, idx + 1));
+        const coveredNums = new Set(collected.map((q) => q.questionNum));
+        const fillMissingFromPart = (arr: Record<string, unknown>[], startNum: number, pKey: MockImportPartKey) => {
+          arr.forEach((item, idx) => {
+            const candidateNum = Number(item.questionNumber ?? item.questionNum ?? item.id) || startNum + idx;
+            if (!coveredNums.has(candidateNum)) {
+              pushRawListeningNode(item, startNum + idx, pKey);
+              coveredNums.add(candidateNum);
+            }
+          });
+        };
+        fillMissingFromPart(p1, 1, "PART_1");
+        fillMissingFromPart(p2, 7, "PART_2");
+        fillMissingFromPart(p3, 32, "PART_3");
+        fillMissingFromPart(p4, 71, "PART_4");
+      } else {
+        p1.forEach((item, idx) => pushRawListeningNode(item, 1 + idx, "PART_1"));
+        p2.forEach((item, idx) => pushRawListeningNode(item, 7 + idx, "PART_2"));
+        p3.forEach((item, idx) => pushRawListeningNode(item, 32 + idx, "PART_3"));
+        p4.forEach((item, idx) => pushRawListeningNode(item, 71 + idx, "PART_4"));
+      }
     } else if (units.length > 0) {
       units.forEach((item, idx) => pushRawListeningNode(item, idx + 1));
     } else if (Array.isArray(l.questions)) {

@@ -47,10 +47,11 @@ import {
 } from "lucide-react";
 import { AudioWaveformPlayer } from "@/components/common/AudioWaveformPlayer";
 import { QuestionErrorReportButton } from "@/components/support/QuestionErrorReportButton";
-import { isListeningQuestion } from "@/lib/mockTestScoring";
+import { isListeningQuestion, type MockTestScoringConfig } from "@/lib/mockTestScoring";
 
 interface MockTestExamModalProps {
   test: TestItem;
+  scoringConfig?: MockTestScoringConfig | null;
   activeExamQuestions: PracticeQuestion[];
   activeExamParts: string[];
   examDurationType: "120" | "60" | "30";
@@ -94,6 +95,7 @@ interface MockTestExamModalProps {
 
 export const MockTestExamModal: React.FC<MockTestExamModalProps> = ({
   test,
+  scoringConfig = null,
   activeExamQuestions,
   activeExamParts,
   examDurationType,
@@ -1223,9 +1225,16 @@ export const MockTestExamModal: React.FC<MockTestExamModalProps> = ({
             const lcWrong = examResultScore.listeningWrong ?? Math.max(0, lcQuestionsCount - lcCorrect);
             const rcWrong = examResultScore.readingWrong ?? Math.max(0, rcQuestionsCount - rcCorrect);
 
-            const maxLC = lcQuestionsCount > 0 ? 495 : 0;
-            const maxRC = rcQuestionsCount > 0 ? 495 : 0;
-            const maxTotal = Math.min(990, maxLC + maxRC);
+            const configuredMaxLC = scoringConfig?.listeningMaxScore ?? 495;
+            const configuredMaxRC = scoringConfig?.readingMaxScore ?? 495;
+            const configuredTotalMax = scoringConfig?.totalMaxScore ?? 990;
+            const maxLC = lcQuestionsCount > 0 ? configuredMaxLC : 0;
+            const maxRC = rcQuestionsCount > 0 ? configuredMaxRC : 0;
+            const maxTotal = Math.min(configuredTotalMax, maxLC + maxRC);
+            const scoringSubtitle =
+              scoringConfig?.scoringMode === "ETS_CONVERSION_TABLE"
+                ? `Thang quy đổi ETS chuẩn (tối đa ${configuredMaxLC}/phần · ${configuredTotalMax} toàn đề)`
+                : `Mỗi câu đúng ${scoringConfig?.pointsPerCorrect ?? 5} điểm (tối đa ${configuredMaxLC}/phần · ${configuredTotalMax} toàn đề)`;
 
             const totalQ = examQuestions.length;
             const correctQ = examResultScore.correctCount;
@@ -1292,7 +1301,7 @@ export const MockTestExamModal: React.FC<MockTestExamModalProps> = ({
                         Kết quả bài thi thử TOEIC
                       </h2>
                       <p className="text-xs sm:text-sm text-blue-100 font-medium mt-1">
-                        {test.title} • Mỗi câu đúng 5 điểm (tối đa 495/phần · 990 toàn đề)
+                        {test.title} • {scoringSubtitle}
                       </p>
                     </div>
 

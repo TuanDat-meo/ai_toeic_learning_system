@@ -31,6 +31,11 @@ import { MockTestDeleteModal } from "@/components/admin/content/mock-tests/MockT
 import { MockTestCreateModal } from "@/components/admin/content/mock-tests/MockTestCreateModal";
 import { MockTestBulkImportModal } from "@/components/admin/content/mock-tests/MockTestBulkImportModal";
 import { MockTestComposeWizardModal } from "@/components/admin/content/mock-tests/MockTestComposeWizardModal";
+import {
+  getComposedTestDetail,
+  publishComposedTest,
+  unpublishComposedTest,
+} from "@/lib/api/mock-test-compose";
 
 export default function AdminMockTestsPage() {
   const [activeMainTab, setActiveMainTab] = useState<MockTestAdminTab>("tests");
@@ -170,6 +175,11 @@ export default function AdminMockTestsPage() {
 
   const handleOpenEditTest = (test: TestItem, e?: React.MouseEvent) => {
     if (e) e.stopPropagation();
+    if (test.creationSource === "QUESTION_BANK") {
+      setComposeInitialTestId(test.id);
+      setShowComposeModal(true);
+      return;
+    }
     setEditingTest(test);
     setTestFormTitle(test.title);
     setTestFormVolId(test.volId || collections[0]?.id || "vol1");
@@ -187,15 +197,53 @@ export default function AdminMockTestsPage() {
     description: testFormDescription.trim(),
     durationMinutes: testFormDuration,
     status: testFormStatus === "DRAFT" ? "DRAFT" : "PUBLISHED",
+    keyVocab: editingTest?.keyVocab || [],
   });
 
   const handleToggleTestStatus = async (test: TestItem, e?: React.MouseEvent) => {
     if (e) e.stopPropagation();
     const isCurrentlyDraft = test.status === "DRAFT" || test.status === "Bản nháp";
     const newStatus = isCurrentlyDraft ? "PUBLISHED" : "DRAFT";
+    if (newStatus === "PUBLISHED" && (test.totalQuestions ?? 0) === 0) {
+      triggerToast("Không thể xuất bản đề thi chưa có câu hỏi (0/200). Vui lòng nạp đủ câu hỏi trước.");
+      return;
+    }
     try {
+      if (test.creationSource === "QUESTION_BANK") {
+        const detail = await getComposedTestDetail(test.id);
+        if (newStatus === "PUBLISHED") {
+          if (!detail.validation.canPublish) {
+            const firstErr =
+              detail.validation.blockingErrors[0]?.message ||
+              "Đề còn lỗi kiểm tra hợp lệ trước khi xuất bản.";
+            triggerToast(`Chưa thể xuất bản đề Ngân hàng: ${firstErr}`);
+            setComposeInitialTestId(test.id);
+            setShowComposeModal(true);
+            return;
+          }
+          await publishComposedTest(
+            test.id,
+            detail.test.version,
+            detail.validation.customStructure
+          );
+        } else {
+          await unpublishComposedTest(test.id, detail.test.version);
+        }
+        const syncedItem: TestItem = { ...test, status: newStatus };
+        if (auditTest?.id === test.id) setAuditTest(syncedItem);
+        if (detailModalTest?.id === test.id) setDetailModalTest(syncedItem);
+        await refreshTests();
+        notifyMockTestsUpdated();
+        triggerToast(
+          newStatus === "PUBLISHED"
+            ? `Đã xuất bản đề Ngân hàng "${test.title}" cho học viên.`
+            : `Đã chuyển đề Ngân hàng "${test.title}" về bản nháp.`
+        );
+        return;
+      }
+
       const updated = await updateMockTest(test.id, {
-        volId: test.volId || "vol1",
+        volId: test.volId || collections[0]?.id || "vol1",
         title: test.title,
         difficulty: test.difficulty || "Trung bình",
         description: test.description || "",
@@ -205,6 +253,9 @@ export default function AdminMockTestsPage() {
       });
       if (auditTest?.id === test.id) {
         setAuditTest(updated);
+      }
+      if (detailModalTest?.id === test.id) {
+        setDetailModalTest(updated);
       }
       await refreshTests();
       notifyMockTestsUpdated();
@@ -228,10 +279,19 @@ export default function AdminMockTestsPage() {
       triggerToast("Vui lòng nhập mô tả / hướng dẫn cho đề thi.");
       return;
     }
+    if (testFormStatus === "PUBLISHED" && (!editingTest || (editingTest.totalQuestions ?? 0) === 0)) {
+      triggerToast("Không thể xuất bản đề thi chưa có câu hỏi. Vui lòng lưu Bản nháp và nạp đủ 7 Part.");
+      return;
+    }
     try {
       const input = toTestInput();
-      if (editingTest) await updateMockTest(editingTest.id, input);
-      else await createMockTest(input);
+      if (editingTest) {
+        const updated = await updateMockTest(editingTest.id, input);
+        if (auditTest?.id === editingTest.id) setAuditTest(updated);
+        if (detailModalTest?.id === editingTest.id) setDetailModalTest(updated);
+      } else {
+        await createMockTest(input);
+      }
       await refreshTests();
       notifyMockTestsUpdated();
       triggerToast(editingTest ? "Đã cập nhật đề thi." : "Đã tạo đề thi.");
@@ -408,6 +468,7 @@ export default function AdminMockTestsPage() {
       {deleteConfirmTest && (
         <MockTestDeleteModal
           test={deleteConfirmTest}
+          collectionName={resolveCollectionName(deleteConfirmTest.volId)}
           onClose={() => setDeleteConfirmTest(null)}
           onConfirmDelete={handleConfirmDeleteTest}
         />

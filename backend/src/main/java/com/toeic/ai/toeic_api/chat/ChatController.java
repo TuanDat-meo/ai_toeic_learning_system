@@ -5,6 +5,7 @@ import java.util.Map;
 import java.util.UUID;
 
 import jakarta.validation.Valid;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -18,6 +19,7 @@ import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.server.ResponseStatusException;
 
+import com.toeic.ai.toeic_api.billing.EntitlementService;
 import com.toeic.ai.toeic_api.user.ManagedUser;
 import com.toeic.ai.toeic_api.user.UserAccountService;
 
@@ -29,6 +31,7 @@ public class ChatController {
     private final AiChatSessionService aiChatSessions;
     private final JdbcTemplate jdbc;
     private final String geminiModel;
+    private final EntitlementService entitlements;
 
     public ChatController(
             ChatService chat,
@@ -37,28 +40,46 @@ public class ChatController {
             AiChatSessionService aiChatSessions,
             JdbcTemplate jdbc,
             @Value("${gemini.model:gemini-2.5-flash}") String geminiModel) {
+        this(chat, users, gemini, aiChatSessions, jdbc, geminiModel, null);
+    }
+
+    @Autowired
+    public ChatController(
+            ChatService chat,
+            UserAccountService users,
+            GeminiChatService gemini,
+            AiChatSessionService aiChatSessions,
+            JdbcTemplate jdbc,
+            @Value("${gemini.model:gemini-2.5-flash}") String geminiModel,
+            EntitlementService entitlements) {
         this.chat = chat;
         this.users = users;
         this.gemini = gemini;
         this.aiChatSessions = aiChatSessions;
         this.jdbc = jdbc;
         this.geminiModel = geminiModel;
+        this.entitlements = entitlements;
     }
 
     @PostMapping("/api/chat/ai")
     public AiChatResponse askAi(@Valid @RequestBody AiChatRequest request, Authentication auth) {
         UUID userId = null;
         boolean isAdmin = false;
+        boolean isStudent = false;
         if (auth != null && auth.isAuthenticated() && !"anonymousUser".equals(auth.getName())) {
             try {
                 var user = users.findManagedUser(auth.getName());
                 if (user != null) {
                     userId = user.id();
                     isAdmin = "ADMIN".equalsIgnoreCase(user.role());
+                    isStudent = "STUDENT".equalsIgnoreCase(user.role());
                 }
             } catch (Exception ignored) {
                 // Anonymous or unresolvable user
             }
+        }
+        if (userId != null && isStudent && entitlements != null) {
+            entitlements.assertCanUse(userId, "AI_ASSISTANT");
         }
         String lastPrompt = request.messages().stream()
                 .filter(turn -> "user".equals(turn.role()))
@@ -68,6 +89,9 @@ public class ChatController {
         try {
             AiChatResponse response = gemini.reply(request.messages(), isAdmin);
             if (userId != null) {
+                if (isStudent && entitlements != null) {
+                    entitlements.consumeUse(userId, "AI_ASSISTANT", UUID.randomUUID());
+                }
                 logAiInteraction(userId, lastPrompt, response.reply(), "SUCCESS");
                 var saved = aiChatSessions.recordExchange(
                         userId, request.sessionId(), isAdmin, lastPrompt, response.reply());

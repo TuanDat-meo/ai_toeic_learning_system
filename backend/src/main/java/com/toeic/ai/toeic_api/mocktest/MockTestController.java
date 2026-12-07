@@ -107,6 +107,13 @@ public class MockTestController {
         mockTestService.deleteSubmission(submissionId);
     }
 
+    @DeleteMapping("/api/mock-tests/{testId}/attempts")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    public void clearMyAttempts(@PathVariable int testId, Authentication authentication) {
+        UUID userId = extractUserId(authentication);
+        mockTestService.clearUserAttempts(testId, userId);
+    }
+
     @GetMapping("/api/mock-tests/collections")
     public List<MockTestCollectionDto> listVisibleCollections() {
         return mockTestService.listVisibleCollections();

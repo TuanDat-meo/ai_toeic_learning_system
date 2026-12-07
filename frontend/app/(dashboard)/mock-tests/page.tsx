@@ -3,6 +3,7 @@
 import React, { useEffect, useState, useMemo, useCallback } from "react";
 import { TestItem, PracticeQuestion } from "@/app/admin/content/mock-tests/types";
 import {
+  clearMyMockTestAttempts,
   fetchMockTests,
   fetchMockTestQuestions,
   fetchMockTestScoringConfig,
@@ -296,8 +297,30 @@ export default function StudentMockTestsPage() {
   // Modals Transcript & Từ vựng & Lịch sử
   const [transcriptModalTest, setTranscriptModalTest] = useState<TestItem | null>(null);
   const [vocabModalTest, setVocabModalTest] = useState<TestItem | null>(null);
+  const [activeVocabQuestions, setActiveVocabQuestions] = useState<PracticeQuestion[]>([]);
+  const [isVocabLoading, setIsVocabLoading] = useState(false);
+  const [isRedoPracticeMode, setIsRedoPracticeMode] = useState(false);
   const [historyModalTest, setHistoryModalTest] = useState<TestItem | null>(null);
-  const [savedVocabBag, setSavedVocabBag] = useState<string[]>([]);
+  const [savedVocabBag, setSavedVocabBag] = useState<string[]>(() => {
+    if (typeof window === "undefined") return [];
+    try {
+      const raw = localStorage.getItem("toeic_mock_saved_vocab_bag");
+      const parsed = raw ? JSON.parse(raw) : [];
+      return Array.isArray(parsed) ? parsed : [];
+    } catch {
+      return [];
+    }
+  });
+
+  const handleToggleSaveVocab = useCallback((word: string) => {
+    setSavedVocabBag((prev) => {
+      const next = prev.includes(word) ? prev.filter((w) => w !== word) : [...prev, word];
+      try {
+        localStorage.setItem("toeic_mock_saved_vocab_bag", JSON.stringify(next));
+      } catch {}
+      return next;
+    });
+  }, []);
 
   // Audio state
   const [isPlayingAudio, setIsPlayingAudio] = useState(false);
@@ -412,10 +435,17 @@ export default function StudentMockTestsPage() {
               return;
             }
             let questionsToUse = qs;
+            let actualRedo = false;
             if (isRedo) {
               const filtered = getRedoWrongQuestions(questionsToUse, `mock-test-${test.id}`, questionsToUse.length);
-              if (filtered.length > 0) questionsToUse = filtered;
+              if (filtered.length > 0) {
+                questionsToUse = filtered;
+                actualRedo = true;
+              } else {
+                triggerToast("Bạn chưa có câu sai nào cho đề này — đang mở toàn bộ đề để luyện tập.");
+              }
             }
+            setIsRedoPracticeMode(actualRedo);
             setActivePracticeQuestions(questionsToUse);
             void handleOpenPractice(test);
           } catch (error) {
@@ -436,7 +466,21 @@ export default function StudentMockTestsPage() {
           }
           setTranscriptModalTest(test);
         }}
-        onOpenVocab={(test) => setVocabModalTest(test)}
+        onOpenVocab={async (test) => {
+          setVocabModalTest(test);
+          setActiveVocabQuestions([]);
+          if ((test.keyVocab?.length || 0) === 0) {
+            setIsVocabLoading(true);
+            try {
+              const qs = await fetchMockTestQuestions(test.id);
+              setActiveVocabQuestions(qs);
+            } catch {
+              // Giữ danh sách rỗng nếu không tải được
+            } finally {
+              setIsVocabLoading(false);
+            }
+          }
+        }}
         onOpenHistory={(test) => setHistoryModalTest(test)}
       />
 
@@ -444,6 +488,7 @@ export default function StudentMockTestsPage() {
       {examModalTest && (
         <MockTestExamModal
           test={examModalTest}
+          scoringConfig={scoringConfig}
           activeExamQuestions={activeExamQuestions}
           activeExamParts={["Part 1", "Part 2", "Part 3", "Part 4", "Part 5", "Part 6", "Part 7"]}
           examDurationType={examDurationType}
@@ -521,9 +566,15 @@ export default function StudentMockTestsPage() {
           setIsVocabExpanded={setIsVocabExpanded}
           isPlayingAudio={isPlayingAudio}
           setIsPlayingAudio={setIsPlayingAudio}
+          savedVocabBag={savedVocabBag}
+          onToggleSaveVocab={handleToggleSaveVocab}
+          isRedoMode={isRedoPracticeMode}
           playSfx={playPracticeSfx}
           triggerToast={triggerToast}
-          onClose={() => setPracticeModalTest(null)}
+          onClose={() => {
+            setIsRedoPracticeMode(false);
+            setPracticeModalTest(null);
+          }}
         />
       )}
 
@@ -540,12 +591,10 @@ export default function StudentMockTestsPage() {
       {vocabModalTest && (
         <MockTestVocabModal
           test={vocabModalTest}
+          questions={activeVocabQuestions}
+          isLoading={isVocabLoading}
           savedVocabBag={savedVocabBag}
-          onToggleSaveVocab={(word) => {
-            setSavedVocabBag((prev) =>
-              prev.includes(word) ? prev.filter((w) => w !== word) : [...prev, word]
-            );
-          }}
+          onToggleSaveVocab={handleToggleSaveVocab}
           onClose={() => setVocabModalTest(null)}
         />
       )}
@@ -554,13 +603,26 @@ export default function StudentMockTestsPage() {
       {historyModalTest && (
         <MockTestHistoryModal
           test={historyModalTest}
+          totalMaxScore={scoringConfig?.totalMaxScore ?? 990}
           onClose={() => setHistoryModalTest(null)}
-          onClearHistory={(testId) => {
-            setAllTests((prev) =>
-              prev.map((t) => (t.id === testId ? { ...t, historyAttempts: [] } : t))
-            );
-            setHistoryModalTest((prev) => (prev && prev.id === testId ? { ...prev, historyAttempts: [] } : prev));
-            triggerToast("Đã làm mới lịch sử thi thử!");
+          onClearHistory={async (testId) => {
+            try {
+              await clearMyMockTestAttempts(testId);
+              setAllTests((prev) =>
+                prev.map((t) =>
+                  t.id === testId
+                    ? { ...t, historyAttempts: [], score: undefined, listeningScore: undefined, readingScore: undefined }
+                    : t
+                )
+              );
+              setHistoryModalTest((prev) =>
+                prev && prev.id === testId ? { ...prev, historyAttempts: [] } : prev
+              );
+              void loadTests();
+              triggerToast("Đã xóa toàn bộ lịch sử làm bài của đề này!");
+            } catch (error) {
+              triggerToast(error instanceof Error ? error.message : "Không thể xóa lịch sử làm bài.");
+            }
           }}
         />
       )}

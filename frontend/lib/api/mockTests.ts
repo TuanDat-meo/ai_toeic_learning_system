@@ -173,6 +173,10 @@ export function deleteMockTestSubmission(submissionId: string): Promise<void> {
   );
 }
 
+export function clearMyMockTestAttempts(testId: number): Promise<void> {
+  return writeAuthRequest<void>('DELETE', `/api/mock-tests/${testId}/attempts`);
+}
+
 export async function fetchVisibleCollections(): Promise<MockTestCollectionItem[]> {
   const items = await apiRequest<MockTestCollectionItem[]>('/api/mock-tests/collections');
   return Array.isArray(items) ? items : [];

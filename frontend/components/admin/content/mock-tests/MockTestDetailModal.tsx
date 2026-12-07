@@ -28,6 +28,7 @@ import {
   extractYearAndTestFromText,
   normalizeMockMediaUrl,
 } from "@/lib/mockTestImportParser";
+import { isListeningTranscriptMismatchedWithOptions } from "@/lib/listeningParsingCore";
 
 export interface MockTestDetailModalProps {
   test: TestItem;
@@ -413,18 +414,37 @@ export const MockTestDetailModal: React.FC<MockTestDetailModalProps> = ({
 
                         {(q.passage || q.transcript) && (
                           <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 text-xs space-y-1.5">
-                            <p className="font-bold text-slate-700 flex items-center gap-1.5">
-                              {["Part 1", "Part 2", "Part 3", "Part 4"].includes(qPart) ? (
-                                <Headphones className="w-3.5 h-3.5 text-blue-600" />
-                              ) : (
-                                <BookOpen className="w-3.5 h-3.5 text-indigo-600" />
+                            <div className="flex flex-wrap items-center justify-between gap-2">
+                              <p className="font-bold text-slate-700 flex items-center gap-1.5">
+                                {["Part 1", "Part 2", "Part 3", "Part 4"].includes(qPart) ? (
+                                  <Headphones className="w-3.5 h-3.5 text-blue-600" />
+                                ) : (
+                                  <BookOpen className="w-3.5 h-3.5 text-indigo-600" />
+                                )}
+                                <span>
+                                  {["Part 1", "Part 2", "Part 3", "Part 4"].includes(qPart)
+                                    ? "Transcript"
+                                    : "Đoạn văn"}
+                                </span>
+                              </p>
+                              {["Part 1", "Part 2", "Part 3", "Part 4"].includes(qPart) && onEditTest && (
+                                <button
+                                  type="button"
+                                  onClick={() => onEditTest(test)}
+                                  className="px-2 py-1 rounded-lg bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 text-indigo-700 text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer"
+                                  title="Mở trình sửa đề để cho AI Whisper nghe lại MP3 gốc và đồng bộ Transcript + A/B/C/D"
+                                >
+                                  <Sparkles className="w-3 h-3" />
+                                  <span>Nghe lại MP3 &amp; Đồng bộ AI</span>
+                                </button>
                               )}
-                              <span>
-                                {["Part 1", "Part 2", "Part 3", "Part 4"].includes(qPart)
-                                  ? "Transcript"
-                                  : "Đoạn văn"}
-                              </span>
-                            </p>
+                            </div>
+                            {["Part 1", "Part 2", "Part 3", "Part 4"].includes(qPart) &&
+                              isListeningTranscriptMismatchedWithOptions(q.transcript, q.options) && (
+                                <div className="px-2.5 py-1.5 rounded-lg bg-amber-50 border border-amber-200 text-[11px] text-amber-900 font-semibold">
+                                  ⚠️ Nội dung Transcript đang lệch với phương án (A)-(D) hoặc file âm thanh. Hãy bấm &quot;Nghe lại MP3 &amp; Đồng bộ AI&quot; hoặc cập nhật lại từ file nguồn!
+                                </div>
+                              )}
                             <p className="font-mono whitespace-pre-line text-slate-800 leading-relaxed">
                               {q.passage || q.transcript}
                             </p>

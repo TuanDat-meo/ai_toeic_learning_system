@@ -18,7 +18,6 @@ import {
   Megaphone,
   CreditCard,
   Receipt,
-  Bot,
   Database,
   Settings,
   Users,
@@ -61,7 +60,6 @@ const navGroups = [
   {
     title: "Hệ thống",
     items: [
-      { label: "Kiểm duyệt AI", href: "/admin/ai-review", icon: Bot },
       { label: "Dữ liệu", href: "/admin/data/import", icon: Database },
       { label: "Người dùng", href: "/admin/users", icon: Users },
       { label: "Cài đặt", href: "/admin/settings", icon: Settings },

@@ -452,6 +452,26 @@ public class MockTestComposeService {
     }
 
     @Transactional
+    public ComposedTestDetailDto unpublishComposedTest(int testId, Integer expectedVersion, UUID adminId) {
+        ComposedTestMetadata meta = loadTestMetadata(testId);
+        if (expectedVersion != null) {
+            checkOptimisticVersion(meta.version(), expectedVersion);
+        }
+        int updated = jdbc.update("""
+                UPDATE mock_test_items
+                SET status = 'DRAFT', version = version + 1, updated_at = now()
+                WHERE id = ? AND version = ?
+                """, testId, meta.version());
+        if (updated == 0) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT,
+                    "Đề thi vừa bị thay đổi bởi quản trị viên khác. Vui lòng tải lại.");
+        }
+        recordAuditRequired(adminId, "MOCK_TEST_COMPOSE_UNPUBLISH", String.valueOf(testId),
+                "Unpublished composed test #" + testId + " back to DRAFT");
+        return getComposedTest(testId);
+    }
+
+    @Transactional
     public ComposedTestDetailDto cloneTestToDraft(int testId, UUID adminId) {
         ComposedTestMetadata src = loadTestMetadata(testId);
         String newTitle = generateUniqueCloneTitle(src.title());

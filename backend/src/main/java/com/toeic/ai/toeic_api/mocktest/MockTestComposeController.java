@@ -73,6 +73,14 @@ public class MockTestComposeController {
         return composeService.publishComposedTest(testId, request, resolveAdminId(authentication));
     }
 
+    @PostMapping("/{testId}/unpublish")
+    public MockTestComposeService.ComposedTestDetailDto unpublishTest(
+            @PathVariable int testId,
+            @RequestParam(required = false) Integer expectedVersion,
+            Authentication authentication) {
+        return composeService.unpublishComposedTest(testId, expectedVersion, resolveAdminId(authentication));
+    }
+
     @PostMapping("/{testId}/clone")
     @ResponseStatus(HttpStatus.CREATED)
     public MockTestComposeService.ComposedTestDetailDto cloneTest(

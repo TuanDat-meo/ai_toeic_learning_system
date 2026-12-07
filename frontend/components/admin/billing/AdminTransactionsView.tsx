@@ -1,7 +1,8 @@
 "use client";
 
-import { useEffect, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useState, type ReactNode } from "react";
 import {
+  Ban,
   Banknote,
   CircleCheck,
   Download,
@@ -12,13 +13,18 @@ import {
   RefreshCw,
   RotateCcw,
   Search,
+  Sparkles,
   X,
 } from "lucide-react";
 import {
   confirmTransaction,
+  failTransaction,
+  getAdminSePayStatus,
   getTransactions,
   refundTransaction,
+  syncAdminTransactionsWithSePay,
   type PaymentMethod,
+  type SePayIntegrationStatus,
   type Transaction,
   type TransactionStatus,
 } from "@/lib/api/billing";
@@ -61,10 +67,45 @@ export function AdminTransactionsView() {
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(10);
   const [savingTransactionId, setSavingTransactionId] = useState<string | null>(null);
+  const [sepayStatus, setSepayStatus] = useState<SePayIntegrationStatus | null>(null);
+  const [syncingSepay, setSyncingSepay] = useState(false);
+
+  const loadData = useCallback(async (silent = false) => {
+    if (!silent) {
+      setLoading(true);
+      setErrorMsg("");
+    }
+    try {
+      const [list, status] = await Promise.all([
+        getTransactions(),
+        getAdminSePayStatus().catch(() => null),
+      ]);
+      setTransactions(list);
+      if (status) setSepayStatus(status);
+    } catch (error) {
+      if (!silent) {
+        setErrorMsg(error instanceof Error ? error.message : "Không thể tải dữ liệu giao dịch.");
+      }
+    } finally {
+      if (!silent) {
+        setLoading(false);
+      }
+    }
+  }, []);
 
   useEffect(() => {
-    loadData();
-  }, []);
+    void loadData();
+  }, [loadData]);
+
+  const hasOpenOrders = transactions.some((t) => t.status === "PENDING" || t.status === "REVIEW_REQUIRED");
+
+  useEffect(() => {
+    if (!hasOpenOrders) return;
+    const timer = window.setInterval(() => {
+      void loadData(true);
+    }, 10000);
+    return () => window.clearInterval(timer);
+  }, [hasOpenOrders, loadData]);
 
   useEffect(() => {
     if (!activeReceipt) return;
@@ -75,21 +116,10 @@ export function AdminTransactionsView() {
     return () => window.removeEventListener("keydown", closeOnEscape);
   }, [activeReceipt]);
 
-  async function loadData() {
-    setLoading(true);
-    setErrorMsg("");
-    try {
-      setTransactions(await getTransactions());
-    } catch (error) {
-      setErrorMsg(error instanceof Error ? error.message : "Không thể tải dữ liệu giao dịch.");
-    } finally {
-      setLoading(false);
-    }
-  }
   function showFeedback(msg: string) {
     setErrorMsg("");
     setFeedbackMsg(msg);
-    setTimeout(() => setFeedbackMsg(""), 4000);
+    setTimeout(() => setFeedbackMsg(""), 5000);
   }
 
   const filtered = transactions.filter((t) => {
@@ -98,6 +128,7 @@ export function AdminTransactionsView() {
       !q ||
       t.transactionCode.toLowerCase().includes(q) ||
       t.orderCode.toLowerCase().includes(q) ||
+      (t.paymentContent ?? "").toLowerCase().includes(q) ||
       t.userName.toLowerCase().includes(q) ||
       t.userEmail.toLowerCase().includes(q) ||
       t.planName.toLowerCase().includes(q);
@@ -122,20 +153,71 @@ export function AdminTransactionsView() {
 
   async function handleConfirmPayment(tx: Transaction) {
     if (savingTransactionId) return;
-    if (tx.status === "REVIEW_REQUIRED" && !confirm(
-      "Chỉ xác nhận nếu bạn đã đối chiếu sao kê và xác minh khoản tiền thực sự đã vào tài khoản. Tiếp tục?",
-    )) return;
+    if (
+      (tx.status === "REVIEW_REQUIRED" || tx.status === "EXPIRED") &&
+      !confirm(
+        tx.status === "EXPIRED"
+          ? "Đơn này đã quá hạn 30 phút. Chỉ xác nhận nếu bạn đã đối chiếu sao kê và chắc chắn tiền đã vào tài khoản. Hệ thống sẽ kích hoạt gói học ngay cho học viên. Tiếp tục?"
+          : "Chỉ xác nhận nếu bạn đã đối chiếu sao kê và xác minh khoản tiền thực sự đã vào tài khoản. Tiếp tục?",
+      )
+    ) {
+      return;
+    }
     setErrorMsg("");
     setSavingTransactionId(tx.id);
     try {
       const updated = await confirmTransaction(tx.id);
       setTransactions((current) => current.map((transaction) => transaction.id === tx.id ? updated : transaction));
       setActiveReceipt((current) => current?.id === tx.id ? updated : current);
-      showFeedback("Đã xác nhận thanh toán thành công cho đơn " + tx.orderCode);
+      showFeedback(`Đã xác nhận thanh toán thành công và kích hoạt gói ${updated.planName} cho ${updated.userEmail}`);
     } catch (error) {
       setErrorMsg(error instanceof Error ? error.message : "Không thể lưu xác nhận thanh toán. Vui lòng thử lại.");
     } finally {
       setSavingTransactionId(null);
+    }
+  }
+
+  async function handleFailPayment(tx: Transaction) {
+    if (savingTransactionId) return;
+    if (!confirm(`Đánh dấu giao dịch ${tx.transactionCode} (${formatVnd(tx.amount)}) là Thanh toán thất bại?`)) return;
+    setErrorMsg("");
+    setSavingTransactionId(tx.id);
+    try {
+      const updated = await failTransaction(tx.id);
+      setTransactions((current) => current.map((transaction) => transaction.id === tx.id ? updated : transaction));
+      setActiveReceipt((current) => current?.id === tx.id ? updated : current);
+      showFeedback("Đã đánh dấu thất bại cho giao dịch " + tx.transactionCode);
+    } catch (error) {
+      setErrorMsg(error instanceof Error ? error.message : "Không thể cập nhật trạng thái giao dịch.");
+    } finally {
+      setSavingTransactionId(null);
+    }
+  }
+
+  async function handleSyncSePay() {
+    if (syncingSepay) return;
+    setSyncingSepay(true);
+    setErrorMsg("");
+    try {
+      const res = await syncAdminTransactionsWithSePay();
+      setTransactions(res.transactions);
+      setSepayStatus((prev) => prev ? {
+        ...prev,
+        apiSyncConfigured: res.sync.apiSyncConfigured,
+        webhookConfigured: res.sync.webhookConfigured,
+        lastSyncAt: res.sync.syncedAt,
+        lastSyncMessage: res.sync.message,
+      } : null);
+      if (res.sync.matched > 0) {
+        showFeedback(res.sync.message);
+      } else {
+        setFeedbackMsg(res.sync.message);
+        setTimeout(() => setFeedbackMsg(""), 5000);
+      }
+    } catch (error) {
+      setErrorMsg(error instanceof Error ? error.message : "Không thể đối soát với SePay lúc này.");
+    } finally {
+      setSyncingSepay(false);
     }
   }
 
@@ -251,6 +333,15 @@ export function AdminTransactionsView() {
             <p className="mt-1 text-xs text-slate-500">Tra cứu và đối soát các khoản thanh toán của học viên.</p>
           </div>
           <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => void handleSyncSePay()}
+              disabled={loading || syncingSepay}
+              className="inline-flex h-9 items-center justify-center gap-2 rounded-lg border border-blue-200 bg-blue-50 px-3 text-xs font-semibold text-blue-700 hover:bg-blue-100 disabled:opacity-60"
+            >
+              <Sparkles className={`h-4 w-4 ${syncingSepay ? "animate-spin" : ""}`} />
+              {syncingSepay ? "Đang đối soát SePay..." : "Đối soát SePay"}
+            </button>
             <button type="button" onClick={exportCsv} disabled={loading || filtered.length === 0} className="inline-flex h-9 items-center justify-center gap-2 rounded-lg border border-slate-200 px-3 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50">
               <Download className="h-4 w-4" />
               Xuất CSV
@@ -261,37 +352,58 @@ export function AdminTransactionsView() {
             </button>
           </div>
         </div>
-        <div className="mt-3 grid gap-2 border-t border-slate-100 pt-3 lg:grid-cols-[auto_minmax(200px,1fr)_220px_auto] lg:items-center">
-          <nav aria-label="Lọc theo trạng thái giao dịch" className="flex gap-1.5 overflow-x-auto pb-0.5">
+        {sepayStatus && (
+          <div className={`mt-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border px-3 py-2 text-xs ${
+            sepayStatus.apiSyncConfigured
+              ? "border-emerald-200 bg-emerald-50/70 text-emerald-900"
+              : "border-amber-200 bg-amber-50/80 text-amber-900"
+          }`}>
+            <span>
+              <strong>SePay VietQR:</strong>{" "}
+              {sepayStatus.apiSyncConfigured
+                ? `Đã bật đồng bộ tự động qua API${hasOpenOrders ? " (đang tự kiểm tra mỗi 10s)" : ""}.`
+                : "Đang dùng chế độ Webhook (/api/webhooks/sepay). Trên localhost chưa cấu hình SEPAY_API_TOKEN — bạn có thể thêm SEPAY_API_TOKEN vào .env hoặc bấm Duyệt sau khi kiểm tra sao kê."}
+            </span>
+            {sepayStatus.lastSyncAt && (
+              <span className="font-mono text-[11px] opacity-80">
+                Kiểm tra gần nhất: {formatDateTime(sepayStatus.lastSyncAt)}
+              </span>
+            )}
+          </div>
+        )}
+        <div className="mt-3 space-y-2.5 border-t border-slate-100 pt-3">
+          <nav aria-label="Lọc theo trạng thái giao dịch" className="flex flex-wrap gap-1.5">
           {(["ALL", "SUCCESS", "PENDING", "REVIEW_REQUIRED", "EXPIRED", "FAILED", "REFUNDED"] as const).map((status) => {
             const label = status === "ALL" ? "Tất cả" : statusBadges[status].label;
             const count = status === "ALL" ? transactions.length : transactions.filter((transaction) => transaction.status === status).length;
             const selected = statusFilter === status;
-            return <button key={status} type="button" onClick={() => { setStatusFilter(status); setPage(1); }} aria-pressed={selected} className={"inline-flex shrink-0 items-center gap-1.5 rounded-lg border px-2.5 py-2 text-xs font-semibold transition " + (selected ? "border-blue-200 bg-blue-50 text-blue-700" : "border-transparent text-slate-600 hover:border-slate-200 hover:bg-slate-50")}>{label}<span className="text-[10px] opacity-70">{loading ? "—" : count.toLocaleString("vi-VN")}</span></button>;
+            return <button key={status} type="button" onClick={() => { setStatusFilter(status); setPage(1); }} aria-pressed={selected} className={"inline-flex shrink-0 items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-semibold transition " + (selected ? "border-blue-200 bg-blue-50 text-blue-700" : "border-slate-100 text-slate-600 hover:border-slate-200 hover:bg-slate-50")}>{label}<span className="text-[10px] opacity-70">{loading ? "—" : count.toLocaleString("vi-VN")}</span></button>;
           })}
           </nav>
-          <label className="relative min-w-0"><span className="sr-only">Tìm giao dịch theo mã, học viên hoặc gói học</span><Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" aria-hidden="true" /><input type="search" value={search} onChange={(event) => { setSearch(event.target.value); setPage(1); }} placeholder="Tìm mã giao dịch, đơn hàng, học viên..." className="h-10 w-full rounded-lg border border-slate-200 bg-white pl-9 pr-3 text-sm text-slate-800 outline-none placeholder:text-slate-400 focus:border-blue-500 focus:ring-2 focus:ring-blue-100" /></label>
-          <label><span className="sr-only">Lọc theo cổng thanh toán</span><select value={methodFilter} onChange={(event) => { setMethodFilter(event.target.value as typeof methodFilter); setPage(1); }} className="h-10 w-full rounded-lg border border-slate-200 bg-white px-3 text-sm text-slate-700 outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-100"><option value="ALL">Tất cả cổng thanh toán</option><option value="MOMO">Ví MoMo</option><option value="VNPAY">VNPAY QR</option><option value="BANK_TRANSFER">Chuyển khoản VietQR</option><option value="CREDIT_CARD">Thẻ ATM / Visa</option></select></label>
-          <p aria-live="polite" className="text-right text-xs text-slate-500 lg:whitespace-nowrap">
-            {loading ? "Đang tải..." : <><strong className="font-semibold text-slate-700">{filtered.length.toLocaleString("vi-VN")}</strong> / {transactions.length.toLocaleString("vi-VN")} giao dịch</>}
-          </p>
+          <div className="grid gap-2 sm:grid-cols-[minmax(200px,1fr)_220px_auto] sm:items-center">
+            <label className="relative min-w-0"><span className="sr-only">Tìm giao dịch theo mã, nội dung CK, học viên hoặc gói học</span><Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" aria-hidden="true" /><input type="search" value={search} onChange={(event) => { setSearch(event.target.value); setPage(1); }} placeholder="Tìm mã GD, đơn hàng, nội dung CK, học viên..." className="h-10 w-full rounded-lg border border-slate-200 bg-white pl-9 pr-3 text-sm text-slate-800 outline-none placeholder:text-slate-400 focus:border-blue-500 focus:ring-2 focus:ring-blue-100" /></label>
+            <label><span className="sr-only">Lọc theo cổng thanh toán</span><select value={methodFilter} onChange={(event) => { setMethodFilter(event.target.value as typeof methodFilter); setPage(1); }} className="h-10 w-full rounded-lg border border-slate-200 bg-white px-3 text-sm text-slate-700 outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-100"><option value="ALL">Tất cả cổng thanh toán</option><option value="MOMO">Ví MoMo</option><option value="VNPAY">VNPAY QR</option><option value="BANK_TRANSFER">Chuyển khoản VietQR</option><option value="CREDIT_CARD">Thẻ ATM / Visa</option></select></label>
+            <p aria-live="polite" className="text-right text-xs text-slate-500 sm:whitespace-nowrap">
+              {loading ? "Đang tải..." : <><strong className="font-semibold text-slate-700">{filtered.length.toLocaleString("vi-VN")}</strong> / {transactions.length.toLocaleString("vi-VN")} giao dịch</>}
+            </p>
+          </div>
         </div>
         {feedbackMsg && <div role="status" className="mt-3 rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2.5 text-xs font-semibold text-emerald-800">{feedbackMsg}</div>}
         {errorMsg ? <div role="alert" className="mt-3 rounded-lg border border-rose-200 bg-rose-50 px-3 py-2.5 text-xs font-semibold text-rose-800">{errorMsg}<button type="button" onClick={() => void loadData()} className="ml-2 underline">Thử lại</button></div> : null}
       </section>
       <section aria-label="Danh sách giao dịch" className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-[0_1px_4px_rgba(15,23,42,0.03)]">
         <div className="overflow-x-auto">
-          <table className="w-full min-w-[1200px] border-collapse text-left [&_th]:border-b [&_th]:border-r [&_th]:border-slate-200 [&_th:last-child]:border-r-0 [&_td]:border-b [&_td]:border-r [&_td]:border-slate-100 [&_td:last-child]:border-r-0 [&_tbody_tr:last-child_td]:border-b-0">
+          <table className="w-full min-w-[960px] border-collapse text-left [&_th]:border-b [&_th]:border-r [&_th]:border-slate-200 [&_th:last-child]:border-r-0 [&_td]:border-b [&_td]:border-r [&_td]:border-slate-100 [&_td:last-child]:border-r-0 [&_tbody_tr:last-child_td]:border-b-0">
             <thead className="bg-slate-50 text-center text-[11px] font-semibold uppercase tracking-wide text-slate-500">
               <tr>
-                <th scope="col" className="px-4 py-4">Mã giao dịch &amp; đơn hàng</th>
-                <th scope="col" className="px-4 py-4">Khách hàng / Học viên</th>
-                <th scope="col" className="px-4 py-4">Gói cước</th>
-                <th scope="col" className="px-4 py-4">Số tiền</th>
-                <th scope="col" className="px-4 py-4">Cổng thanh toán</th>
-                <th scope="col" className="px-4 py-4">Trạng thái</th>
-                <th scope="col" className="px-4 py-4">Thời gian</th>
-                <th scope="col" className="px-5 py-4">Thao tác</th>
+                <th scope="col" className="px-3 py-3.5">Mã giao dịch &amp; đơn hàng</th>
+                <th scope="col" className="px-3 py-3.5">Khách hàng / Học viên</th>
+                <th scope="col" className="px-3 py-3.5">Gói cước</th>
+                <th scope="col" className="px-3 py-3.5">Số tiền</th>
+                <th scope="col" className="px-3 py-3.5">Cổng thanh toán</th>
+                <th scope="col" className="px-3 py-3.5">Trạng thái</th>
+                <th scope="col" className="px-3 py-3.5">Thời gian</th>
+                <th scope="col" className="sticky right-0 bg-slate-50 px-4 py-3.5 shadow-[-6px_0_12px_-8px_rgba(15,23,42,0.12)]">Thao tác</th>
               </tr>
             </thead>
             <tbody>
@@ -304,64 +416,83 @@ export function AdminTransactionsView() {
               )) : pageTransactions.map((t) => {
                 const st = statusBadges[t.status] || statusBadges.PENDING;
                 const pm = methodLabels[t.paymentMethod] || { label: t.paymentMethod };
+                const canConfirm = t.status === "PENDING" || t.status === "REVIEW_REQUIRED" || t.status === "EXPIRED";
 
                 return (
-                  <tr key={t.id} className="transition hover:bg-blue-50/30">
-                    <td className="px-4 py-4">
-                      <span className="block font-mono text-xs font-semibold text-blue-700">{t.transactionCode}</span>
-                      <span className="mt-1 block font-mono text-xs text-slate-500">Đơn: #{t.orderCode}</span>
+                  <tr key={t.id} className="group transition hover:bg-blue-50/30">
+                    <td className="max-w-[230px] px-3 py-3.5">
+                      <span className="block break-all font-mono text-[11px] font-semibold text-blue-700">{t.transactionCode}</span>
+                      <span className="mt-0.5 block break-all font-mono text-[11px] text-slate-500">Đơn: #{t.orderCode}</span>
+                      {t.paymentContent ? (
+                        <span className="mt-1 inline-block break-all rounded bg-sky-50 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-sky-800">
+                          CK: {t.paymentContent}
+                        </span>
+                      ) : null}
                     </td>
 
-                    <td className="px-4 py-4">
+                    <td className="max-w-[190px] px-3 py-3.5">
                       <p className="text-sm font-semibold text-slate-900">{t.userName}</p>
-                      <p className="mt-1 text-xs text-slate-500">{t.userEmail}</p>
+                      <p className="mt-0.5 break-all text-xs text-slate-500">{t.userEmail}</p>
                     </td>
 
-                    <td className="px-4 py-4 text-sm font-medium text-slate-800">{t.planName}</td>
+                    <td className="px-3 py-3.5 text-sm font-medium text-slate-800">{t.planName}</td>
 
-                    <td className="px-4 py-4 text-center font-mono text-sm font-semibold text-slate-900">
+                    <td className="whitespace-nowrap px-3 py-3.5 text-center font-mono text-sm font-semibold text-slate-900">
                       {formatVnd(t.amount)}
                     </td>
 
-                    <td className="px-4 py-4 text-center">
-                      <span className="inline-flex items-center rounded-full bg-slate-100 px-2.5 py-1 text-xs font-medium text-slate-700">
+                    <td className="px-3 py-3.5 text-center">
+                      <span className="inline-flex items-center rounded-full bg-slate-100 px-2.5 py-1 text-[11px] font-medium text-slate-700">
                         {pm.label}
                       </span>
                     </td>
 
-                    <td className="px-4 py-4 text-center">
-                      <span className={`inline-block rounded-full border px-2.5 py-1 text-xs font-semibold ${st.className}`}>
+                    <td className="px-3 py-3.5 text-center">
+                      <span className={`inline-block whitespace-nowrap rounded-full border px-2.5 py-1 text-[11px] font-semibold ${st.className}`}>
                         {st.label}
                       </span>
                     </td>
 
-                    <td className="whitespace-nowrap px-4 py-4 text-xs text-slate-600">
+                    <td className="whitespace-nowrap px-3 py-3.5 text-xs text-slate-600">
                       <p><span className="text-slate-400">Tạo:</span> {formatDateTime(t.createdAt)}</p>
                       {t.paidAt ? <p className="mt-1 text-emerald-700"><span className="text-emerald-600">Thanh toán:</span> {formatDateTime(t.paidAt)}</p> : null}
                     </td>
 
-                    <td className="px-5 py-4">
+                    <td className="sticky right-0 bg-white px-3.5 py-3.5 shadow-[-6px_0_12px_-8px_rgba(15,23,42,0.12)] group-hover:bg-blue-50/40">
                       <div className="flex items-center justify-end gap-1.5">
                         <button
                           type="button"
                           onClick={() => setActiveReceipt(t)}
-                          className="inline-flex h-9 w-9 items-center justify-center rounded-lg text-slate-400 transition hover:bg-blue-50 hover:text-blue-700"
+                          className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-slate-400 transition hover:bg-blue-50 hover:text-blue-700"
                           title="Xem hóa đơn chi tiết"
                           aria-label={`Xem hóa đơn ${t.transactionCode}`}
                         >
                           <Eye className="h-4 w-4" aria-hidden="true" />
                         </button>
 
-                        {(t.status === "PENDING" || t.status === "REVIEW_REQUIRED") && (
+                        {canConfirm && (
                           <button
                             type="button"
                             onClick={() => void handleConfirmPayment(t)}
                             disabled={savingTransactionId !== null}
-                            className="inline-flex h-9 items-center gap-1 rounded-lg border border-slate-200 px-2.5 text-xs font-medium text-slate-600 transition hover:bg-emerald-50 hover:text-emerald-700 disabled:cursor-wait disabled:opacity-60"
-                            title={t.status === "REVIEW_REQUIRED" ? "Đã kiểm tra và xác nhận khoản thanh toán" : "Xác nhận thanh toán thành công"}
+                            className="inline-flex h-8 items-center gap-1 rounded-lg border border-emerald-200 bg-emerald-50 px-2.5 text-xs font-semibold text-emerald-700 transition hover:bg-emerald-600 hover:text-white disabled:cursor-wait disabled:opacity-60"
+                            title="Xác nhận đã nhận tiền & kích hoạt gói học cho học viên"
                           >
-                            {savingTransactionId === t.id ? <RefreshCw className="h-4 w-4 animate-spin" /> : <FileCheck className="h-4 w-4" />}
-                            {savingTransactionId === t.id ? "Đang lưu" : t.status === "REVIEW_REQUIRED" ? "Xác nhận" : "Duyệt"}
+                            {savingTransactionId === t.id ? <RefreshCw className="h-3.5 w-3.5 animate-spin" /> : <FileCheck className="h-3.5 w-3.5" />}
+                            {savingTransactionId === t.id ? "Đang lưu" : t.status === "PENDING" ? "Duyệt" : "Xác nhận"}
+                          </button>
+                        )}
+
+                        {canConfirm && (
+                          <button
+                            type="button"
+                            onClick={() => void handleFailPayment(t)}
+                            disabled={savingTransactionId !== null}
+                            className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-slate-400 transition hover:bg-rose-50 hover:text-rose-700 disabled:cursor-wait disabled:opacity-50"
+                            title="Đánh dấu thanh toán thất bại"
+                            aria-label={`Đánh dấu thất bại ${t.transactionCode}`}
+                          >
+                            <Ban className="h-4 w-4" aria-hidden="true" />
                           </button>
                         )}
 
@@ -370,7 +501,7 @@ export function AdminTransactionsView() {
                             type="button"
                             onClick={() => void handleRefund(t)}
                             disabled={savingTransactionId !== null}
-                            className="flex h-9 w-9 items-center justify-center rounded-lg text-slate-400 transition hover:bg-red-50 hover:text-red-700 disabled:cursor-wait disabled:opacity-50"
+                            className="flex h-8 w-8 items-center justify-center rounded-lg text-slate-400 transition hover:bg-red-50 hover:text-red-700 disabled:cursor-wait disabled:opacity-50"
                             title="Ghi nhận đã hoàn tiền"
                             aria-label={`Hoàn tiền giao dịch ${t.transactionCode}`}
                           >
@@ -491,6 +622,12 @@ export function AdminTransactionsView() {
                 <span className="text-slate-500">Mã đơn hàng:</span>
                 <span className="font-mono font-bold text-slate-800">#{activeReceipt.orderCode}</span>
               </div>
+              {activeReceipt.paymentContent ? (
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-slate-500">Nội dung chuyển khoản:</span>
+                  <span className="rounded bg-sky-100 px-2 py-0.5 font-mono font-bold text-sky-900">{activeReceipt.paymentContent}</span>
+                </div>
+              ) : null}
               <div className="flex items-center justify-between">
                 <span className="text-slate-500">Khách hàng:</span>
                 <span className="font-bold text-slate-900">{activeReceipt.userName}</span>
@@ -533,17 +670,50 @@ export function AdminTransactionsView() {
               </p>
             )}
 
-            <div className="mt-6 flex items-center justify-between border-t border-slate-100 pt-4">
+            <div className="mt-6 flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 pt-4">
               <span className={`inline-block rounded-full border px-3 py-1 text-xs font-bold ${statusBadges[activeReceipt.status]?.className}`}>
                 {statusBadges[activeReceipt.status]?.label}
               </span>
-              <button
-                type="button"
-                onClick={() => setActiveReceipt(null)}
-                className="rounded-xl bg-slate-900 px-4 py-2 text-xs font-semibold text-white hover:bg-slate-800"
-              >
-                Đóng hóa đơn
-              </button>
+              <div className="flex flex-wrap items-center gap-2">
+                {(activeReceipt.status === "PENDING" || activeReceipt.status === "REVIEW_REQUIRED" || activeReceipt.status === "EXPIRED") && (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => void handleFailPayment(activeReceipt)}
+                      disabled={savingTransactionId !== null}
+                      className="rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-xs font-semibold text-rose-700 hover:bg-rose-100 disabled:opacity-60"
+                    >
+                      Đánh dấu thất bại
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => void handleConfirmPayment(activeReceipt)}
+                      disabled={savingTransactionId !== null}
+                      className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-emerald-700 disabled:opacity-60"
+                    >
+                      {savingTransactionId === activeReceipt.id ? <RefreshCw className="h-3.5 w-3.5 animate-spin" /> : <FileCheck className="h-3.5 w-3.5" />}
+                      Xác nhận đã thu tiền
+                    </button>
+                  </>
+                )}
+                {activeReceipt.status === "SUCCESS" && (
+                  <button
+                    type="button"
+                    onClick={() => void handleRefund(activeReceipt)}
+                    disabled={savingTransactionId !== null}
+                    className="rounded-xl border border-rose-200 px-3 py-2 text-xs font-semibold text-rose-700 hover:bg-rose-50 disabled:opacity-60"
+                  >
+                    Hoàn tiền
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => setActiveReceipt(null)}
+                  className="rounded-xl bg-slate-900 px-4 py-2 text-xs font-semibold text-white hover:bg-slate-800"
+                >
+                  Đóng hóa đơn
+                </button>
+              </div>
             </div>
           </div>
         </div>

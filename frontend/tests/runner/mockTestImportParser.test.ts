@@ -279,4 +279,62 @@ describe("mockTestImportParser", () => {
     assert.equal(parsed.questions[0]?.audioUrl, "/ets_2022_lc/test_1/q1.mp3");
     assert.equal(parsed.questions[0]?.imageUrl, "/ets_2022_lc/test_1/q1.jpg");
   });
+
+  it("prioritizes ETS 2022 year and audioContentUnits over conflicting part1 text even when default options.year is 2024", () => {
+    const sample = {
+      testNumber: 10,
+      testCode: "ETS_2022_TEST_10",
+      title: "ETS TOEIC 2022 - TEST 10 (BẢN CHI TIẾT ĐẦY ĐỦ 200 CÂU)",
+      listening: {
+        part1: [
+          {
+            questionNumber: 1,
+            audioFile: "Audio_Cat_Tung_Cau/Test_10/q1.mp3",
+            imageFile: "Audio_Cat_Tung_Cau/Test_10/q1.jpg",
+            options: {
+              A: "The man is bending over a bicycle.",
+              B: "A wheel has been propped against bricks.",
+              C: "The man is collecting wood.",
+              D: "A fence is being installed.",
+            },
+            correctAnswer: "B",
+          },
+        ],
+        audioContentUnits: [
+          {
+            unitId: "ETS_2022_T10_P1_Q01",
+            year: 2022,
+            testNumber: 10,
+            partNumber: 1,
+            audioFile: "Audio_Cat_Tung_Cau/Test_10/q1.mp3",
+            imageFile: "Audio_Cat_Tung_Cau/Test_10/q1.jpg",
+            transcriptEn:
+              "(A) A woman is hanging a mirror on an office wall. (B) A woman is arranging books on a wooden display shelf.",
+            questions: [
+              {
+                questionNumber: 1,
+                options: {
+                  A: "A woman is hanging a mirror on an office wall.",
+                  B: "A woman is arranging books on a wooden display shelf.",
+                  C: "A woman is sweeping a bookstore entryway.",
+                  D: "A woman is turning off an overhead lamp.",
+                },
+                correctAnswer: "B",
+              },
+            ],
+          },
+        ],
+      },
+    };
+
+    const parsed = parseJsonSevenParts(sample, "ETS_2022_Test_10_Chi_Tiet.json", "ALL", {
+      year: "2024",
+      testNumber: 1,
+    });
+    assert.equal(parsed.questions.length, 1);
+    assert.equal(parsed.questions[0].audioUrl, "/ets_2022_lc/test_10/q1.mp3");
+    assert.equal(parsed.questions[0].imageUrl, "/ets_2022_lc/test_10/q1.jpg");
+    assert.equal(parsed.questions[0].options.A, "A woman is hanging a mirror on an office wall.");
+    assert.match(parsed.questions[0].transcript || "", /A woman is hanging a mirror/);
+  });
 });

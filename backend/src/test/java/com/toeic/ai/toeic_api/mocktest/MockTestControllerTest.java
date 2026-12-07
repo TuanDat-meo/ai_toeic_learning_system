@@ -44,6 +44,7 @@ class MockTestControllerTest {
         controller.submitAttempt(null, null);
         controller.listSubmissions(3);
         controller.deleteSubmission(userId);
+        controller.clearMyAttempts(3, student);
         controller.listVisibleCollections();
         controller.listAdminCollections();
         controller.createCollection(null);
@@ -65,6 +66,7 @@ class MockTestControllerTest {
         verify(service).submitAttempt(null, null);
         verify(service).listAllSubmissions(3);
         verify(service).deleteSubmission(userId);
+        verify(service).clearUserAttempts(3, userId);
         verify(service).listVisibleCollections();
         verify(service).listAllCollections();
         verify(service).createCollection(null);

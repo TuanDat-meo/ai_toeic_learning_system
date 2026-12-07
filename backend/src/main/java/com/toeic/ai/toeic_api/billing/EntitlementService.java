@@ -98,7 +98,9 @@ public class EntitlementService {
             Period currentPeriod = period(entitlement);
             usage.add(new FeatureQuotaUsage(entitlement.usageFeatureKey(), feature.name(),
                     currentUsage(entitlement.subscriptionId(), entitlement.usageFeatureKey(), currentPeriod.start()),
-                    entitlement.featureLimit(), entitlement.period(), currentPeriod.end()));
+                    entitlement.featureLimit(),
+                    entitlement.period() == null ? "DAY" : entitlement.period(),
+                    currentPeriod.end()));
         }
         return List.copyOf(usage);
     }
@@ -215,7 +217,10 @@ public class EntitlementService {
     private static PlanEntitlement requireEnabled(Map<String, PlanEntitlement> entitlements, String key) {
         PlanEntitlement entitlement = entitlements.get(key);
         if (entitlement == null || !entitlement.enabled()) {
-            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Gói học hiện tại chưa cấp quyền cho tính năng này.");
+            String message = "AI_ASSISTANT".equals(key)
+                    ? "Gói học hiện tại chưa mở khóa Trợ lý AI. Vui lòng nâng cấp lên Gói Pro hoặc Premium để sử dụng."
+                    : "Gói học hiện tại chưa cấp quyền cho tính năng này.";
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, message);
         }
         return entitlement;
     }

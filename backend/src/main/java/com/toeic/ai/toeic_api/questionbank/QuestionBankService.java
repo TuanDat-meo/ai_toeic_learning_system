@@ -219,6 +219,9 @@ public class QuestionBankService {
         String difficulty = firstText(source, "difficulty");
         if (!DIFFICULTIES.contains(difficulty.toUpperCase(Locale.ROOT))) difficulty = "650-750";
         String explanation = firstText(source, "explanation", "trapNote");
+        String transcript = firstText(source, "fullTranscript", "transcript");
+        String translation = firstText(source, "vietnameseTranslation", "translation");
+        String trapNote = firstText(source, "trapNote");
         var normalized = objectMapper.createObjectNode();
         normalized.put("part", partValue);
         normalized.put("questionText", questionText);
@@ -232,6 +235,17 @@ public class QuestionBankService {
         normalized.put("passage", passage);
         normalized.put("code", code);
         normalized.put("explanation", explanation);
+        if (!transcript.isBlank()) normalized.put("transcript", transcript);
+        if (!translation.isBlank()) normalized.put("translation", translation);
+        if (!trapNote.isBlank()) normalized.put("trapNote", trapNote);
+        if (source.path("optionTranslations").isObject()) {
+            normalized.set("optionTranslations", source.path("optionTranslations"));
+        }
+        if (source.path("vocabList").isArray() && !source.path("vocabList").isEmpty()) {
+            normalized.set("vocabList", source.path("vocabList"));
+        } else if (parent.path("vocabList").isArray() && !parent.path("vocabList").isEmpty()) {
+            normalized.set("vocabList", parent.path("vocabList"));
+        }
         normalized.put("status", "PUBLISHED");
         syncFromImportItem(normalized);
     }

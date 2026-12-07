@@ -215,6 +215,17 @@ export async function publishComposedTest(
   );
 }
 
+export async function unpublishComposedTest(
+  testId: number,
+  expectedVersion?: number,
+): Promise<ComposedTestDetailDto> {
+  const qs = typeof expectedVersion === 'number' ? `?expectedVersion=${expectedVersion}` : '';
+  return writeAuthRequest<ComposedTestDetailDto>(
+    'POST',
+    `/api/admin/mock-tests/compose/${testId}/unpublish${qs}`,
+  );
+}
+
 export async function cloneComposedTestToDraft(testId: number): Promise<ComposedTestDetailDto> {
   return writeAuthRequest<ComposedTestDetailDto>(
     'POST',
