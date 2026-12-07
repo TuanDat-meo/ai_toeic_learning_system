@@ -337,4 +337,27 @@ describe("mockTestImportParser", () => {
     assert.equal(parsed.questions[0].options.A, "A woman is hanging a mirror on an office wall.");
     assert.match(parsed.questions[0].transcript || "", /A woman is hanging a mirror/);
   });
+
+  it("parses Question Bank flat export JSON with DB id > 200 and out-of-order option objects cleanly", () => {
+    const qbExport = [
+      {
+        id: "10752",
+        part: "PART_5",
+        questionText: "All employees must submit expense forms ------- Friday.",
+        options: [
+          { id: "D", text: "since" },
+          { id: "A", text: "by" },
+          { id: "C", text: "at" },
+          { id: "B", text: "until" },
+        ],
+        correctAnswer: "A",
+      },
+    ];
+    const parsed = parseJsonSevenParts(qbExport, "qb_export.json");
+    assert.equal(parsed.questions.length, 1);
+    assert.equal(parsed.questions[0].part, "PART_5");
+    assert.equal(parsed.questions[0].questionNum, 101);
+    assert.equal(parsed.questions[0].options.A, "by");
+    assert.equal(parsed.questions[0].options.D, "since");
+  });
 });

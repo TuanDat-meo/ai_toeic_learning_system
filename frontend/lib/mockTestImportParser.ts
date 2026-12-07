@@ -308,16 +308,21 @@ export function displayPartLabel(part: string): string {
 
 function normalizeOptionsRecord(rawOptions: unknown): Record<string, string> {
   if (Array.isArray(rawOptions)) {
-    const out: Record<string, string> = {};
+    const out: Record<string, string> = { A: "", B: "", C: "", D: "" };
     ["A", "B", "C", "D"].forEach((letter, idx) => {
       const item = rawOptions[idx];
       if (typeof item === "string") {
         out[letter] = item;
       } else if (item && typeof item === "object") {
         const obj = item as Record<string, unknown>;
-        out[letter] = String(obj.text ?? obj.value ?? obj.label ?? "");
-      } else {
-        out[letter] = "";
+        const explicitKey = String(obj.id ?? obj.key ?? obj.label ?? "")
+          .trim()
+          .toUpperCase();
+        const targetKey =
+          explicitKey === "A" || explicitKey === "B" || explicitKey === "C" || explicitKey === "D"
+            ? explicitKey
+            : letter;
+        out[targetKey] = String(obj.text ?? obj.value ?? obj.label ?? "");
       }
     });
     return out;
@@ -469,11 +474,17 @@ function parseReadingQuestionItem(
   fallbackPassageVi?: string,
   mediaContext?: MockMediaContext
 ): ParsedMockQuestion {
-  const parsedNum = parseInt(
-    String(raw.questionNum ?? raw.questionNumber ?? raw.id ?? "").replace(/\D+/g, ""),
+  const explicitNum = parseInt(
+    String(raw.questionNum ?? raw.questionNumber ?? "").replace(/\D+/g, ""),
     10
   );
-  const questionNum = Number.isFinite(parsedNum) && parsedNum > 0 ? parsedNum : fallbackNum;
+  const idNum = parseInt(String(raw.id ?? "").replace(/\D+/g, ""), 10);
+  const questionNum =
+    Number.isFinite(explicitNum) && explicitNum > 0
+      ? explicitNum
+      : Number.isFinite(idNum) && idNum >= 1 && idNum <= 200
+        ? idNum
+        : fallbackNum;
   const part = resolveCanonicalPart(
     String(explicitPart ?? raw.part ?? raw.partNumber ?? raw.category ?? ""),
     questionNum
@@ -1131,19 +1142,27 @@ export function parseJsonSevenParts(
             pushRawReadingNode(entry, 101 + collected.length);
           }
         } else {
-          const qNum =
-            Number(entry.questionNumber ?? entry.questionNum ?? entry.id) ||
-            idx + 1;
+          const explicitNum = Number(entry.questionNumber ?? entry.questionNum);
+          const idNum = Number(entry.id);
+          const candidateNum =
+            Number.isFinite(explicitNum) && explicitNum >= 1 && explicitNum <= 200
+              ? explicitNum
+              : Number.isFinite(idNum) && idNum >= 1 && idNum <= 200
+              ? idNum
+              : 0;
           const part = resolveCanonicalPart(
             String(
               entry.partNumber ?? entry.part ?? entry.category ?? ""
             ),
-            qNum
+            candidateNum || idx + 1
           );
+          const partStart = PART_NUMBER_RANGES[part].start;
+          const partCount = collected.filter((q) => q.part === part).length;
+          const qNum = candidateNum || partStart + partCount;
           if (part.match(/PART_[1-4]/)) {
-            pushRawListeningNode(entry, qNum);
+            pushRawListeningNode(entry, qNum, part);
           } else {
-            pushRawReadingNode(entry, qNum);
+            pushRawReadingNode(entry, qNum, part);
           }
         }
       });

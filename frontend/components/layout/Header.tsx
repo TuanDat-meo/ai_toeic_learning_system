@@ -27,6 +27,7 @@ import {
 } from 'lucide-react';
 import { getCurrentUser, logout, type AuthUser } from '@/lib/api/auth';
 import { getStudentBillingOverview, type StudentSubscription } from '@/lib/api/billing';
+import { getPublicSystemSettings } from '@/lib/api/system-settings';
 import { setPracticeProgressUser } from '@/lib/practiceProgress';
 import {
   getStudentAnnouncements,
@@ -146,6 +147,15 @@ export function Header() {
       // Ignore storage access errors
     }
 
+    let active = true;
+    getPublicSystemSettings()
+      .then((pub) => {
+        if (active && pub?.systemName) {
+          setSystemName(pub.systemName);
+        }
+      })
+      .catch(() => undefined);
+
     const handleBrandingChange = (event: Event) => {
       const custom = event as CustomEvent<{ systemName?: string }>;
       if (custom.detail?.systemName) {
@@ -153,7 +163,10 @@ export function Header() {
       }
     };
     window.addEventListener('toeic:system-settings-changed', handleBrandingChange);
-    return () => window.removeEventListener('toeic:system-settings-changed', handleBrandingChange);
+    return () => {
+      active = false;
+      window.removeEventListener('toeic:system-settings-changed', handleBrandingChange);
+    };
   }, []);
 
   const closeMenu = () => {

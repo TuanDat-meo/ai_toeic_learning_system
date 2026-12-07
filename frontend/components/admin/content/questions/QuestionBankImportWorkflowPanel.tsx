@@ -24,12 +24,14 @@ interface QuestionBankImportWorkflowPanelProps {
   refreshTrigger: number;
   onNotify: (message: string) => void;
   onContentChanged: () => void;
+  onBatchCommitted?: (report: QuestionBankImportReportDto) => void;
 }
 
 export const QuestionBankImportWorkflowPanel: React.FC<QuestionBankImportWorkflowPanelProps> = ({
   refreshTrigger,
   onNotify,
   onContentChanged,
+  onBatchCommitted,
 }) => {
   const [file, setFile] = useState<File | null>(null);
   const [mediaRoot, setMediaRoot] = useState("");
@@ -95,6 +97,7 @@ export const QuestionBankImportWorkflowPanel: React.FC<QuestionBankImportWorkflo
       setCommitReport(report);
       onNotify(`Import thành công: đã tạo ${report.importedCount} câu hỏi mới (ở trạng thái Nháp).`);
       onContentChanged();
+      onBatchCommitted?.(report);
       await loadBatches();
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : "Không thể ghi dữ liệu import.");

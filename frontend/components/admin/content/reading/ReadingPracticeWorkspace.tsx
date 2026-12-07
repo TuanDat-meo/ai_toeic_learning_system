@@ -61,6 +61,7 @@ interface ReadingPracticeWorkspaceProps {
   playSfx: (type?: "correct" | "wrong" | "click") => void;
   showToast: (msg: string) => void;
   showTimer?: boolean;
+  disableProgressPersistence?: boolean;
 }
 
 interface PassageQuestionItem {
@@ -88,6 +89,7 @@ export const ReadingPracticeWorkspace: React.FC<ReadingPracticeWorkspaceProps> =
   isRedoWrongOnly = false,
   mode = "practice",
   showTimer = true,
+  disableProgressPersistence = false,
 }) => {
   const isTestMode = mode === "test" && !isRedoWrongOnly;
   const fullQuestions = useMemo(() => {
@@ -992,7 +994,9 @@ export const ReadingPracticeWorkspace: React.FC<ReadingPracticeWorkspaceProps> =
     if (!isRedoWrongOnly) {
       if (Object.keys(nextAnswers).length === 0 && answeredIds.length === 0) {
         resetItemProgress(`reading-${card.id}`, total);
-        void saveReadingProgress(card.id, 0, 0, 0);
+        if (!disableProgressPersistence) {
+          void saveReadingProgress(card.id, 0, 0, 0);
+        }
       } else {
         saveItemProgress(
           `reading-${card.id}`,
@@ -1005,8 +1009,10 @@ export const ReadingPracticeWorkspace: React.FC<ReadingPracticeWorkspaceProps> =
           undefined,
           answeredIds
         );
-        void saveReadingProgress(card.id, answeredIds.length, correctCount, wrongCount);
-      onProgressUpdated?.();
+        if (!disableProgressPersistence) {
+          void saveReadingProgress(card.id, answeredIds.length, correctCount, wrongCount);
+        }
+        onProgressUpdated?.();
         try {
           localStorage.setItem(
             `toeic_reading_answers_${card.id}`,
@@ -1068,12 +1074,14 @@ export const ReadingPracticeWorkspace: React.FC<ReadingPracticeWorkspaceProps> =
         })
       );
       const updatedProg = getItemProgress(`reading-${card.id}`, card.totalQuestions || fullQuestions.length);
-      void saveReadingProgress(
-        card.id,
-        updatedProg.completedQuestions || 0,
-        updatedProg.correctAnswers || 0,
-        updatedProg.wrongAnswers || 0
-      );
+      if (!disableProgressPersistence) {
+        void saveReadingProgress(
+          card.id,
+          updatedProg.completedQuestions || 0,
+          updatedProg.correctAnswers || 0,
+          updatedProg.wrongAnswers || 0
+        );
+      }
     } catch {}
   };
 
@@ -1124,7 +1132,9 @@ export const ReadingPracticeWorkspace: React.FC<ReadingPracticeWorkspaceProps> =
       );
     } catch {}
     try {
-      void saveReadingProgress(card.id, activeQuestions.length, correctCount, wrongCount);
+      if (!disableProgressPersistence) {
+        void saveReadingProgress(card.id, activeQuestions.length, correctCount, wrongCount);
+      }
     } catch {}
     try {
       localStorage.setItem(
@@ -1378,7 +1388,9 @@ export const ReadingPracticeWorkspace: React.FC<ReadingPracticeWorkspaceProps> =
         localStorage.removeItem(`toeic_reading_answers_${card.id}`);
       } catch {}
       resetItemProgress(`reading-${card.id}`, totalQuestionsCount);
-      void saveReadingProgress(card.id, 0, 0, 0);
+      if (!disableProgressPersistence) {
+        void saveReadingProgress(card.id, 0, 0, 0);
+      }
     }
     showToast("Đã xoá kết quả cũ — bắt đầu làm lại từ đầu! ↺");
   };

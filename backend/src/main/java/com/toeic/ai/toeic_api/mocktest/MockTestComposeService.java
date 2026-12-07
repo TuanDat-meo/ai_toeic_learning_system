@@ -60,7 +60,9 @@ public class MockTestComposeService {
             String passage,
             String audioUrl,
             String imageUrl,
+            List<Map<String, Object>> options,
             String correctAnswer,
+            String transcript,
             String difficulty,
             String skill,
             String origin,
@@ -219,6 +221,24 @@ public class MockTestComposeService {
             boolean groupByStimulus,
             int page,
             int size) {
+        return searchCandidates(
+                part, difficulty, skill, origin, linkedVocabularyId, usage, keyword,
+                null, null, groupByStimulus, page, size);
+    }
+
+    public CandidatesResponse searchCandidates(
+            String part,
+            String difficulty,
+            String skill,
+            String origin,
+            String linkedVocabularyId,
+            String usage,
+            String keyword,
+            String sourceId,
+            UUID importBatchId,
+            boolean groupByStimulus,
+            int page,
+            int size) {
         int safePage = Math.max(0, page);
         int safeSize = Math.max(1, Math.min(size, 100));
 
@@ -233,7 +253,7 @@ public class MockTestComposeService {
                           AND q.status <> 'ARCHIVED'
                     """);
             List<Object> params = new ArrayList<>();
-            appendCandidateSubFilters("q", where, params, part, difficulty, skill, origin, linkedVocabularyId, usage, keyword);
+            appendCandidateSubFilters("q", where, params, part, difficulty, skill, origin, linkedVocabularyId, usage, keyword, sourceId, importBatchId);
             where.append(")");
 
             Integer totalObj = jdbc.queryForObject(
@@ -253,7 +273,8 @@ public class MockTestComposeService {
                 long stimId = ((Number) sr.get("id")).longValue();
                 List<CandidateQuestionDto> children = jdbc.query("""
                         SELECT q.id, q.external_code, q.part, q.question_text, q.passage,
-                               q.audio_url, q.image_url, q.correct_answer, q.difficulty, q.skill,
+                               q.audio_url, q.image_url, q.options::text AS options_json,
+                               q.correct_answer, q.transcript, q.difficulty, q.skill,
                                q.origin, q.source_status, q.version, q.stimulus_id, q.group_order,
                                """ + lockedExpr("q") + """
                                 AS is_locked,
@@ -296,7 +317,7 @@ public class MockTestComposeService {
                    AND q.status <> 'ARCHIVED'
                 """);
         List<Object> params = new ArrayList<>();
-        appendCandidateSubFilters("q", where, params, part, difficulty, skill, origin, linkedVocabularyId, usage, keyword);
+        appendCandidateSubFilters("q", where, params, part, difficulty, skill, origin, linkedVocabularyId, usage, keyword, sourceId, importBatchId);
 
         Integer totalObj = jdbc.queryForObject(
                 "SELECT count(*) FROM toeic_question_bank q " + where, Integer.class, params.toArray());
@@ -308,7 +329,8 @@ public class MockTestComposeService {
 
         List<CandidateQuestionDto> items = jdbc.query("""
                 SELECT q.id, q.external_code, q.part, q.question_text, q.passage,
-                       q.audio_url, q.image_url, q.correct_answer, q.difficulty, q.skill,
+                       q.audio_url, q.image_url, q.options::text AS options_json,
+                       q.correct_answer, q.transcript, q.difficulty, q.skill,
                        q.origin, q.source_status, q.version, q.stimulus_id, q.group_order,
                        """ + lockedExpr("q") + """
                         AS is_locked,
@@ -688,7 +710,8 @@ public class MockTestComposeService {
         for (Long stimId : stimIds) {
             List<CandidateQuestionDto> qs = jdbc.query("""
                     SELECT q.id, q.external_code, q.part, q.question_text, q.passage,
-                           q.audio_url, q.image_url, q.correct_answer, q.difficulty, q.skill,
+                           q.audio_url, q.image_url, q.options::text AS options_json,
+                           q.correct_answer, q.transcript, q.difficulty, q.skill,
                            q.origin, q.source_status, q.version, q.stimulus_id, q.group_order,
                            """ + lockedExpr("q") + """
                             AS is_locked,
@@ -716,7 +739,8 @@ public class MockTestComposeService {
             String part, Set<Long> excludedQIds, String difficulty, boolean preferUnused, long seed, int needed) {
         List<CandidateQuestionDto> all = jdbc.query("""
                 SELECT q.id, q.external_code, q.part, q.question_text, q.passage,
-                       q.audio_url, q.image_url, q.correct_answer, q.difficulty, q.skill,
+                       q.audio_url, q.image_url, q.options::text AS options_json,
+                       q.correct_answer, q.transcript, q.difficulty, q.skill,
                        q.origin, q.source_status, q.version, q.stimulus_id, q.group_order,
                        """ + lockedExpr("q") + """
                         AS is_locked,
@@ -1015,6 +1039,7 @@ public class MockTestComposeService {
                 latestVersion = jdbc.queryForObject(
                         "SELECT version FROM toeic_question_bank WHERE id = ?", Integer.class, latestId);
             }
+            String correctAns = asStr(r.get("correct_answer"));
             out.add(new ComposedQuestionDto(
                     ((Number) r.get("question_num")).intValue(),
                     Long.toString(qId),
@@ -1024,8 +1049,8 @@ public class MockTestComposeService {
                     asStr(r.get("passage")),
                     asStr(r.get("audio_url")),
                     asStr(r.get("image_url")),
-                    parseOptionsList(asStr(r.get("options_json"))),
-                    asStr(r.get("correct_answer")),
+                    parseOptionsList(asStr(r.get("options_json")), correctAns),
+                    correctAns,
                     asStr(r.get("difficulty")),
                     asStr(r.get("skill")),
                     asStr(r.get("origin")),
@@ -1111,7 +1136,9 @@ public class MockTestComposeService {
             String origin,
             String linkedVocabularyId,
             String usage,
-            String keyword) {
+            String keyword,
+            String sourceId,
+            UUID importBatchId) {
         if (part != null && !part.isBlank() && !"ALL".equalsIgnoreCase(part)) {
             where.append(" AND ").append(alias).append(".part = ? ");
             params.add(part.trim().toUpperCase(Locale.ROOT).replace(" ", "_"));
@@ -1127,6 +1154,14 @@ public class MockTestComposeService {
         if (origin != null && !origin.isBlank() && !"ALL".equalsIgnoreCase(origin)) {
             where.append(" AND upper(COALESCE(").append(alias).append(".origin,'')) = ? ");
             params.add(origin.trim().toUpperCase(Locale.ROOT));
+        }
+        if (sourceId != null && !sourceId.isBlank()) {
+            where.append(" AND ").append(alias).append(".source_id = ? ");
+            params.add(sourceId.trim());
+        }
+        if (importBatchId != null) {
+            where.append(" AND ").append(alias).append(".import_batch_id = ? ");
+            params.add(importBatchId);
         }
         if (linkedVocabularyId != null && !linkedVocabularyId.isBlank()) {
             where.append(" AND EXISTS (SELECT 1 FROM question_bank_vocabulary qv WHERE qv.question_id = ")
@@ -1152,6 +1187,8 @@ public class MockTestComposeService {
     }
 
     private CandidateQuestionDto mapCandidateQuestion(java.sql.ResultSet rs, int rowNum) throws java.sql.SQLException {
+        String correctAnswer = rs.getString("correct_answer");
+        List<Map<String, Object>> options = parseOptionsList(rs.getString("options_json"), correctAnswer);
         return new CandidateQuestionDto(
                 Long.toString(rs.getLong("id")),
                 rs.getString("external_code"),
@@ -1160,7 +1197,9 @@ public class MockTestComposeService {
                 rs.getString("passage"),
                 rs.getString("audio_url"),
                 rs.getString("image_url"),
-                rs.getString("correct_answer"),
+                options,
+                correctAnswer,
+                rs.getString("transcript"),
                 rs.getString("difficulty"),
                 rs.getString("skill"),
                 rs.getString("origin"),
@@ -1196,10 +1235,51 @@ public class MockTestComposeService {
         }
     }
 
-    private List<Map<String, Object>> parseOptionsList(String json) {
+    private List<Map<String, Object>> parseOptionsList(String json, String correctAnswer) {
         if (json == null || json.isBlank()) return List.of();
         try {
-            return objectMapper.readValue(json, new TypeReference<>() {});
+            com.fasterxml.jackson.databind.JsonNode root = objectMapper.readTree(json);
+            if (root == null || root.isNull()) return List.of();
+            String normCorrect = correctAnswer == null ? "" : correctAnswer.trim();
+
+            if (root.isObject()) {
+                List<String> keys = new ArrayList<>();
+                root.fieldNames().forEachRemaining(keys::add);
+                keys.sort(String::compareToIgnoreCase);
+                List<Map<String, Object>> out = new ArrayList<>();
+                for (String key : keys) {
+                    com.fasterxml.jackson.databind.JsonNode val = root.get(key);
+                    if (val == null || val.isNull()) continue;
+                    String text = val.asText("");
+                    if (text.isBlank()) continue;
+                    Map<String, Object> opt = new LinkedHashMap<>();
+                    opt.put("id", key);
+                    opt.put("text", text);
+                    opt.put("isCorrect", !normCorrect.isBlank() && key.equalsIgnoreCase(normCorrect));
+                    out.add(opt);
+                }
+                return out;
+            }
+
+            if (root.isArray()) {
+                List<Map<String, Object>> out = new ArrayList<>();
+                for (com.fasterxml.jackson.databind.JsonNode item : root) {
+                    if (item == null || !item.isObject()) continue;
+                    String id = item.path("id").asText("").trim();
+                    String text = item.path("text").asText("");
+                    if (id.isBlank() || text.isBlank()) continue;
+                    Map<String, Object> opt = new LinkedHashMap<>();
+                    opt.put("id", id);
+                    opt.put("text", text);
+                    boolean isCorr = item.has("isCorrect")
+                            ? item.path("isCorrect").asBoolean(false)
+                            : (!normCorrect.isBlank() && id.equalsIgnoreCase(normCorrect));
+                    opt.put("isCorrect", isCorr);
+                    out.add(opt);
+                }
+                return out;
+            }
+            return List.of();
         } catch (Exception e) {
             return List.of();
         }

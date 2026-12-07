@@ -6,6 +6,10 @@ import {
   parseReadingJsonForMock,
   parseReadingQuickPasteText,
 } from "../../lib/readingImportShared.ts";
+import {
+  LISTENING_CSV_TEMPLATE,
+  parseListeningCsvText,
+} from "../../lib/listeningImportShared.ts";
 import { assembleReadingFromCards } from "../../lib/mockTestAssembly.ts";
 
 describe("readingImportShared", () => {
@@ -132,5 +136,21 @@ Cảm ơn bạn đã ứng tuyển. Chúng tôi sẽ sớm [131] ------- hồ s�
     assert.equal(res.countsByPart.PART_6, 4);
     assert.equal(res.questions.length, 4);
     assert.ok((res.questions[0].vocabList?.length || 0) >= 1);
+  });
+
+  it("never cross-contaminates Listening CSV and Reading CSV when auto-parsing", () => {
+    const readingOnListeningCsv = parseReadingCsvText(
+      LISTENING_CSV_TEMPLATE,
+      "listening_template.csv",
+      "AUTO_ALL"
+    );
+    assert.equal(readingOnListeningCsv.questions.length, 0);
+
+    const listeningOnReadingCsv = parseListeningCsvText(
+      READING_CSV_TEMPLATE,
+      "reading_template.csv",
+      "AUTO_ALL"
+    );
+    assert.equal(listeningOnReadingCsv.questions.length, 0);
   });
 });

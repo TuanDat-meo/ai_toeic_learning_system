@@ -449,6 +449,7 @@ export default function AdminMockTestsPage() {
           onClose={() => setDetailModalTest(null)}
           onOpenAudit={(t) => void handleOpenAudit(t)}
           onEditTest={(t) => handleOpenEditTest(t)}
+          onOpenReplaceSevenParts={handleOpenReplaceSevenParts}
         />
       )}
 

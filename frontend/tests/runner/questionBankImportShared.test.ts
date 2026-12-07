@@ -3,8 +3,10 @@ import { describe, it } from "node:test";
 import type { QuestionItem } from "../../app/admin/content/questions/types.ts";
 import {
   assembleListeningFromQuestionBank,
+  convertQuestionItemToMockInput,
   filterQuestionBankItems,
 } from "../../lib/questionBankAssembly.ts";
+import { assembleReadingFromQuestionBank } from "../../lib/mockTestAssembly.ts";
 
 const makeQuestion = (overrides: Partial<QuestionItem>): QuestionItem => ({
   id: "1",
@@ -123,5 +125,91 @@ describe("questionBankImportShared", () => {
     assert.equal(assembled.questions.length, 2);
     assert.equal(assembled.questions[0].questionText, "Q1 of group");
     assert.equal(assembled.questions[1].questionText, "Q2 of group");
+  });
+
+  it("filters by part, origin, sourceId, transcript keyword and converts items cleanly for 7-Part mock assembly", () => {
+    const items: QuestionItem[] = [
+      makeQuestion({
+        id: "101",
+        part: "Part 1",
+        origin: "MANUAL",
+        sourceId: "MANUAL-1",
+        audioUrl: "/q1.mp3",
+        transcript: "A man is holding a briefcase.",
+        questionText: "Part 1 photo",
+      }),
+      makeQuestion({
+        id: "102",
+        part: "Part 2",
+        origin: "IMPORT_FILE",
+        sourceId: "IMPORT-batch-abc",
+        audioUrl: "/q7.mp3",
+        transcript: "Where is the conference room?",
+      }),
+      makeQuestion({
+        id: "103",
+        part: "Part 3",
+        origin: "IMPORT_FILE",
+        sourceId: "IMPORT-batch-abc",
+        audioUrl: "/q32.mp3",
+      }),
+      makeQuestion({
+        id: "104",
+        part: "Part 4",
+        origin: "MOCK_TEST",
+        audioUrl: "/q71.mp3",
+      }),
+      makeQuestion({
+        id: "105",
+        part: "Part 5",
+        origin: "IMPORT_FILE",
+        sourceId: "IMPORT-batch-abc",
+        questionText: "The manager _____ the proposal yesterday.",
+      }),
+      makeQuestion({
+        id: "106",
+        part: "Part 6",
+        origin: "MOCK_TEST",
+        passage: "Dear Customer, your order is ready.",
+        bilingualPassage: "Kính gửi Quý khách, đơn hàng đã sẵn sàng.",
+      }),
+      makeQuestion({
+        id: "107",
+        part: "Part 7",
+        origin: "MOCK_TEST",
+        passage: "Annual financial report summary.",
+      }),
+    ];
+
+    const byOrigin = filterQuestionBankItems(items, { origin: "IMPORT_FILE", part: "PART_2" });
+    assert.equal(byOrigin.filteredItems.length, 1);
+    assert.equal(byOrigin.filteredItems[0].id, "102");
+
+    const byBatch = filterQuestionBankItems(items, { sourceId: "IMPORT-batch-abc" });
+    assert.equal(byBatch.filteredItems.length, 3);
+    assert.equal(byBatch.stats.PART_2, 1);
+    assert.equal(byBatch.stats.PART_3, 1);
+    assert.equal(byBatch.stats.PART_5, 1);
+
+    const byTranscript = filterQuestionBankItems(items, { keyword: "briefcase" });
+    assert.equal(byTranscript.filteredItems.length, 1);
+    assert.equal(byTranscript.filteredItems[0].id, "101");
+
+    const convertedP6 = convertQuestionItemToMockInput(items[5], 131);
+    assert.equal(convertedP6.part, "PART_6");
+    assert.equal(convertedP6.questionNum, 131);
+    assert.equal(convertedP6.passage, "Dear Customer, your order is ready.");
+    assert.equal(convertedP6.bilingualPassage, "Kính gửi Quý khách, đơn hàng đã sẵn sàng.");
+    assert.equal(convertedP6.options.A, "Option A");
+
+    const lc = assembleListeningFromQuestionBank(items);
+    const rc = assembleReadingFromQuestionBank(items);
+    assert.equal(lc.questions.length, 4);
+    assert.equal(rc.questions.length, 3);
+    const sevenParts = new Set([...lc.questions, ...rc.questions].map((q) => q.part));
+    assert.deepEqual(
+      Array.from(sevenParts).sort(),
+      ["PART_1", "PART_2", "PART_3", "PART_4", "PART_5", "PART_6", "PART_7"]
+    );
   });
 });

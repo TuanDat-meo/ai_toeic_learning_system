@@ -358,6 +358,8 @@ export function parseReadingCsvText(
 
   const idxNum = colIdx(["causo", "questionnum", "stt", "no"]);
   const idxPart = colIdx(["part", "phanthi", "category"]);
+  const idxAudio = colIdx(["audiourl", "audiofile", "audio", "linkaudio"]);
+  const idxTranscript = colIdx(["transcript", "fulltranscript", "loithoai"]);
   const idxVi = colIdx(["bandichtiengviet", "bilingual", "translation", "dichcau", "dich"]);
   const idxA = colIdx(["dapana", "optiona", "a"]);
   const idxB = colIdx(["dapanb", "optionb", "b"]);
@@ -379,14 +381,36 @@ export function parseReadingCsvText(
 
     const rowPassage = idxPassage >= 0 ? (cells[idxPassage] || "").trim() : "";
     const rowPassageVi = idxPassageVi >= 0 ? (cells[idxPassageVi] || "").trim() : "";
+    const rowAudio = idxAudio >= 0 ? (cells[idxAudio] || "").trim() : "";
+    const rowTranscript = idxTranscript >= 0 ? (cells[idxTranscript] || "").trim() : "";
+    const rawNumStr = idxNum >= 0 ? (cells[idxNum] || "").trim() : "";
+    const numVal = parseInt(rawNumStr.replace(/\D+/g, ""), 10);
+    const rawPartHint = idxPart >= 0 ? (cells[idxPart] || "").trim() : "";
+    const normPartHint = rawPartHint.toUpperCase().replace(/[\s_-]+/g, "");
+    const isExplicitListeningPart =
+      normPartHint.includes("PART1") ||
+      normPartHint.includes("PART2") ||
+      normPartHint.includes("PART3") ||
+      normPartHint.includes("PART4") ||
+      normPartHint === "1" ||
+      normPartHint === "2" ||
+      normPartHint === "3" ||
+      normPartHint === "4" ||
+      normPartHint.includes("LISTENING") ||
+      normPartHint.includes("DICTATION");
+    if (isExplicitListeningPart) return;
+    if ((rowAudio || rowTranscript) && !rowPassage && !normPartHint.match(/PART[5-7]|[5-7]/)) {
+      return;
+    }
+    if (preferredScope === "AUTO_ALL" && !rawPartHint && Number.isFinite(numVal) && numVal >= 1 && numVal <= 100 && !rowPassage) {
+      return;
+    }
+
     if (rowPassage) {
       lastPassage = rowPassage;
       lastPassageVi = rowPassageVi || lastPassageVi;
     }
 
-    const rawNumStr = idxNum >= 0 ? (cells[idxNum] || "").trim() : "";
-    const numVal = parseInt(rawNumStr.replace(/\D+/g, ""), 10);
-    const rawPartHint = idxPart >= 0 ? (cells[idxPart] || "").trim() : "";
     const ansChar = (idxAns >= 0 ? cells[idxAns] || "A" : "A")
       .trim()
       .toUpperCase()

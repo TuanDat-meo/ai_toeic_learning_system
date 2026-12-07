@@ -98,6 +98,7 @@ public class MockTestService {
                 ) stats ON true
                 WHERE t.status = 'PUBLISHED'
                   AND COALESCE(c.is_visible_to_students, true) = true
+                  AND EXISTS (SELECT 1 FROM mock_test_question_links ql WHERE ql.test_id = t.id)
                 """;
 
         if (volId != null && !volId.isBlank() && !"all".equalsIgnoreCase(volId)) {
@@ -204,6 +205,17 @@ public class MockTestService {
                     "Đề được tạo từ Question Bank không thể sửa bằng API cũ. Vui lòng dùng compose API.");
         }
         validateTestRequest(request);
+        if ("PUBLISHED".equalsIgnoreCase(request.status())) {
+            Integer linkedCount = jdbc.queryForObject(
+                    "SELECT COUNT(*) FROM mock_test_question_links WHERE test_id = ?",
+                    Integer.class,
+                    testId);
+            if (linkedCount == null || linkedCount <= 0) {
+                throw new ResponseStatusException(
+                        HttpStatus.BAD_REQUEST,
+                        "Đề thi chưa có câu hỏi nào. Vui lòng nạp/chọn câu hỏi trước khi xuất bản cho học viên.");
+            }
+        }
         String keyVocab = toJson(request.keyVocab() == null ? List.of() : request.keyVocab());
         int updated = jdbc.update("""
                 UPDATE mock_test_items
@@ -975,7 +987,6 @@ public class MockTestService {
         };
     }
 
-    @Transactional
     public MockTestAttempt submitAttempt(UUID userId, SubmitMockTestRequest req) {
         if (userId == null) {
             throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Vui lòng đăng nhập để lưu kết quả thi thử.");
@@ -996,11 +1007,13 @@ public class MockTestService {
         );
 
         // Tự động cập nhật lại lộ trình học tập sau khi có điểm thi thử mới
-        try {
-            studyPlanService.generateOrRefreshStudyPlan(userId);
-        } catch (Exception ex) {
-            // Không để lỗi refresh plan làm hỏng luồng nộp bài
-            log.warn("Không thể tự động cập nhật study plan sau khi nộp bài thi thử userId={}: {}", userId, ex.getMessage());
+        // Chạy ngoài transaction chính để không làm rollback bài nộp nếu học viên chưa hoàn tất onboarding
+        if (studyPlanService != null) {
+            try {
+                studyPlanService.generateOrRefreshStudyPlan(userId);
+            } catch (Exception ex) {
+                log.warn("Không thể tự động cập nhật study plan sau khi nộp bài thi thử userId={}: {}", userId, ex.getMessage());
+            }
         }
 
         return result;
@@ -1444,7 +1457,30 @@ public class MockTestService {
     private Map<String, String> parseMap(String json) {
         if (json == null || json.isBlank()) return Collections.emptyMap();
         try {
-            return objectMapper.readValue(json, new TypeReference<>() {});
+            com.fasterxml.jackson.databind.JsonNode root = objectMapper.readTree(json);
+            if (root == null || root.isNull()) return Collections.emptyMap();
+            Map<String, String> out = new LinkedHashMap<>();
+            if (root.isObject()) {
+                root.fields().forEachRemaining(entry -> {
+                    if (entry.getValue() != null && !entry.getValue().isNull()) {
+                        out.put(entry.getKey(), entry.getValue().asText());
+                    }
+                });
+                return out;
+            }
+            if (root.isArray()) {
+                for (com.fasterxml.jackson.databind.JsonNode item : root) {
+                    if (item != null && item.isObject()) {
+                        String id = item.path("id").asText("").trim();
+                        String text = item.path("text").asText("");
+                        if (!id.isBlank()) {
+                            out.put(id, text);
+                        }
+                    }
+                }
+                return out;
+            }
+            return Collections.emptyMap();
         } catch (Exception e) {
             return Collections.emptyMap();
         }

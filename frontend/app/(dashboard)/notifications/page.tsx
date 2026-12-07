@@ -21,7 +21,7 @@ import {
   markAnnouncementRead,
   markAllAnnouncementsRead,
   markAllNotificationsRead,
-  deleteSupportReport,
+  deleteMySupportReport,
   resolveStudentActionUrl,
   getActionUrlLabel,
   normalizeLineBreaks,
@@ -170,7 +170,7 @@ export default function NotificationsPage() {
     if (!window.confirm('Bạn có chắc chắn muốn hủy phiếu báo cáo này không?')) return;
     setDeletingReportId(id);
     try {
-      await deleteSupportReport(id);
+      await deleteMySupportReport(id);
       setReports((current) => current.filter((r) => r.id !== id));
       window.dispatchEvent(new Event('support-reports-updated'));
       window.dispatchEvent(new Event('notification-updated'));

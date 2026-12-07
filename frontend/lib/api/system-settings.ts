@@ -11,8 +11,25 @@ export type SystemSettings = {
     contentReports: boolean;
   };
   aiModerationEnabled: boolean;
+  defaultTargetScore?: number;
+  aiDailyChatLimitFree?: number;
+  showExplanationImmediately?: boolean;
+  preventCopyingExam?: boolean;
+  maintenanceMode?: boolean;
   version: number;
   updatedAt: string;
+};
+
+export type PublicSystemSettings = {
+  systemName: string;
+  supportEmail: string;
+  dailyStudyMinutes: number;
+  reminderTime: string;
+  defaultTargetScore: number;
+  aiDailyChatLimitFree: number;
+  showExplanationImmediately: boolean;
+  preventCopyingExam: boolean;
+  maintenanceMode: boolean;
 };
 
 export type SystemSettingsUpdate = Omit<SystemSettings, 'version' | 'updatedAt'> & {
@@ -21,6 +38,10 @@ export type SystemSettingsUpdate = Omit<SystemSettings, 'version' | 'updatedAt'>
 
 export function getSystemSettings() {
   return apiRequest<SystemSettings>('/api/admin/settings');
+}
+
+export function getPublicSystemSettings() {
+  return apiRequest<PublicSystemSettings>('/api/settings/public');
 }
 
 export function updateSystemSettings(settings: SystemSettingsUpdate) {

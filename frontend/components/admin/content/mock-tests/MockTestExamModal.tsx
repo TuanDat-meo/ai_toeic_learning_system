@@ -48,6 +48,7 @@ import {
 import { AudioWaveformPlayer } from "@/components/common/AudioWaveformPlayer";
 import { QuestionErrorReportButton } from "@/components/support/QuestionErrorReportButton";
 import { isListeningQuestion, type MockTestScoringConfig } from "@/lib/mockTestScoring";
+import { getPublicSystemSettings } from "@/lib/api/system-settings";
 
 interface MockTestExamModalProps {
   test: TestItem;
@@ -145,6 +146,27 @@ export const MockTestExamModal: React.FC<MockTestExamModalProps> = ({
     } catch {
       // ignore
     }
+
+    let active = true;
+    getPublicSystemSettings()
+      .then((pub) => {
+        if (active && typeof pub?.preventCopyingExam === "boolean") {
+          setPreventCopyingExam(pub.preventCopyingExam);
+        }
+      })
+      .catch(() => undefined);
+
+    const handleSettingsChange = (event: Event) => {
+      const custom = event as CustomEvent<{ preventCopyingExam?: boolean }>;
+      if (custom.detail && typeof custom.detail.preventCopyingExam === "boolean") {
+        setPreventCopyingExam(custom.detail.preventCopyingExam);
+      }
+    };
+    window.addEventListener("toeic:system-settings-changed", handleSettingsChange);
+    return () => {
+      active = false;
+      window.removeEventListener("toeic:system-settings-changed", handleSettingsChange);
+    };
   }, []);
 
   // Review mode states
@@ -1154,7 +1176,7 @@ export const MockTestExamModal: React.FC<MockTestExamModalProps> = ({
                     {examQuestions[examCurrentQIndex] && (
                       <QuestionErrorReportButton
                         source="MOCK_TEST"
-                        questionRef={`exam-${test.id}-${examQuestions[examCurrentQIndex].id}`}
+                        questionRef={`MOCK-${test.id}-${examQuestions[examCurrentQIndex].id}`}
                         relatedContent={`Đề thi: ${test.title} · Câu ${examQuestions[examCurrentQIndex].id} (${examQuestions[examCurrentQIndex].part})`}
                         questionSnapshot={{
                           questionText: examQuestions[examCurrentQIndex].questionText,
@@ -1497,7 +1519,12 @@ export const MockTestExamModal: React.FC<MockTestExamModalProps> = ({
                               <div className="space-y-3">
                                 {q.audioUrl && (
                                   <AudioWaveformPlayer
-                                    audioUrl={q.audioUrl}
+                                    audioUrl={
+                                      normalizeMockMediaUrl(
+                                        q.audioUrl,
+                                        extractYearAndTestFromText(test.volId, test.title)
+                                      ) || q.audioUrl
+                                    }
                                     showSpeedControl={true}
                                     showReplayButton={true}
                                     title={`Audio ${qPart} • Câu ${q.questionNum || idx + 1}`}
@@ -1728,7 +1755,7 @@ export const MockTestExamModal: React.FC<MockTestExamModalProps> = ({
                               <span>Phát hiện câu hỏi có vấn đề?</span>
                               <QuestionErrorReportButton
                                 source="MOCK_TEST"
-                                questionRef={`exam-${test.id}-${q.id}`}
+                                questionRef={`MOCK-${test.id}-${q.id}`}
                                 relatedContent={`Đề thi: ${test.title} · Câu ${q.questionNum || idx + 1} (${qPart})`}
                                 questionSnapshot={{
                                   questionText: q.questionText,

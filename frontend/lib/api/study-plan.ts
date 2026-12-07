@@ -54,6 +54,14 @@ export interface UpdateStudyPlanRequest {
   mockTestsPerWeek?: number;
 }
 
+export interface UpdateStudyGoalRequest {
+  targetScore?: number;
+  examDate?: string | null;
+  clearExamDate?: boolean;
+  dailyStudyMinutes?: number;
+  recentScore?: number;
+}
+
 /**
  * Lấy chi tiết lộ trình học tập cá nhân hóa
  */
@@ -80,4 +88,8 @@ export async function generateStudyPlan(): Promise<StudyPlanResponse> {
  */
 export async function updateStudyPlan(data: UpdateStudyPlanRequest): Promise<StudyPlanResponse> {
   return writeAuthRequest<StudyPlanResponse>('PUT', '/api/study-plan', data);
+}
+
+export async function updateStudyGoal(data: UpdateStudyGoalRequest): Promise<StudyPlanResponse | null> {
+  return writeAuthRequest<StudyPlanResponse | null>('PATCH', '/api/study-plan/goal', data);
 }

@@ -32,11 +32,14 @@ public class MockTestComposeController {
             @RequestParam(required = false) String linkedVocabularyId,
             @RequestParam(required = false) String usage,
             @RequestParam(required = false) String keyword,
+            @RequestParam(required = false) String sourceId,
+            @RequestParam(required = false) UUID importBatchId,
             @RequestParam(defaultValue = "false") boolean groupByStimulus,
             @RequestParam(defaultValue = "0") int page,
             @RequestParam(defaultValue = "20") int size) {
         return composeService.searchCandidates(
-                part, difficulty, skill, origin, linkedVocabularyId, usage, keyword, groupByStimulus, page, size);
+                part, difficulty, skill, origin, linkedVocabularyId, usage, keyword,
+                sourceId, importBatchId, groupByStimulus, page, size);
     }
 
     @GetMapping("/{testId}")

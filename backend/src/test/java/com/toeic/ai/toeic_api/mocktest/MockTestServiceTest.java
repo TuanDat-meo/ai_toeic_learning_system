@@ -66,6 +66,8 @@ class MockTestServiceTest {
                 "Instructions", 90, 0, null, null, null, "PUBLISHED", null, List.of(), List.of());
         when(jdbc.query(startsWith("SELECT creation_source"), ArgumentMatchers.<RowMapper<String>>any(), eq(42)))
                 .thenReturn(List.of("MANUAL"));
+        when(jdbc.queryForObject("SELECT COUNT(*) FROM mock_test_question_links WHERE test_id = ?",
+                Integer.class, 42)).thenReturn(200);
         when(jdbc.update(startsWith("UPDATE mock_test_items"), eq("vol2"), eq("Practice 1"),
                 eq("MEDIUM"), eq("Instructions"), eq(90), eq("PUBLISHED"), eq("[]"), eq(42))).thenReturn(1);
         when(jdbc.query(anyString(), ArgumentMatchers.<RowMapper<MockTestItem>>any(),
@@ -76,6 +78,19 @@ class MockTestServiceTest {
         assertEquals(expected, updated);
         verify(jdbc).update(startsWith("UPDATE mock_test_items"), eq("vol2"), eq("Practice 1"),
                 eq("MEDIUM"), eq("Instructions"), eq(90), eq("PUBLISHED"), eq("[]"), eq(42));
+    }
+
+    @Test
+    void updateTestRejectsPublishingWhenNoQuestionsLinked() {
+        when(jdbc.query(startsWith("SELECT creation_source"), ArgumentMatchers.<RowMapper<String>>any(), eq(42)))
+                .thenReturn(List.of("MANUAL"));
+        when(jdbc.queryForObject("SELECT COUNT(*) FROM mock_test_question_links WHERE test_id = ?",
+                Integer.class, 42)).thenReturn(0);
+
+        ResponseStatusException ex = assertThrows(
+                ResponseStatusException.class,
+                () -> service.updateTest(42, request("PUBLISHED")));
+        assertEquals(400, ex.getStatusCode().value());
     }
 
     @Test

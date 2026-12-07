@@ -306,6 +306,7 @@ export function parseListeningCsvText(
     "bandichtiengviet",
     "transcriptvi",
   ]);
+  const colPassage = findCol(["doanvan", "passagetext", "passage", "content"]);
   const colAudio = findCol(["audiourl", "audio", "audiofile", "linkaudio"]);
   const colImage = findCol(["imageurl", "image", "imagefile", "linkanh", "anh"]);
   const colA = findCol(["optiona", "dapana", "a"]);
@@ -337,6 +338,26 @@ export function parseListeningCsvText(
     const transcriptVal = get(colTranscript);
     const questionVal = get(colQuestion);
     const audioVal = get(colAudio);
+    const passageVal = get(colPassage);
+    const partVal = get(colPart);
+    const qNumVal = parseInt(get(colQuestionNum).replace(/\D+/g, ""), 10);
+    const normPartVal = partVal.toUpperCase().replace(/[\s_-]+/g, "");
+    const isExplicitReadingPart =
+      normPartVal.includes("PART5") ||
+      normPartVal.includes("PART6") ||
+      normPartVal.includes("PART7") ||
+      normPartVal === "5" ||
+      normPartVal === "6" ||
+      normPartVal === "7" ||
+      normPartVal.includes("READING") ||
+      normPartVal.includes("GRAMMAR");
+    if (isExplicitReadingPart) continue;
+    if (!partVal && Number.isFinite(qNumVal) && qNumVal >= 101 && !audioVal && !transcriptVal) {
+      continue;
+    }
+    if (passageVal && !audioVal && !transcriptVal && !normPartVal.match(/PART[1-4]|[1-4]/)) {
+      continue;
+    }
     const optA = get(colA);
     if (!transcriptVal && !questionVal && !audioVal && !optA) continue;
 

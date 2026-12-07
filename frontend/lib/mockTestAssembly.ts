@@ -184,15 +184,20 @@ function normalizeQuestionFingerprint(
 
 function normalizeOptionsRecord(rawOptions: unknown): Record<string, string> {
   if (Array.isArray(rawOptions)) {
-    const out: Record<string, string> = {};
+    const out: Record<string, string> = { A: "", B: "", C: "", D: "" };
     ["A", "B", "C", "D"].forEach((letter, idx) => {
       const item = rawOptions[idx];
       if (typeof item === "string") out[letter] = item;
       else if (item && typeof item === "object") {
         const obj = item as Record<string, unknown>;
-        out[letter] = String(obj.text ?? obj.value ?? obj.label ?? "");
-      } else {
-        out[letter] = "";
+        const explicitKey = String(obj.id ?? obj.key ?? obj.label ?? "")
+          .trim()
+          .toUpperCase();
+        const targetKey =
+          explicitKey === "A" || explicitKey === "B" || explicitKey === "C" || explicitKey === "D"
+            ? explicitKey
+            : letter;
+        out[targetKey] = String(obj.text ?? obj.value ?? obj.label ?? "");
       }
     });
     return out;
