@@ -19,6 +19,7 @@ import { MockTestTranscriptModal } from "@/components/admin/content/mock-tests/M
 import { MockTestVocabModal } from "@/components/admin/content/mock-tests/MockTestVocabModal";
 import { LearningQuotaBadge } from "@/components/billing/LearningQuotaBadge";
 import { consumeLearningFeature } from "@/lib/api/billing";
+import { getPublicSystemSettings } from "@/lib/api/system-settings";
 import { MockTestHistoryModal } from "@/components/admin/content/mock-tests/MockTestHistoryModal";
 import { getRedoWrongQuestions, saveItemProgress } from "@/lib/practiceProgress";
 import { useMockTestExamController } from "@/lib/useMockTestExamController";
@@ -151,6 +152,15 @@ export default function StudentMockTestsPage() {
       }
     } catch {}
 
+    let active = true;
+    getPublicSystemSettings()
+      .then((pub) => {
+        if (active && typeof pub?.maintenanceMode === "boolean") {
+          setMaintenanceMode(pub.maintenanceMode);
+        }
+      })
+      .catch(() => undefined);
+
     const handleSettingsChange = (event: Event) => {
       const custom = event as CustomEvent<{ maintenanceMode?: boolean }>;
       if (custom.detail && typeof custom.detail.maintenanceMode === "boolean") {
@@ -158,7 +168,10 @@ export default function StudentMockTestsPage() {
       }
     };
     window.addEventListener("toeic:system-settings-changed", handleSettingsChange);
-    return () => window.removeEventListener("toeic:system-settings-changed", handleSettingsChange);
+    return () => {
+      active = false;
+      window.removeEventListener("toeic:system-settings-changed", handleSettingsChange);
+    };
   }, []);
 
 

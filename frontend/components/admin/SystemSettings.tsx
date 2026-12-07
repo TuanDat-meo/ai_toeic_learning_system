@@ -81,6 +81,16 @@ const TIME_PRESETS = [
 const BRANDING_STORAGE_KEY = "toeic_system_branding";
 const EXTENDED_SETTINGS_STORAGE_KEY = "toeic_system_extended_settings";
 
+function extractExtendedSettings(settings: SystemSettings, fallback: ExtendedSettings): ExtendedSettings {
+  return {
+    defaultTargetScore: typeof settings.defaultTargetScore === "number" ? settings.defaultTargetScore : fallback.defaultTargetScore,
+    aiDailyChatLimitFree: typeof settings.aiDailyChatLimitFree === "number" ? settings.aiDailyChatLimitFree : fallback.aiDailyChatLimitFree,
+    showExplanationImmediately: typeof settings.showExplanationImmediately === "boolean" ? settings.showExplanationImmediately : fallback.showExplanationImmediately,
+    preventCopyingExam: typeof settings.preventCopyingExam === "boolean" ? settings.preventCopyingExam : fallback.preventCopyingExam,
+    maintenanceMode: typeof settings.maintenanceMode === "boolean" ? settings.maintenanceMode : fallback.maintenanceMode,
+  };
+}
+
 function editableBackendSettings(settings: SystemSettings): EditableBackendSettings {
   return {
     systemName: settings.systemName,
@@ -299,6 +309,9 @@ export function SystemSettings() {
         }
         setSavedSettings(settings);
         setDraft(editableBackendSettings(settings));
+        const syncedExtended = extractExtendedSettings(settings, initialExtended);
+        setExtendedDraft(syncedExtended);
+        setSavedExtended(syncedExtended);
         setError("");
       })
       .catch((loadError: unknown) => {
@@ -332,7 +345,7 @@ export function SystemSettings() {
       }
       setSavedSettings(settings);
       setDraft(editableBackendSettings(settings));
-      const ext = loadSavedExtendedSettings();
+      const ext = extractExtendedSettings(settings, loadSavedExtendedSettings());
       setExtendedDraft(ext);
       setSavedExtended(ext);
     } catch (loadError) {
@@ -391,6 +404,7 @@ export function SystemSettings() {
       ...draft,
       systemName: draft.systemName.trim(),
       supportEmail: draft.supportEmail.trim(),
+      ...extendedDraft,
       expectedVersion: savedSettings.version,
     };
 
@@ -426,7 +440,9 @@ export function SystemSettings() {
 
       setSavedSettings(updated);
       setDraft(editableBackendSettings(updated));
-      setSavedExtended(extendedDraft);
+      const savedExt = extractExtendedSettings(updated, extendedDraft);
+      setExtendedDraft(savedExt);
+      setSavedExtended(savedExt);
       setFeedback("Đã lưu thành công cấu hình hệ thống và đồng bộ toàn diện.");
     } catch (saveError) {
       setFeedback(saveError instanceof Error

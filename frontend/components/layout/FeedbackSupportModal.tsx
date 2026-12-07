@@ -14,11 +14,12 @@ import {
 } from 'lucide-react';
 import {
   createSupportReport,
-  deleteSupportReport,
+  deleteMySupportReport,
   getMySupportReports,
   type SupportReport,
   type SupportReportCategory,
 } from '@/lib/api/support';
+import { getPublicSystemSettings } from '@/lib/api/system-settings';
 
 export const OPEN_FEEDBACK_MODAL_EVENT = 'toeic:open-feedback';
 
@@ -96,6 +97,15 @@ export function FeedbackSupportModal() {
       // Ignore storage read error
     }
 
+    let active = true;
+    getPublicSystemSettings()
+      .then((pub) => {
+        if (active && pub?.supportEmail) {
+          setSupportEmail(pub.supportEmail);
+        }
+      })
+      .catch(() => undefined);
+
     const handleBrandingChange = (event: Event) => {
       const custom = event as CustomEvent<{ supportEmail?: string }>;
       if (custom.detail?.supportEmail) {
@@ -103,7 +113,10 @@ export function FeedbackSupportModal() {
       }
     };
     window.addEventListener('toeic:system-settings-changed', handleBrandingChange);
-    return () => window.removeEventListener('toeic:system-settings-changed', handleBrandingChange);
+    return () => {
+      active = false;
+      window.removeEventListener('toeic:system-settings-changed', handleBrandingChange);
+    };
   }, []);
 
   const loadHistory = useCallback(async () => {
@@ -198,7 +211,7 @@ export function FeedbackSupportModal() {
   const handleDelete = async (id: string) => {
     setDeletingId(id);
     try {
-      await deleteSupportReport(id);
+      await deleteMySupportReport(id);
       setHistory((prev) => prev.filter((item) => item.id !== id));
       window.dispatchEvent(new Event('support-reports-updated'));
       window.dispatchEvent(new Event('notification-updated'));

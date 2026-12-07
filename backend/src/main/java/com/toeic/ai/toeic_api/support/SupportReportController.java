@@ -39,6 +39,12 @@ public class SupportReportController {
         return reports.listForUser(users.findManagedUser(authentication.getName()).id());
     }
 
+    @DeleteMapping("/api/support-reports/{id}")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    public void deleteMine(@PathVariable UUID id, Authentication authentication) {
+        reports.deleteForUser(id, users.findManagedUser(authentication.getName()).id());
+    }
+
     @GetMapping("/api/admin/support/reports")
     public List<SupportReport> list() {
         return reports.listForAdmin();

@@ -5,6 +5,7 @@ import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import { ArrowLeft, History, MessageCircle, MessageSquarePlus, Reply, Send, Sparkles, Trash2, X } from 'lucide-react';
 import { getCurrentUser, type AuthUser } from '@/lib/api/auth';
+import { getPublicSystemSettings } from '@/lib/api/system-settings';
 import {
   getStudentBillingOverview,
   getStudentFeatureUsage,
@@ -210,6 +211,15 @@ export function StudentChatBubble() {
       }
     } catch {}
 
+    let active = true;
+    getPublicSystemSettings()
+      .then((pub) => {
+        if (active && typeof pub?.aiDailyChatLimitFree === 'number') {
+          setAiLimit(pub.aiDailyChatLimitFree);
+        }
+      })
+      .catch(() => undefined);
+
     const handleSettingsChange = (event: Event) => {
       const custom = event as CustomEvent<{ aiDailyChatLimitFree?: number }>;
       if (custom.detail && typeof custom.detail.aiDailyChatLimitFree === 'number') {
@@ -226,6 +236,7 @@ export function StudentChatBubble() {
     window.addEventListener('toeic:system-settings-changed', handleSettingsChange);
     window.addEventListener('toeic:clear-ai-chat', handleClearAiChat);
     return () => {
+      active = false;
       window.removeEventListener('toeic:system-settings-changed', handleSettingsChange);
       window.removeEventListener('toeic:clear-ai-chat', handleClearAiChat);
     };

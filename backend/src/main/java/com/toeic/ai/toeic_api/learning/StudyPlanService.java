@@ -339,6 +339,41 @@ public class StudyPlanService {
         return getStudyPlan(userId);
     }
 
+    /**
+     * Đồng bộ cập nhật mục tiêu điểm, ngày thi dự kiến, thời lượng học mỗi ngày hoặc điểm gần nhất từ Dashboard.
+     */
+    @Transactional
+    public StudyPlanResponse updateGoal(UUID userId, UpdateGoalRequest request) {
+        if (userId == null) {
+            throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Phiên đăng nhập không hợp lệ.");
+        }
+        if (request == null || !hasOnboardingProfile(userId)) {
+            return null;
+        }
+        Integer targetScore = request.targetScore() == null ? null : Math.max(0, Math.min(990, request.targetScore()));
+        Integer dailyMinutes = request.dailyStudyMinutes() == null ? null : Math.max(5, Math.min(240, request.dailyStudyMinutes()));
+        Integer recentScore = request.recentScore() == null ? null : Math.max(0, Math.min(990, request.recentScore()));
+        boolean clearExamDate = Boolean.TRUE.equals(request.clearExamDate());
+
+        jdbc.update("""
+                UPDATE learning_profiles
+                SET target_score = COALESCE(?, target_score),
+                    exam_date = CASE WHEN ? THEN NULL ELSE COALESCE(?, exam_date) END,
+                    daily_study_minutes = COALESCE(?, daily_study_minutes),
+                    recent_score = COALESCE(?, recent_score),
+                    updated_at = now()
+                WHERE user_id = ?
+                """,
+                targetScore,
+                clearExamDate,
+                request.examDate() == null ? null : Date.valueOf(request.examDate()),
+                dailyMinutes,
+                recentScore,
+                userId);
+
+        return generateOrRefreshStudyPlan(userId);
+    }
+
     // =========================================================================
     // PRIVATE HELPER & HEURISTIC ENGINE METHODS
     // =========================================================================
@@ -619,6 +654,14 @@ public class StudyPlanService {
             Integer listeningMinutes,
             Integer readingMinutes,
             Integer mockTestsPerWeek
+    ) {}
+
+    public record UpdateGoalRequest(
+            Integer targetScore,
+            LocalDate examDate,
+            Boolean clearExamDate,
+            Integer dailyStudyMinutes,
+            Integer recentScore
     ) {}
 
     private record ProfileData(

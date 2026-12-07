@@ -49,7 +49,7 @@ class GrammarOperationsServiceIntegrationTest {
         assertThat(service.bookmarks(user)).hasSize(1);
 
         service.putUserSettings(user, new GrammarOperationsService.UserSettingsRequest(999, true, "09:15", "UTC", false, 200));
-        assertThat(service.getUserSettings(user)).containsEntry("daily_target_minutes", 240).containsEntry("font_scale", 140);
+        assertThat(service.getUserSettings(user)).containsEntry("dailyTargetMinutes", 240).containsEntry("fontScale", 140);
         assertThat(service.trapAnalysis(user)).containsEntry("hasData", false);
         assertThat(service.analytics(user).attempts()).isZero();
         assertThat(service.dueReviews(user)).isEmpty();

@@ -11,6 +11,8 @@ import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.toeic.ai.toeic_api.notification.NotificationService;
+import com.toeic.ai.toeic_api.settings.SystemSettingsService;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
@@ -32,6 +34,9 @@ public class SupportReportService {
     private final NotificationService notificationService;
     private final ObjectMapper objectMapper = new ObjectMapper();
 
+    @Autowired(required = false)
+    private SystemSettingsService systemSettingsService;
+
     public SupportReportService(JdbcTemplate jdbc, NotificationService notificationService) {
         this.jdbc = jdbc;
         this.notificationService = notificationService;
@@ -50,14 +55,23 @@ public class SupportReportService {
                 json(request.questionSnapshot()), blankToNull(request.relatedContent()));
         SupportReport report = find(id);
         try {
-            String reporterInfo = report.userName() != null && !report.userName().isBlank() ? report.userName() : "Học viên";
-            notificationService.notifyAdminsAndTeachers(
-                    "SUPPORT_REPORT_NEW",
-                    "Báo cáo lỗi mới: #" + code,
-                    reporterInfo + " vừa gửi: " + report.title(),
-                    "/admin/support/reports",
-                    code
-            );
+            boolean shouldNotifyAdmins = true;
+            if (systemSettingsService != null) {
+                var flags = systemSettingsService.getSettings().notifications();
+                shouldNotifyAdmins = "QUESTION_ERROR".equals(request.category())
+                        ? flags.contentReports()
+                        : flags.supportRequests();
+            }
+            if (shouldNotifyAdmins) {
+                String reporterInfo = report.userName() != null && !report.userName().isBlank() ? report.userName() : "Học viên";
+                notificationService.notifyAdminsAndTeachers(
+                        "SUPPORT_REPORT_NEW",
+                        "Báo cáo lỗi mới: #" + code,
+                        reporterInfo + " vừa gửi: " + report.title(),
+                        "/admin/support/reports",
+                        code
+                );
+            }
         } catch (Exception ignored) {
             // Log or ignore gracefully so user report is not blocked
         }
@@ -144,6 +158,20 @@ public class SupportReportService {
         SupportReport existing = find(id);
         jdbc.update("DELETE FROM question_corrections WHERE report_id = ?", id);
         jdbc.update("DELETE FROM support_reports WHERE id = ?", id);
+        try {
+            notificationService.deleteSupportReportNotifications(existing.ticketCode());
+        } catch (Exception ignored) {
+        }
+    }
+
+    @Transactional
+    public void deleteForUser(UUID id, UUID userId) {
+        SupportReport existing = find(id);
+        if (existing.reporterId() == null || !existing.reporterId().equals(userId.toString())) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Bạn không có quyền hủy phiếu phản hồi này.");
+        }
+        jdbc.update("DELETE FROM question_corrections WHERE report_id = ?", id);
+        jdbc.update("DELETE FROM support_reports WHERE id = ? AND reporter_id = ?", id, userId);
         try {
             notificationService.deleteSupportReportNotifications(existing.ticketCode());
         } catch (Exception ignored) {

@@ -17,7 +17,24 @@ public record SystemSettingsUpdateRequest(
         @NotBlank @Pattern(regexp = "^(?:[01][0-9]|2[0-3]):[0-5][0-9]$") String reminderTime,
         @NotNull @Valid SystemSettingNotificationsRequest notifications,
         @NotNull Boolean aiModerationEnabled,
+        @Min(300) @Max(990) Integer defaultTargetScore,
+        @Min(0) @Max(500) Integer aiDailyChatLimitFree,
+        Boolean showExplanationImmediately,
+        Boolean preventCopyingExam,
+        Boolean maintenanceMode,
         @NotNull @Min(0) Long expectedVersion) {
+
+    public SystemSettingsUpdateRequest(
+            String systemName,
+            String supportEmail,
+            Integer dailyStudyMinutes,
+            String reminderTime,
+            SystemSettingNotificationsRequest notifications,
+            Boolean aiModerationEnabled,
+            Long expectedVersion) {
+        this(systemName, supportEmail, dailyStudyMinutes, reminderTime, notifications,
+                aiModerationEnabled, null, null, null, null, null, expectedVersion);
+    }
 
     @AssertTrue(message = "Thời lượng học phải là một trong các mức 15, 30, 45, 60 hoặc 90 phút.")
     public boolean isDailyStudyMinutesSupported() {

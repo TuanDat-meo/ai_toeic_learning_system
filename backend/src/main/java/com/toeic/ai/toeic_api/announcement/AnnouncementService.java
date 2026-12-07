@@ -89,8 +89,19 @@ public class AnnouncementService {
                 SELECT a.id, ?
                 FROM announcements a
                 WHERE a.status = 'ACTIVE'
+                  AND (a.target = 'ALL'
+                    OR (a.target = 'FREE_USERS' AND NOT EXISTS (
+                        SELECT 1 FROM user_subscriptions s JOIN subscription_plans p ON p.id = s.plan_id
+                        WHERE s.user_id = ? AND s.status = 'ACTIVE' AND s.start_at <= now()
+                          AND (s.end_at IS NULL OR s.end_at > now())
+                          AND p.plan_category IN ('PRO', 'PREMIUM', 'PROMOTION')))
+                    OR (a.target = 'VIP_USERS' AND EXISTS (
+                        SELECT 1 FROM user_subscriptions s JOIN subscription_plans p ON p.id = s.plan_id
+                        WHERE s.user_id = ? AND s.status = 'ACTIVE' AND s.start_at <= now()
+                          AND (s.end_at IS NULL OR s.end_at > now())
+                          AND p.plan_category IN ('PRO', 'PREMIUM', 'PROMOTION'))))
                 ON CONFLICT DO NOTHING
-                """, userId);
+                """, userId, userId, userId);
     }
 
     private Announcement find(UUID id) {

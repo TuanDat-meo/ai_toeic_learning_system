@@ -78,7 +78,7 @@ class AnnouncementServiceTest {
         service.delete(announcementId);
         service.markAllRead(userId);
 
-        verify(jdbc).update(contains("INSERT INTO announcement_reads"), eq(userId));
+        verify(jdbc).update(contains("INSERT INTO announcement_reads"), eq(userId), eq(userId), eq(userId));
     }
 
     private Announcement mapRow(RowMapper<Announcement> mapper) throws Exception {

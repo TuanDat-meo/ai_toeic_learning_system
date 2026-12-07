@@ -19,7 +19,10 @@ public class SystemSettingsService {
     private static final String SELECT_SETTINGS = """
             SELECT system_name, support_email, daily_study_minutes, reminder_time,
                    notify_new_registrations, notify_support_requests, notify_content_reports,
-                   ai_moderation_enabled, version, updated_at
+                   ai_moderation_enabled,
+                   default_target_score, ai_daily_chat_limit_free, show_explanation_immediately,
+                   prevent_copying_exam, maintenance_mode,
+                   version, updated_at
             FROM system_settings
             WHERE id = 1
             """;
@@ -44,6 +47,20 @@ public class SystemSettingsService {
         return getSettings().dailyStudyMinutes();
     }
 
+    public PublicSystemSettings getPublicSettings() {
+        SystemSettings settings = getSettings();
+        return new PublicSystemSettings(
+                settings.systemName(),
+                settings.supportEmail(),
+                settings.dailyStudyMinutes(),
+                settings.reminderTime(),
+                settings.defaultTargetScore(),
+                settings.aiDailyChatLimitFree(),
+                settings.showExplanationImmediately(),
+                settings.preventCopyingExam(),
+                settings.maintenanceMode());
+    }
+
     @Transactional
     public SystemSettings update(SystemSettingsUpdateRequest request, UUID adminId, String ipAddress) {
         if (!List.of(15, 30, 45, 60, 90).contains(request.dailyStudyMinutes())) {
@@ -54,7 +71,13 @@ public class SystemSettingsService {
                 UPDATE system_settings
                 SET system_name = ?, support_email = ?, daily_study_minutes = ?, reminder_time = ?,
                     notify_new_registrations = ?, notify_support_requests = ?, notify_content_reports = ?,
-                    ai_moderation_enabled = ?, version = version + 1, updated_by = ?, updated_at = now()
+                    ai_moderation_enabled = ?,
+                    default_target_score = COALESCE(?, default_target_score),
+                    ai_daily_chat_limit_free = COALESCE(?, ai_daily_chat_limit_free),
+                    show_explanation_immediately = COALESCE(?, show_explanation_immediately),
+                    prevent_copying_exam = COALESCE(?, prevent_copying_exam),
+                    maintenance_mode = COALESCE(?, maintenance_mode),
+                    version = version + 1, updated_by = ?, updated_at = now()
                 WHERE id = 1 AND version = ?
                 """,
                 request.systemName().trim(),
@@ -65,6 +88,11 @@ public class SystemSettingsService {
                 request.notifications().supportRequests(),
                 request.notifications().contentReports(),
                 request.aiModerationEnabled(),
+                request.defaultTargetScore(),
+                request.aiDailyChatLimitFree(),
+                request.showExplanationImmediately(),
+                request.preventCopyingExam(),
+                request.maintenanceMode(),
                 adminId,
                 request.expectedVersion());
 
@@ -92,6 +120,11 @@ public class SystemSettingsService {
                         rs.getBoolean("notify_support_requests"),
                         rs.getBoolean("notify_content_reports")),
                 rs.getBoolean("ai_moderation_enabled"),
+                rs.getInt("default_target_score"),
+                rs.getInt("ai_daily_chat_limit_free"),
+                rs.getBoolean("show_explanation_immediately"),
+                rs.getBoolean("prevent_copying_exam"),
+                rs.getBoolean("maintenance_mode"),
                 rs.getLong("version"),
                 rs.getTimestamp("updated_at").toInstant());
     }
