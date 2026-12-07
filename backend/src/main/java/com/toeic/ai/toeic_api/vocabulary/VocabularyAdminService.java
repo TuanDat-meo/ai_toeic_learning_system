@@ -686,7 +686,8 @@ public class VocabularyAdminService {
                 List.of()
         ), dataArgs.toArray());
 
-        Map<String, List<WordSetRefDto>> setsByWord = loadSetsForWords(rows.stream().map(AdminVocabWordDto::id).toList());
+        Map<String, List<WordSetRefDto>> setsByWord = loadSetsForWords(rows.stream()
+                .map(row -> Objects.requireNonNull(row).id()).toList());
         List<AdminVocabWordDto> items = rows.stream()
                 .map(r -> new AdminVocabWordDto(
                         r.id(), r.setId(), r.word(), r.lemma(), r.ipa(), r.partOfSpeech(), r.posNorm(),
@@ -1048,7 +1049,7 @@ public class VocabularyAdminService {
         List<DuplicateGroupDto> possibleGroups = new ArrayList<>();
         for (Map.Entry<String, List<DuplicateRowRaw>> entry : byLemma.entrySet()) {
             List<DuplicateRowRaw> list = entry.getValue();
-            long distinctPos = list.stream().map(DuplicateRowRaw::posNorm).distinct().count();
+            long distinctPos = list.stream().map(row -> Objects.requireNonNull(row).posNorm()).distinct().count();
             if (list.size() >= 2 && distinctPos > 1) {
                 possibleGroups.add(buildDuplicateGroup("POSSIBLE", entry.getKey(), list));
             }
@@ -1551,7 +1552,7 @@ public class VocabularyAdminService {
                         .thenComparing(r -> !"APPROVED".equalsIgnoreCase(r.approvalStatus()))
                         .thenComparing(r -> -completenessScore(r))
                         .thenComparing(r -> r.createdAt() != null ? r.createdAt().getTime() : Long.MAX_VALUE)
-                        .thenComparing(DuplicateRowRaw::id))
+                        .thenComparing(row -> Objects.requireNonNull(row).id()))
                 .orElse(rawList.getFirst());
 
         List<DuplicateWordItemDto> items = rawList.stream()
@@ -1685,7 +1686,7 @@ public class VocabularyAdminService {
         }
         List<String> clean = rawIds.stream()
                 .filter(Objects::nonNull)
-                .map(String::trim)
+                .map(value -> value.trim())
                 .filter(s -> !s.isBlank())
                 .distinct()
                 .toList();

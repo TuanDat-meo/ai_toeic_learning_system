@@ -8,7 +8,6 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
-import java.util.Objects;
 import java.util.UUID;
 
 import com.fasterxml.jackson.core.type.TypeReference;
@@ -31,7 +30,6 @@ public class QuestionBankAdminService {
 
     private final JdbcTemplate jdbc;
     private final QuestionBankService questionBankService;
-    private final QuestionBankVocabularyService qbVocabService;
     private final AuditLogService auditLogService;
     private final ObjectMapper objectMapper = new ObjectMapper();
 
@@ -39,11 +37,9 @@ public class QuestionBankAdminService {
     public QuestionBankAdminService(
             JdbcTemplate jdbc,
             QuestionBankService questionBankService,
-            QuestionBankVocabularyService qbVocabService,
             @Autowired(required = false) AuditLogService auditLogService) {
         this.jdbc = jdbc;
         this.questionBankService = questionBankService;
-        this.qbVocabService = qbVocabService;
         this.auditLogService = auditLogService;
     }
 

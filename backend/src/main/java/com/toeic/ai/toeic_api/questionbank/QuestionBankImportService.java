@@ -502,22 +502,12 @@ public class QuestionBankImportService {
         return clean;
     }
 
-    private String normalizeDifficulty(String raw) {
-        String value = raw == null ? "" : raw.trim();
-        if (QuestionBankStatusResolver.isValidDifficulty(value)) return value;
-        return switch (value.toUpperCase(Locale.ROOT)) {
-            case "EASY", "450-550" -> "450-550";
-            case "MEDIUM", "650-750" -> "650-750";
-            case "HARD", "850-900+" -> "850-900+";
-            default -> "650-750";
-        };
-    }
-
     private Map<String, String> parseOptions(JsonNode node) {
         Map<String, String> out = new LinkedHashMap<>();
         if (node == null) return out;
         if (node.isObject()) {
-            node.fields().forEachRemaining(e -> out.put(e.getKey().trim().toUpperCase(Locale.ROOT), e.getValue().asText()));
+            node.properties().forEach(e ->
+                    out.put(e.getKey().trim().toUpperCase(Locale.ROOT), e.getValue().asText()));
         } else if (node.isArray()) {
             for (int i = 0; i < node.size(); i++) {
                 String key = i < 26 ? String.valueOf((char) ('A' + i)) : "O" + i;

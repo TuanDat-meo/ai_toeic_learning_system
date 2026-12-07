@@ -6,7 +6,6 @@ import com.toeic.ai.toeic_api.user.UserAccountService;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.core.Authentication;
-import org.springframework.security.core.GrantedAuthority;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -47,7 +46,7 @@ public class QuestionBankVocabularyAiController {
             throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Không xác định được quản trị viên.");
         }
         boolean isAdmin = authentication.getAuthorities().stream()
-                .map(GrantedAuthority::getAuthority)
+                .map(authority -> java.util.Objects.requireNonNull(authority).getAuthority())
                 .anyMatch("ROLE_ADMIN"::equals);
         if (!isAdmin) {
             throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Chỉ quản trị viên mới được thao tác.");

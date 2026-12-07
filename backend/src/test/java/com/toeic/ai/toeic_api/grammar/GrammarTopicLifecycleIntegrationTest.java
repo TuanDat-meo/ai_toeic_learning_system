@@ -5,6 +5,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.UUID;
 
 import org.junit.jupiter.api.AfterEach;
@@ -437,7 +438,8 @@ class GrammarTopicLifecycleIntegrationTest {
 
         var created = grammarService.createCategory(new GrammarService.GrammarCategoryRequest(code, "Coverage category", fields));
         assertThat(created.code()).isEqualTo(code);
-        assertThat(grammarService.listCategories()).extracting(GrammarService.GrammarCategory::code).contains(code);
+        assertThat(grammarService.listCategories())
+                .extracting(category -> Objects.requireNonNull(category).code()).contains(code);
         var updated = grammarService.updateCategory(code,
                 new GrammarService.GrammarCategoryRequest(code, "Updated category", fields));
         assertThat(updated.name()).isEqualTo("Updated category");
@@ -449,7 +451,8 @@ class GrammarTopicLifecycleIntegrationTest {
         assertThatThrownBy(() -> grammarService.deleteCategory("other"))
                 .isInstanceOf(ResponseStatusException.class);
         grammarService.deleteCategory(code);
-        assertThat(grammarService.listCategories()).extracting(GrammarService.GrammarCategory::code).doesNotContain(code);
+        assertThat(grammarService.listCategories())
+                .extracting(category -> Objects.requireNonNull(category).code()).doesNotContain(code);
     }
 
     @Test

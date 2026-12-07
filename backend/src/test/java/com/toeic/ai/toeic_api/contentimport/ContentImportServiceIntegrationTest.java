@@ -336,7 +336,7 @@ class ContentImportServiceIntegrationTest {
 
         assertThat(updated.batch().validCount()).isEqualTo(2);
         assertThat(updated.batch().invalidCount()).isZero();
-        assertThat(updated.items()).extracting(ContentImportService.PreviewItem::status)
+        assertThat(updated.items()).extracting(item -> java.util.Objects.requireNonNull(item).status())
                 .containsOnly("VALID");
     }
 
@@ -874,7 +874,7 @@ class ContentImportServiceIntegrationTest {
         assertThat(inBatchDuplicate.duplicateOfData()).containsEntry("meaning", "Meaning");
         var duplicateFilter = importService.getBatch(preview.batch().id(), 0, 20, "DUPLICATE", null);
         assertThat(duplicateFilter.totalMatchingRecords()).isEqualTo(1);
-        assertThat(duplicateFilter.items()).extracting(ContentImportService.PreviewItem::rowNumber)
+        assertThat(duplicateFilter.items()).extracting(item -> java.util.Objects.requireNonNull(item).rowNumber())
                 .containsExactly(2);
 
         var published = importService.publish(preview.batch().id(), null);
@@ -899,7 +899,7 @@ class ContentImportServiceIntegrationTest {
         var searchFilter = importService.getBatch(
                 duplicatePreview.batch().id(), 0, 20, "ALL", uniqueWord.toUpperCase());
         assertThat(searchFilter.totalMatchingRecords()).isEqualTo(1);
-        assertThat(searchFilter.items()).extracting(ContentImportService.PreviewItem::duplicateSource)
+        assertThat(searchFilter.items()).extracting(item -> java.util.Objects.requireNonNull(item).duplicateSource())
                 .containsExactly("PUBLISHED");
         assertThatThrownBy(() -> importService.publish(preview.batch().id(), null))
                 .isInstanceOf(ResponseStatusException.class);

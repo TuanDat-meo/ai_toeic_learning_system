@@ -292,8 +292,10 @@ public class MockTestComposeService {
                         """, this::mapCandidateQuestion, stimId);
                 if (children.isEmpty()) continue;
                 boolean anyOrphaned = children.stream().anyMatch(c -> "ORPHANED".equals(c.sourceStatus()));
-                boolean anyLocked = children.stream().anyMatch(CandidateQuestionDto::locked);
-                int maxUsed = children.stream().mapToInt(CandidateQuestionDto::usedInTestsCount).max().orElse(0);
+                boolean anyLocked = children.stream()
+                        .anyMatch(question -> Objects.requireNonNull(question).locked());
+                int maxUsed = children.stream()
+                        .mapToInt(question -> Objects.requireNonNull(question).usedInTestsCount()).max().orElse(0);
                 groups.add(new CandidateGroupDto(
                         Long.toString(stimId),
                         asStr(sr.get("part")),
@@ -855,7 +857,8 @@ public class MockTestComposeService {
 
         Map<String, Integer> target = meta.targetStructure();
         boolean customStructure = !target.equals(STANDARD_TOEIC_STRUCTURE);
-        int expectedTotal = target.values().stream().mapToInt(Integer::intValue).sum();
+        int expectedTotal = target.values().stream()
+                .mapToInt(value -> Objects.requireNonNull(value).intValue()).sum();
 
         Set<String> seenIds = new HashSet<>();
         Map<String, List<Integer>> stimPositions = new LinkedHashMap<>();
@@ -921,7 +924,7 @@ public class MockTestComposeService {
             }
             String ch = idToHash.get(item.questionId());
             if (ch != null && !ch.isBlank()) {
-                int c = hashCounts.merge(ch, 1, Integer::sum);
+                int c = hashCounts.merge(ch, 1, MockTestComposeService::sumCounts);
                 if (c == 2) {
                     warnings.add(new ValidationIssue("DUPLICATE_CONTENT_HASH", "WARNING",
                             "Nội dung câu #" + item.questionId() + " trùng content_hash với một câu khác trong đề.", part, item.questionNum(), item.questionId(), item.stimulusId()));
@@ -1245,7 +1248,7 @@ public class MockTestComposeService {
             if (root.isObject()) {
                 List<String> keys = new ArrayList<>();
                 root.fieldNames().forEachRemaining(keys::add);
-                keys.sort(String::compareToIgnoreCase);
+                keys.sort(String.CASE_INSENSITIVE_ORDER);
                 List<Map<String, Object>> out = new ArrayList<>();
                 for (String key : keys) {
                     com.fasterxml.jackson.databind.JsonNode val = root.get(key);
@@ -1258,6 +1261,7 @@ public class MockTestComposeService {
                     opt.put("isCorrect", !normCorrect.isBlank() && key.equalsIgnoreCase(normCorrect));
                     out.add(opt);
                 }
+
                 return out;
             }
 
@@ -1377,5 +1381,9 @@ public class MockTestComposeService {
 
     private static String asStr(Object o) {
         return o == null ? "" : String.valueOf(o);
+    }
+
+    private static Integer sumCounts(Integer left, Integer right) {
+        return Math.addExact(Objects.requireNonNull(left), Objects.requireNonNull(right));
     }
 }

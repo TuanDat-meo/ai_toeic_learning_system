@@ -5,16 +5,13 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.csrf;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.user;
 import static org.springframework.security.test.web.servlet.setup.SecurityMockMvcConfigurers.springSecurity;
-import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
-import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import java.util.ArrayList;
 import java.util.List;
-import java.util.Map;
 import java.util.UUID;
 
 import org.junit.jupiter.api.BeforeEach;
@@ -124,13 +121,14 @@ class VocabularyAdminIntegrationTest {
 
         // Student now sees set and w1, still does NOT see w2
         var details = vocabularyService.getSetDetails(ext.setId(), studentId);
-        assertThat(details.words()).extracting(VocabularyService.VocabularyWord::id).containsExactly(w1);
+        assertThat(details.words())
+                .extracting(word -> java.util.Objects.requireNonNull(word).id()).containsExactly(w1);
 
         // Bulk approve w2 -> student now sees both
         var bulkRes = adminService.approveWords(List.of(w2), adminId);
         assertThat(bulkRes.successCount()).isEqualTo(1);
         assertThat(vocabularyService.getSetDetails(ext.setId(), studentId).words())
-                .extracting(VocabularyService.VocabularyWord::id)
+                .extracting(word -> java.util.Objects.requireNonNull(word).id())
                 .containsExactlyInAnyOrder(w1, w2);
     }
 
@@ -360,7 +358,7 @@ class VocabularyAdminIntegrationTest {
         var w1 = vocabularyService.addWord(setId, new VocabularyService.CreateWordRequest(
                 null, "invoice", null, "Noun", "hóa đơn", "EDITOR", false, "", "", "B1",
                 null, null, null, null, null, null, null, null));
-        var w2 = vocabularyService.addWord(setId, new VocabularyService.CreateWordRequest(
+        vocabularyService.addWord(setId, new VocabularyService.CreateWordRequest(
                 null, "receipt", null, "Noun", "biên nhận", "EDITOR", false, "", "", "B1",
                 null, null, null, null, null, null, null, null));
 
@@ -369,7 +367,7 @@ class VocabularyAdminIntegrationTest {
 
         vocabularyService.deleteSet(setId);
         assertThat(adminService.listTrashSets("Trash Set", 0, 20).items())
-                .extracting(VocabularyAdminService.AdminVocabSetDto::id)
+                .extracting(set -> java.util.Objects.requireNonNull(set).id())
                 .contains(setId);
 
         var restoreRes = adminService.restoreSet(setId, adminId);
@@ -379,7 +377,7 @@ class VocabularyAdminIntegrationTest {
         // Soft delete w1 and restore it from word trash
         vocabularyService.deleteWord(w1.id());
         assertThat(adminService.listTrashWords("invoice", 0, 20).items())
-                .extracting(VocabularyAdminService.TrashWordDto::id)
+                .extracting(word -> java.util.Objects.requireNonNull(word).id())
                 .contains(w1.id());
         adminService.restoreWord(w1.id(), adminId);
         assertThat(jdbc.queryForObject("SELECT deleted_at FROM vocabulary_items WHERE id = ?", java.sql.Timestamp.class, w1.id()))
@@ -463,7 +461,7 @@ class VocabularyAdminIntegrationTest {
 
     @Test
     void backfillApplyIsIdempotentAcrossTwoRuns() {
-        var r1 = extractionService.backfillExistingSources(false, 50, 0);
+        extractionService.backfillExistingSources(false, 50, 0);
         int setsAfterRun1 = jdbc.queryForObject("SELECT count(*) FROM vocabulary_test_sets", Integer.class);
         int wordsAfterRun1 = jdbc.queryForObject("SELECT count(*) FROM vocabulary_items", Integer.class);
         var r2 = extractionService.backfillExistingSources(false, 50, 0);

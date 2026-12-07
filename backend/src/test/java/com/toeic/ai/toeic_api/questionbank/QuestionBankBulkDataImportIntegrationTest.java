@@ -76,7 +76,8 @@ class QuestionBankBulkDataImportIntegrationTest {
     @DynamicPropertySource
     static void configureImportRoots(DynamicPropertyRegistry registry) {
         String roots = Boolean.getBoolean("qb.bulk.import")
-                ? String.join(";", sourceRoots().stream().map(Path::toString).toList())
+                ? String.join(";", sourceRoots().stream()
+                        .map(path -> java.util.Objects.requireNonNull(path).toString()).toList())
                 : "";
         registry.add("app.question-bank.import.media-roots", () -> roots);
     }
@@ -304,7 +305,8 @@ class QuestionBankBulkDataImportIntegrationTest {
                             return onlyFile == null || onlyFile.isBlank()
                                     || file.getFileName().toString().equals(onlyFile);
                         })
-                        .sorted(Comparator.comparing(Path::toString)).toList()) {
+                        .sorted(Comparator.comparing(path ->
+                                java.util.Objects.requireNonNull(path).toString())).toList()) {
                     JsonNode json = objectMapper.readTree(path.toFile());
                     if (!json.path("questions").isArray() || json.path("questions").isEmpty()) continue;
                     if (needsSensitiveReview(root, path, json)) continue;
@@ -337,7 +339,7 @@ class QuestionBankBulkDataImportIntegrationTest {
 
     private void collectEmails(JsonNode node, String path, Map<String, Set<String>> domainsByPath) {
         if (node.isObject()) {
-            node.fields().forEachRemaining(entry -> collectEmails(
+            node.properties().forEach(entry -> collectEmails(
                     entry.getValue(), path.isBlank() ? entry.getKey() : path + "." + entry.getKey(), domainsByPath));
         } else if (node.isArray()) {
             for (JsonNode child : node) collectEmails(child, path + "[]", domainsByPath);
@@ -391,7 +393,8 @@ class QuestionBankBulkDataImportIntegrationTest {
                     : reason.contains("part") ? "PART"
                     : reason.contains("media") ? "MEDIA_OTHER"
                     : "OTHER";
-            counts.merge(safeCategory, 1, Integer::sum);
+            counts.merge(safeCategory, 1, (left, right) ->
+                    java.util.Objects.requireNonNull(left) + java.util.Objects.requireNonNull(right));
         }
     }
 
@@ -455,7 +458,7 @@ class QuestionBankBulkDataImportIntegrationTest {
                     Path.of("D:\\MonProject1\\Data\\Data"));
         }
         return java.util.Arrays.stream(configured.split(";"))
-                .map(String::trim).filter(value -> !value.isBlank())
+                .map(value -> value.trim()).filter(value -> !value.isBlank())
                 .map(Path::of).toList();
     }
 

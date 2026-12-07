@@ -84,7 +84,7 @@ public class ChatController {
         String lastPrompt = request.messages().stream()
                 .filter(turn -> "user".equals(turn.role()))
                 .reduce((first, second) -> second)
-                .map(AiChatTurn::content)
+                .map(turn -> java.util.Objects.requireNonNull(turn).content())
                 .orElse("(empty)");
         try {
             AiChatResponse response = gemini.reply(request.messages(), isAdmin);

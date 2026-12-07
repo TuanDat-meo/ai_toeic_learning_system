@@ -135,7 +135,7 @@ public class VocabularyExtractionService {
         }
         List<String> validIds = existingWordIds.stream()
                 .filter(id -> id != null && !id.isBlank())
-                .map(String::trim)
+                .map(value -> value.trim())
                 .distinct()
                 .toList();
         if (validIds.isEmpty()) {

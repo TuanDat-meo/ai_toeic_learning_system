@@ -104,7 +104,7 @@ class AiContentPublishServiceTest {
                 """.formatted(passage)), admin);
         assertThat(target.targetType()).isEqualTo("READING_CARD");
         assertThat(target.targetId()).isEqualTo("reading-1");
-        org.mockito.ArgumentCaptor<Map<String, Object>> captor = org.mockito.ArgumentCaptor.forClass(Map.class);
+        org.mockito.ArgumentCaptor<Map<String, Object>> captor = org.mockito.ArgumentCaptor.captor();
         verify(reading).createCard(captor.capture(), eq(admin));
         Map<String, Object> body = captor.getValue();
         assertThat(body.get("category")).isEqualTo("part7");
@@ -121,7 +121,7 @@ class AiContentPublishServiceTest {
         service.publish("READING", json("""
                 {"title":"Title", "passage":"short", "question":"Q", "options":{"A":"x","B":"y"}, "answer":"B"}
                 """), null);
-        org.mockito.ArgumentCaptor<Map<String, Object>> captor = org.mockito.ArgumentCaptor.forClass(Map.class);
+        org.mockito.ArgumentCaptor<Map<String, Object>> captor = org.mockito.ArgumentCaptor.captor();
         verify(reading).createCard(captor.capture(), any());
         assertThat(captor.getValue().get("category")).isEqualTo("part6");
         assertThat(captor.getValue().get("totalQuestions")).isEqualTo(1);

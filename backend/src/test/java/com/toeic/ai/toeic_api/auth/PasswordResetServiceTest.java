@@ -138,7 +138,6 @@ class PasswordResetServiceTest {
         }
 
         @Override
-        @SuppressWarnings("unchecked")
         public <T> List<T> query(String sql, RowMapper<T> mapper, Object... args) {
             boolean accountQuery = sql.contains("SELECT id, email, full_name");
             if (accountQuery && !activeAccount) return List.of();

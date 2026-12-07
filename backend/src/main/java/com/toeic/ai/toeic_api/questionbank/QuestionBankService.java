@@ -191,7 +191,7 @@ public class QuestionBankService {
         List<QuestionBankOption> options = new ArrayList<>();
         JsonNode optionsNode = source.path("options");
         if (optionsNode.isObject()) {
-            optionsNode.fields().forEachRemaining(entry -> options.add(new QuestionBankOption(
+            optionsNode.properties().forEach(entry -> options.add(new QuestionBankOption(
                     entry.getKey().toUpperCase(Locale.ROOT), entry.getValue().asText(), entry.getKey().equalsIgnoreCase(answer))));
         } else if (optionsNode.isArray()) {
             optionsNode.forEach(option -> options.add(new QuestionBankOption(
@@ -882,9 +882,7 @@ public class QuestionBankService {
         }
         Map<String, JsonNode> optionValues = new LinkedHashMap<>();
         if (options != null && options.isObject()) {
-            var fields = options.fields();
-            while (fields.hasNext()) {
-                Map.Entry<String, JsonNode> option = fields.next();
+            for (Map.Entry<String, JsonNode> option : options.properties()) {
                 optionValues.put(option.getKey().trim().toUpperCase(Locale.ROOT), option.getValue());
             }
         } else if (options != null && options.isArray()) {
@@ -1527,7 +1525,8 @@ public class QuestionBankService {
     private Map<String, String> optionsMap(List<QuestionBankOption> options) {
         Map<String, String> map = new LinkedHashMap<>();
         if (options == null) return map;
-        options.stream().sorted(java.util.Comparator.comparing(QuestionBankOption::id))
+        options.stream().sorted(java.util.Comparator.comparing(option ->
+                        Objects.requireNonNull(option).id()))
                 .forEach(option -> map.put(option.id().trim().toUpperCase(Locale.ROOT), option.text().trim()));
         return map;
     }
@@ -1538,9 +1537,7 @@ public class QuestionBankService {
             JsonNode root = objectMapper.readTree(json);
             Map<String, String> options = new LinkedHashMap<>();
             if (root.isObject()) {
-                var fields = root.fields();
-                while (fields.hasNext()) {
-                    Map.Entry<String, JsonNode> entry = fields.next();
+                for (Map.Entry<String, JsonNode> entry : root.properties()) {
                     if (entry.getValue().isTextual()) options.put(entry.getKey(), entry.getValue().asText());
                 }
             } else if (root.isArray()) {
@@ -1580,7 +1577,7 @@ public class QuestionBankService {
         if (tags == null || tags.isEmpty()) return List.of();
         return tags.stream()
                 .filter(Objects::nonNull)
-                .map(String::trim)
+                .map(tag -> Objects.requireNonNull(tag).trim())
                 .filter(s -> !s.isBlank())
                 .distinct()
                 .limit(20)

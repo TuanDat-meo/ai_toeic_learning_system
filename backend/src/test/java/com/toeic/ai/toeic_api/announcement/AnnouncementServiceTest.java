@@ -30,7 +30,9 @@ class AnnouncementServiceTest {
 
     @Test
     void rejectsReadOfMissingOrInactiveAnnouncementAndMarksActiveAsReadIdempotently() {
-        when(jdbc.query(anyString(), any(ResultSetExtractor.class), eq(announcementId))).thenReturn(0, 1);
+        when(jdbc.query(anyString(),
+                org.mockito.ArgumentMatchers.<ResultSetExtractor<Integer>>any(), eq(announcementId)))
+                .thenReturn(0, 1);
         assertThatThrownBy(() -> service.markRead(announcementId, userId))
                 .isInstanceOf(ResponseStatusException.class)
                 .hasMessageContaining("404");

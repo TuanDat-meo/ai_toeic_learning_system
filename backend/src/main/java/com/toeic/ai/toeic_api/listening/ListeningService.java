@@ -1435,7 +1435,7 @@ public class ListeningService {
                 ORDER BY created_at DESC
                 LIMIT ?
                 """;
-        Object[] args = filterTarget
+        Object[] args = targetId != null && !targetId.isBlank()
                 ? new Object[] { userId, targetId.trim(), safeLimit }
                 : new Object[] { userId, safeLimit };
         return jdbc.query(sql, (rs, rowNum) -> new ListeningAttemptRecord(

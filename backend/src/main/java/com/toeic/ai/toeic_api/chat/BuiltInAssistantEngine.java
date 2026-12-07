@@ -133,7 +133,7 @@ public class BuiltInAssistantEngine {
         String lastPrompt = messages.stream()
                 .filter(t -> "user".equals(t.role()))
                 .reduce((a, b) -> b)
-                .map(AiChatTurn::content)
+                .map(turn -> java.util.Objects.requireNonNull(turn).content())
                 .orElse("");
 
         if (!isAdmin && isAdminRestrictedQuery(lastPrompt)) {

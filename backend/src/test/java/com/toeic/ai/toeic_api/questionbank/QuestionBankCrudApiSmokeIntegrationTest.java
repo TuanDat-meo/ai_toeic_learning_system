@@ -269,6 +269,7 @@ class QuestionBankCrudApiSmokeIntegrationTest {
                 "SELECT deleted_at IS NULL FROM toeic_question_bank WHERE id = ?", Boolean.class, secondId)).isTrue();
 
         long duplicateId = postQuestion(question("CRUD smoke updated"), 201).path("id").asLong();
+        assertThat(duplicateId).isNotEqualTo(questionId);
         assertThat(jdbc.queryForObject("""
                 SELECT count(*) FROM toeic_question_bank
                 WHERE content_hash = (SELECT content_hash FROM toeic_question_bank WHERE id = ?)
@@ -412,7 +413,9 @@ class QuestionBankCrudApiSmokeIntegrationTest {
                     : reason.contains("options") ? "INVALID_OPTIONS"
                     : reason.contains("đáp án") || reason.contains("dap an") ? "INVALID_ANSWER"
                     : "OTHER_VALIDATION";
-            errorReasons.merge(category, 1, Integer::sum);
+            errorReasons.merge(category, 1, (existing, increment) ->
+                    Math.addExact(java.util.Objects.requireNonNull(existing),
+                            java.util.Objects.requireNonNull(increment)));
         }
         System.out.printf("Import error reasons: %s%n", errorReasons);
 

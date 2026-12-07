@@ -18,7 +18,6 @@ import java.util.concurrent.Callable;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 
-import com.toeic.ai.toeic_api.listening.ListeningService;
 import com.toeic.ai.toeic_api.mocktest.MockTestImportRequest;
 import com.toeic.ai.toeic_api.mocktest.MockTestImportResult;
 import com.toeic.ai.toeic_api.mocktest.MockTestService;
@@ -67,9 +66,6 @@ class QuestionBankAggregationIntegrationTest {
 
     @Autowired
     private ReadingService readingService;
-
-    @Autowired
-    private ListeningService listeningService;
 
     @Autowired
     private VocabularyAdminService vocabularyAdminService;
@@ -279,9 +275,10 @@ class QuestionBankAggregationIntegrationTest {
                 "vol1", "Agg Mock Outcomes", "Trung bình", null, 120, "DRAFT",
                 true, false, items, List.of(), false));
         assertThat(repeated.questionOutcomes()).allMatch(o -> "UPDATED_IN_PLACE".equals(o.action()));
-        assertThat(repeated.questionOutcomes().stream().map(MockTestImportResult.ImportQuestionOutcome::questionId))
+        assertThat(repeated.questionOutcomes().stream()
+                .map(outcome -> java.util.Objects.requireNonNull(outcome).questionId()))
                 .containsExactlyElementsOf(created.questionOutcomes().stream()
-                        .map(MockTestImportResult.ImportQuestionOutcome::questionId).toList());
+                        .map(outcome -> java.util.Objects.requireNonNull(outcome).questionId()).toList());
         assertThat(jdbc.queryForObject("""
                 SELECT count(*) FROM toeic_question_bank
                 WHERE source_type = 'MOCK_TEST' AND source_id = ? AND is_current = TRUE AND deleted_at IS NULL

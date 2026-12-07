@@ -229,7 +229,7 @@ public class QuestionBankImportMediaService {
     private List<Path> parseAllowedRoots(String configuredRoots) {
         if (configuredRoots == null || configuredRoots.isBlank()) return List.of();
         return java.util.Arrays.stream(configuredRoots.split(";"))
-                .map(String::trim)
+                .map(root -> java.util.Objects.requireNonNull(root).trim())
                 .filter(root -> !root.isBlank())
                 .map(root -> {
                     try {
@@ -299,7 +299,6 @@ public class QuestionBankImportMediaService {
     }
 
     private String contentType(Path path, byte[] content) {
-        String extension = extension(path);
         if (content.length >= 3
                 && (content[0] & 0xff) == 0xff
                 && (content[1] & 0xff) == 0xd8

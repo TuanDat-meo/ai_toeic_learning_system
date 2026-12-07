@@ -40,9 +40,6 @@ public class QuestionBankAggregationService {
     public static final String SOURCE_VOCAB_GAME = "VOCAB_GAME";
     public static final String SOURCE_VOCAB_WORD_QUIZ = "VOCAB_WORD_QUIZ";
 
-    private static final Set<String> VALID_DIFFICULTIES = Set.of("450-550", "550-650", "650-750", "750-850", "850-900+");
-    private static final Set<String> VALID_ANSWERS = Set.of("A", "B", "C", "D");
-
     private final JdbcTemplate jdbc;
     private final QuestionBankService questionBankService;
     private final AuditLogService auditLogService;
@@ -394,7 +391,7 @@ public class QuestionBankAggregationService {
             String invalidReason = validateSourceQuestion(sq);
             if (invalidReason != null) {
                 invalidSkipped++;
-                skippedByReason.merge(invalidReason, 1, Integer::sum);
+                skippedByReason.merge(invalidReason, 1, QuestionBankAggregationService::sumCounts);
                 rejectedTotal++;
                 if (rejectedQuestions.size() < 200) {
                     rejectedQuestions.add(new RejectedQuestion(
@@ -413,7 +410,7 @@ public class QuestionBankAggregationService {
                     String existingOrigin = existingOrigins.getFirst();
                     if (existingOrigin != null && !existingOrigin.equalsIgnoreCase(expectedOrigin)) {
                         invalidSkipped++;
-                        skippedByReason.merge("SKIPPED_FOREIGN_ORIGIN", 1, Integer::sum);
+                        skippedByReason.merge("SKIPPED_FOREIGN_ORIGIN", 1, QuestionBankAggregationService::sumCounts);
                         continue;
                     }
                 }
@@ -490,7 +487,7 @@ public class QuestionBankAggregationService {
                         syncedQuestionIds.add(canonicalId);
                         continue;
                     }
-                    skippedByReason.merge("SOURCE_CONTENT_CHANGED_CONFLICT", 1, Integer::sum);
+                    skippedByReason.merge("SOURCE_CONTENT_CHANGED_CONFLICT", 1, QuestionBankAggregationService::sumCounts);
                     continue;
                 }
             }
@@ -503,7 +500,7 @@ public class QuestionBankAggregationService {
                     continue;
                 }
                 if (hasOpenConflict(existingId)) {
-                    skippedByReason.merge("OPEN_CONFLICT_PRESERVED", 1, Integer::sum);
+                    skippedByReason.merge("OPEN_CONFLICT_PRESERVED", 1, QuestionBankAggregationService::sumCounts);
                     continue;
                 }
                 if (Boolean.TRUE.equals(row.get("edited_by_admin")) && !overrideEdited) {
@@ -577,7 +574,7 @@ public class QuestionBankAggregationService {
                             reconcileSourceAndStatus(normSourceType, sourceId, itemKey, expectedOrigin, sq,
                                     conflictVersionId, "ACTIVE");
                             recordStemConflict(conflictVersionId, conflictingId);
-                            skippedByReason.merge("STEM_OPTIONS_ANSWER_CONFLICT", 1, Integer::sum);
+                            skippedByReason.merge("STEM_OPTIONS_ANSWER_CONFLICT", 1, QuestionBankAggregationService::sumCounts);
                         }
                         continue;
                     }
@@ -625,7 +622,7 @@ public class QuestionBankAggregationService {
                         && !SOURCE_MOCK_TEST.equals(normSourceType)
                         ? "SKIPPED_DUPLICATE_OF_MOCK_TEST"
                         : "LINKED_EXISTING_CONTENT";
-                skippedByReason.merge(reason, 1, Integer::sum);
+                skippedByReason.merge(reason, 1, QuestionBankAggregationService::sumCounts);
                 continue;
             }
             Long insertedId = insertQuestionIdempotent(
@@ -642,7 +639,7 @@ public class QuestionBankAggregationService {
                         sq.audioUrl(), sq.imageUrl(), cleanOpts, ans);
                 if (conflictingId != null) {
                     recordStemConflict(insertedId, conflictingId);
-                    skippedByReason.merge("STEM_OPTIONS_ANSWER_CONFLICT", 1, Integer::sum);
+                    skippedByReason.merge("STEM_OPTIONS_ANSWER_CONFLICT", 1, QuestionBankAggregationService::sumCounts);
                 }
             }
         }
@@ -837,7 +834,7 @@ public class QuestionBankAggregationService {
                     for (SourceQuestion sq : parsed) {
                         String reason = validateSourceQuestion(sq);
                         if (reason != null) {
-                            skippedByReason.merge(reason, 1, Integer::sum);
+                            skippedByReason.merge(reason, 1, QuestionBankAggregationService::sumCounts);
                             rejected.add(src.sourceType(), src.sourceId(), sq.sourceItemKey(), reason);
                             continue;
                         }
@@ -869,21 +866,21 @@ public class QuestionBankAggregationService {
                                 if (Objects.equals(existing.get("question_content_hash"), ch)) {
                                     validCount++;
                                 } else {
-                                    skippedByReason.merge("SOURCE_CONTENT_CHANGED_CONFLICT", 1, Integer::sum);
+                                    skippedByReason.merge("SOURCE_CONTENT_CHANGED_CONFLICT", 1, QuestionBankAggregationService::sumCounts);
                                 }
                                 continue;
                             }
                             if (existing.get("question_deleted_at") != null) {
-                                skippedByReason.merge("SOFT_DELETED_QUESTION", 1, Integer::sum);
+                                skippedByReason.merge("SOFT_DELETED_QUESTION", 1, QuestionBankAggregationService::sumCounts);
                                 continue;
                             }
                             if (hasOpenConflict(existingId)) {
-                                skippedByReason.merge("OPEN_CONFLICT_PRESERVED", 1, Integer::sum);
+                                skippedByReason.merge("OPEN_CONFLICT_PRESERVED", 1, QuestionBankAggregationService::sumCounts);
                                 continue;
                             }
                             if (Boolean.TRUE.equals(existing.get("edited_by_admin"))) {
                                 validCount++;
-                                skippedByReason.merge("EDITED_BY_ADMIN_PRESERVED", 1, Integer::sum);
+                                skippedByReason.merge("EDITED_BY_ADMIN_PRESERVED", 1, QuestionBankAggregationService::sumCounts);
                                 continue;
                             }
                             boolean locked = questionBankService.isQuestionLocked(existingId);
@@ -918,7 +915,7 @@ public class QuestionBankAggregationService {
                         }
                         Long mockDupId = findExistingMockDuplicateId(ch);
                         if (mockDupId != null) {
-                            skippedByReason.merge("SKIPPED_DUPLICATE_OF_MOCK_TEST", 1, Integer::sum);
+                            skippedByReason.merge("SKIPPED_DUPLICATE_OF_MOCK_TEST", 1, QuestionBankAggregationService::sumCounts);
                             duplicateContentCount++;
                             if (duplicateDetails.size() < 25) {
                                 duplicateDetails.add(new DuplicateDetail(
@@ -930,14 +927,14 @@ public class QuestionBankAggregationService {
                         if (hashesSeen.contains(ch)) {
                             validCount++;
                             duplicateContentCount++;
-                            skippedByReason.merge("LINKED_EXISTING_CONTENT", 1, Integer::sum);
+                            skippedByReason.merge("LINKED_EXISTING_CONTENT", 1, QuestionBankAggregationService::sumCounts);
                             continue;
                         }
                         Long contentDupId = findExistingContentDuplicateId(ch);
                         if (contentDupId != null) {
                             validCount++;
                             duplicateContentCount++;
-                            skippedByReason.merge("LINKED_EXISTING_CONTENT", 1, Integer::sum);
+                            skippedByReason.merge("LINKED_EXISTING_CONTENT", 1, QuestionBankAggregationService::sumCounts);
                             if (duplicateDetails.size() < 25) {
                                 duplicateDetails.add(new DuplicateDetail(
                                         src.sourceType(), src.sourceId(), sq.sourceItemKey(), dbPart, ch, contentDupId,
@@ -963,12 +960,13 @@ public class QuestionBankAggregationService {
                             rejected.add(item.sourceType(), item.sourceId(),
                                     item.sourceQuestionKey(), item.reason());
                         }
-                        outcome.skippedByReason().forEach((k, v) -> skippedByReason.merge(k, v, Integer::sum));
+                        outcome.skippedByReason().forEach((k, v) ->
+                                skippedByReason.merge(k, v, QuestionBankAggregationService::sumCounts));
                         if (outcome.skippedEditedCount() > 0) {
-                            skippedByReason.merge("EDITED_BY_ADMIN_PRESERVED", outcome.skippedEditedCount(), Integer::sum);
+                            skippedByReason.merge("EDITED_BY_ADMIN_PRESERVED", outcome.skippedEditedCount(), QuestionBankAggregationService::sumCounts);
                         }
                         if (outcome.skippedSoftDeletedCount() > 0) {
-                            skippedByReason.merge("SOFT_DELETED_QUESTION", outcome.skippedSoftDeletedCount(), Integer::sum);
+                            skippedByReason.merge("SOFT_DELETED_QUESTION", outcome.skippedSoftDeletedCount(), QuestionBankAggregationService::sumCounts);
                         }
                     }
                 }
@@ -1253,7 +1251,7 @@ public class QuestionBankAggregationService {
             }
             String answer = options.entrySet().stream()
                     .filter(entry -> targetWord.equalsIgnoreCase(entry.getValue()))
-                    .map(Map.Entry::getKey)
+                    .map(entry -> Objects.requireNonNull(entry).getKey())
                     .findFirst()
                     .orElse("");
             String level = asStr(row.get("level"));
@@ -1265,6 +1263,7 @@ public class QuestionBankAggregationService {
                         answer.isBlank() ? "ANSWER_NOT_IN_OPTIONS" : "INVALID_OPTIONS");
                 continue;
             }
+
             out.add(new SourceQuestion(
                     "VOCAB-GAME-" + sessionId + "-" + index,
                     "PART_5", stem, null, null, null, null,
@@ -1488,7 +1487,7 @@ public class QuestionBankAggregationService {
         String category = asStr(cardRow.get("category"));
         String part = inferReadingPart(category);
         if (part == null) {
-            skippedByReason.merge("UNRECOGNIZED_READING_PART", 1, Integer::sum);
+            skippedByReason.merge("UNRECOGNIZED_READING_PART", 1, QuestionBankAggregationService::sumCounts);
             rejected.add(SOURCE_READING_CARD, asStr(cardRow.get("id")), "CARD", "UNRECOGNIZED_READING_PART");
             return List.of();
         }
@@ -1591,22 +1590,6 @@ public class QuestionBankAggregationService {
             case "part7" -> "PART_7";
             default -> null;
         };
-    }
-
-    private boolean isSyncedFromMockTestCard(String sourceType, String sourceId) {
-        if (SOURCE_READING_CARD.equals(sourceType)) {
-            List<Integer> originIds = jdbc.query(
-                    "SELECT origin_test_id FROM reading_exercise_cards WHERE id = ?",
-                    (rs, rowNum) -> (Integer) rs.getObject(1), sourceId);
-            return !originIds.isEmpty() && originIds.getFirst() != null;
-        }
-        if (SOURCE_LISTENING_DICTATION_CARD.equals(sourceType)) {
-            List<Integer> originIds = jdbc.query(
-                    "SELECT origin_test_id FROM listening_dictation_cards WHERE id = ?",
-                    (rs, rowNum) -> (Integer) rs.getObject(1), sourceId);
-            return !originIds.isEmpty() && originIds.getFirst() != null;
-        }
-        return false;
     }
 
     private String validateSourceQuestion(SourceQuestion sq) {
@@ -2053,7 +2036,7 @@ public class QuestionBankAggregationService {
             JsonNode node = objectMapper.readTree(String.valueOf(raw));
             Map<String, String> out = new LinkedHashMap<>();
             if (node.isObject()) {
-                node.fields().forEachRemaining(e -> out.put(e.getKey().toUpperCase(Locale.ROOT), e.getValue().asText("")));
+                node.properties().forEach(e -> out.put(e.getKey().toUpperCase(Locale.ROOT), e.getValue().asText("")));
             } else if (node.isArray()) {
                 List<String> letters = List.of("A", "B", "C", "D");
                 for (int i = 0; i < Math.min(4, node.size()); i++) {
@@ -2098,20 +2081,6 @@ public class QuestionBankAggregationService {
 
     private record SourceDescriptor(String sourceType, String sourceId, String title, Map<String, Object> row) {}
 
-    private void recordAudit(UUID adminId, String action, String targetId, String summary) {
-        log.info("QB_AGG_AUDIT adminId={} action={} targetId={} summary={}", adminId, action, targetId, summary);
-        if (auditLogService != null && adminId != null) {
-            try {
-                UUID entityUuid = targetId == null || targetId.isBlank()
-                        ? null
-                        : UUID.nameUUIDFromBytes(targetId.getBytes(StandardCharsets.UTF_8));
-                auditLogService.record(adminId, action, "QUESTION_BANK_AGGREGATION", entityUuid, summary, null);
-            } catch (Exception ex) {
-                log.error("Could not write audit_logs for {}", action, ex);
-            }
-        }
-    }
-
     private void recordAuditRequired(UUID adminId, String action, String targetId, String summary) {
         if (auditLogService == null || adminId == null) {
             throw new IllegalStateException("Required audit service or administrator identity is unavailable");
@@ -2119,5 +2088,9 @@ public class QuestionBankAggregationService {
         UUID entityUuid = targetId == null || targetId.isBlank() ? null
                 : UUID.nameUUIDFromBytes(targetId.getBytes(StandardCharsets.UTF_8));
         auditLogService.record(adminId, action, "QUESTION_BANK_AGGREGATION", entityUuid, summary, null);
+    }
+
+    private static Integer sumCounts(Integer left, Integer right) {
+        return Math.addExact(Objects.requireNonNull(left), Objects.requireNonNull(right));
     }
 }

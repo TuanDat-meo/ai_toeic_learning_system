@@ -2027,11 +2027,6 @@ public class GrammarService {
         }
     }
 
-    private String serializeJsonArray(JsonNode node) {
-        if (node == null || node.isNull() || node.isEmpty()) return "[]";
-        return node.toString();
-    }
-
     private String serializeImportedTextArray(JsonNode array, JsonNode textFallback) {
         if (array != null && array.isArray() && !array.isEmpty()) {
             return array.toString();

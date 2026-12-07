@@ -3,6 +3,7 @@ package com.toeic.ai.toeic_api.grammar;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import java.util.Objects;
 import java.util.UUID;
 
 import org.junit.jupiter.api.Test;
@@ -27,8 +28,10 @@ class GrammarOperationsServiceIntegrationTest {
 
         assertThat(report.id()).isPositive();
         assertThat(report.status()).isEqualTo("NEW");
-        assertThat(service.mineReports(reporter)).extracting(GrammarOperationsService.QuestionReport::id).contains(report.id());
-        assertThat(service.adminReports()).extracting(GrammarOperationsService.QuestionReport::id).contains(report.id());
+        assertThat(service.mineReports(reporter)).extracting(reportItem -> Objects.requireNonNull(reportItem).id())
+                .contains(report.id());
+        assertThat(service.adminReports()).extracting(reportItem -> Objects.requireNonNull(reportItem).id())
+                .contains(report.id());
         assertThatThrownBy(() -> service.createReport(reporter, request)).isInstanceOf(ResponseStatusException.class);
 
         var handled = service.handleReport(report.id(), reviewer, new GrammarOperationsService.UpdateReportRequest("IN_REVIEW"));
@@ -60,7 +63,8 @@ class GrammarOperationsServiceIntegrationTest {
         UUID user = createUser("learner");
         var passage = service.createPassage(user,
                 new GrammarOperationsService.PassageRequest("PART7", "A company notice.", "Thông báo công ty."));
-        assertThat(service.passages()).extracting(GrammarOperationsService.PassageView::id).contains(passage.id());
+        assertThat(service.passages()).extracting(passageItem -> Objects.requireNonNull(passageItem).id())
+                .contains(passage.id());
         assertThat(service.search(user, "  ")).containsEntry("topics", java.util.List.of());
         assertThat(service.pathSummary(user)).containsEntry("masteredCount", 0).containsEntry("inProgressCount", 0);
         assertThat(service.today(user)).containsEntry("newLearner", true);

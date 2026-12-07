@@ -29,7 +29,8 @@ class SubscriptionServiceIntegrationTest {
         assertThat(created.id()).isNotNull();
         assertThat(created.code()).isEqualTo(code);
         assertThat(created.status()).isEqualTo("DRAFT");
-        assertThat(service.listPlans()).extracting(SubscriptionPlan::id).contains(created.id());
+        assertThat(service.listPlans())
+                .extracting(plan -> java.util.Objects.requireNonNull(plan).id()).contains(created.id());
 
         var updated = service.update(created.id(), plan(code, "Coverage plan updated"));
         assertThat(updated.name()).isEqualTo("Coverage plan updated");

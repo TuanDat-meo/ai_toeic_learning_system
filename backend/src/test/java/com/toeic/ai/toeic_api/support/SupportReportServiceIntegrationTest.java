@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import java.util.Map;
+import java.util.Objects;
 import java.util.UUID;
 
 import org.junit.jupiter.api.Test;
@@ -29,8 +30,10 @@ class SupportReportServiceIntegrationTest {
 
         assertThat(created.ticketCode()).startsWith("TK-");
         assertThat(created.status()).isEqualTo("PENDING");
-        assertThat(service.listForUser(reporter)).extracting(SupportReport::id).contains(created.id());
-        assertThat(service.listForAdmin()).extracting(SupportReport::id).contains(created.id());
+        assertThat(service.listForUser(reporter)).extracting(report -> Objects.requireNonNull(report).id())
+                .contains(created.id());
+        assertThat(service.listForAdmin()).extracting(report -> Objects.requireNonNull(report).id())
+                .contains(created.id());
 
         Map<String, Object> correction = Map.of(
                 "questionText", "Corrected question", "correctAnswer", "B",
