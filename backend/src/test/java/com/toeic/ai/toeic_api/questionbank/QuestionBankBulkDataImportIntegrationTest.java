@@ -75,7 +75,9 @@ class QuestionBankBulkDataImportIntegrationTest {
 
     @DynamicPropertySource
     static void configureImportRoots(DynamicPropertyRegistry registry) {
-        String roots = String.join(";", sourceRoots().stream().map(Path::toString).toList());
+        String roots = Boolean.getBoolean("qb.bulk.import")
+                ? String.join(";", sourceRoots().stream().map(Path::toString).toList())
+                : "";
         registry.add("app.question-bank.import.media-roots", () -> roots);
     }
 
