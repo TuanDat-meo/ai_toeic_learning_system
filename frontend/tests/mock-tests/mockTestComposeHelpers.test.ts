@@ -5,6 +5,7 @@ import {
   countSelectedQuestionsByPart,
   isCustomStructure,
   moveItemInList,
+  sortComposeItemsByPart,
   STANDARD_TOEIC_STRUCTURE,
 } from "../../lib/mock-test-compose-helpers.ts";
 
@@ -51,4 +52,21 @@ test("canPublishComposedTest blocks when blockingErrors exist or customStructure
 test("moveItemInList reorders elements safely within bounds", () => {
   assert.deepEqual(moveItemInList(["a", "b", "c"], 0, 2), ["b", "c", "a"]);
   assert.deepEqual(moveItemInList(["a", "b", "c"], -1, 2), ["a", "b", "c"]);
+});
+
+test("sortComposeItemsByPart orders Part 1-7 and keeps split stimulus groups contiguous", () => {
+  const input = [
+    { id: "p7-a", part: "PART_7", stimulusId: "50" },
+    { id: "p5-1", part: "PART_5", stimulusId: null },
+    { id: "p1-1", part: "PART_1", stimulusId: null },
+    { id: "p3-a", part: "PART_3", stimulusId: "10" },
+    { id: "p7-b", part: "PART_7", stimulusId: "50" },
+    { id: "p3-2", part: "PART_3", stimulusId: "11" },
+    { id: "p3-b", part: "PART_3", stimulusId: "10" },
+  ];
+  const sorted = sortComposeItemsByPart(input);
+  assert.deepEqual(
+    sorted.map((item) => item.id),
+    ["p1-1", "p3-a", "p3-b", "p3-2", "p5-1", "p7-a", "p7-b"],
+  );
 });

@@ -8,7 +8,9 @@ export interface CandidateQuestionDto {
   passage: string | null;
   audioUrl: string | null;
   imageUrl: string | null;
+  options?: Array<{ id: string; text: string; isCorrect?: boolean }>;
   correctAnswer: string;
+  transcript?: string | null;
   difficulty: string | null;
   skill: string | null;
   origin: string | null;
@@ -138,6 +140,8 @@ export async function searchComposeCandidates(params: {
   linkedVocabularyId?: string;
   usage?: string;
   keyword?: string;
+  sourceId?: string;
+  importBatchId?: string;
   groupByStimulus?: boolean;
   page?: number;
   size?: number;
@@ -150,6 +154,8 @@ export async function searchComposeCandidates(params: {
   if (params.linkedVocabularyId) qs.set('linkedVocabularyId', params.linkedVocabularyId);
   if (params.usage) qs.set('usage', params.usage);
   if (params.keyword?.trim()) qs.set('keyword', params.keyword.trim());
+  if (params.sourceId?.trim()) qs.set('sourceId', params.sourceId.trim());
+  if (params.importBatchId?.trim()) qs.set('importBatchId', params.importBatchId.trim());
   qs.set('groupByStimulus', String(Boolean(params.groupByStimulus)));
   qs.set('page', String(params.page ?? 0));
   qs.set('size', String(params.size ?? 15));

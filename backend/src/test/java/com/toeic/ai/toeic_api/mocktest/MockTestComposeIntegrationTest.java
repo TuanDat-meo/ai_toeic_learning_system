@@ -414,4 +414,87 @@ class MockTestComposeIntegrationTest {
         }
         return out;
     }
+
+    @Test
+    void objectMapOptionsAndImportBatchFilterWorkEndToEndWithStudentFlow() throws Exception {
+        UUID batchId = UUID.randomUUID();
+        jdbc.update("""
+                INSERT INTO question_bank_import_batches (id, file_name, origin, dry_run, status, total_rows, created_count, duplicate_count, conflict_count, error_count)
+                VALUES (?, 'batch-compose-test.json', 'IMPORT_FILE', FALSE, 'COMMITTED', 1, 1, 0, 0, 0)
+                """, batchId);
+
+        Long qObjId = jdbc.queryForObject("""
+                INSERT INTO toeic_question_bank
+                    (external_code, part, question_text, options, correct_answer, status, approval_status, is_current, origin, import_batch_id)
+                VALUES (?, 'PART_5', 'Sample object options question',
+                        '{"A":"Option A","B":"Option B","C":"Option C","D":"Option D"}'::jsonb,
+                        'B', 'PUBLISHED', 'APPROVED', TRUE, 'IMPORT_FILE', ?)
+                RETURNING id
+                """, Long.class, "OBJ-" + UUID.randomUUID(), batchId);
+
+        Long qArrId = jdbc.queryForObject("""
+                INSERT INTO toeic_question_bank
+                    (external_code, part, question_text, options, correct_answer, status, approval_status, is_current, origin)
+                VALUES (?, 'PART_5', 'Sample array options question',
+                        '[{"id":"A","text":"Arr A"},{"id":"B","text":"Arr B"},{"id":"C","text":"Arr C"},{"id":"D","text":"Arr D"}]'::jsonb,
+                        'C', 'PUBLISHED', 'APPROVED', TRUE, 'MANUAL')
+                RETURNING id
+                """, Long.class, "ARR-" + UUID.randomUUID());
+
+        // Candidate search filtered by importBatchId must find qObjId and return parsed options
+        mockMvc.perform(get("/api/admin/mock-tests/compose/candidates?origin=IMPORT_FILE&importBatchId=" + batchId)
+                        .with(user(adminEmail).roles("ADMIN")))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.totalItems").value(1))
+                .andExpect(jsonPath("$.items[0].id").value(String.valueOf(qObjId)))
+                .andExpect(jsonPath("$.items[0].options.length()").value(4))
+                .andExpect(jsonPath("$.items[0].options[1].id").value("B"))
+                .andExpect(jsonPath("$.items[0].options[1].isCorrect").value(true));
+
+        // Create custom mini-test with both object & array option formats -> validate must pass with 0 blockingErrors
+        String draftBody = """
+                {
+                  "title": "Object Format Test %s",
+                  "volId": "vol1",
+                  "difficulty": "Trung bình",
+                  "durationMinutes": 15,
+                  "targetStructure": {"PART_1":0,"PART_2":0,"PART_3":0,"PART_4":0,"PART_5":2,"PART_6":0,"PART_7":0},
+                  "items": [{"questionId": %d}, {"questionId": %d}]
+                }
+                """.formatted(UUID.randomUUID().toString().substring(0, 6), qObjId, qArrId);
+
+        MvcResult createRes = mockMvc.perform(post("/api/admin/mock-tests/compose/draft").with(csrf())
+                        .with(user(adminEmail).roles("ADMIN"))
+                        .contentType(MediaType.APPLICATION_JSON).content(draftBody))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.validation.canPublish").value(true))
+                .andExpect(jsonPath("$.items[0].options.length()").value(4))
+                .andExpect(jsonPath("$.items[1].options.length()").value(4))
+                .andReturn();
+
+        int testId = objectMapper.readTree(createRes.getResponse().getContentAsString()).path("test").path("id").asInt();
+
+        mockMvc.perform(post("/api/admin/mock-tests/compose/" + testId + "/publish").with(csrf())
+                        .with(user(adminEmail).roles("ADMIN"))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"expectedVersion\":1,\"confirmCustomStructure\":true}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.test.status").value("PUBLISHED"));
+
+        // Student endpoint must load both object and array options as Map {A,B,C,D}
+        mockMvc.perform(get("/api/mock-tests/" + testId + "/questions")
+                        .with(user(studentEmail).roles("STUDENT")))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.length()").value(2))
+                .andExpect(jsonPath("$[0].options.B").value("Option B"))
+                .andExpect(jsonPath("$[1].options.C").value("Arr C"));
+
+        // Student submit must succeed even if student has not completed onboarding yet
+        mockMvc.perform(post("/api/mock-tests/submit").with(csrf())
+                        .with(user(studentEmail).roles("STUDENT"))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"testId\":" + testId + ",\"score\":10,\"listeningScore\":5,\"readingScore\":5,\"correctCount\":2,\"totalCount\":2,\"durationSeconds\":45}"))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.score").value(10));
+    }
 }

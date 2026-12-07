@@ -7,6 +7,7 @@ import { createQuestionBankQuestion } from "./api/questionBank.ts";
 
 export {
   assembleListeningFromQuestionBank,
+  convertQuestionItemToMockInput,
   filterQuestionBankItems,
   parseExplicitQuestionBankPart,
   type QuestionBankFilterCriteria,

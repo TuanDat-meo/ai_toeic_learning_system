@@ -1519,7 +1519,12 @@ export const MockTestExamModal: React.FC<MockTestExamModalProps> = ({
                               <div className="space-y-3">
                                 {q.audioUrl && (
                                   <AudioWaveformPlayer
-                                    audioUrl={q.audioUrl}
+                                    audioUrl={
+                                      normalizeMockMediaUrl(
+                                        q.audioUrl,
+                                        extractYearAndTestFromText(test.volId, test.title)
+                                      ) || q.audioUrl
+                                    }
                                     showSpeedControl={true}
                                     showReplayButton={true}
                                     title={`Audio ${qPart} • Câu ${q.questionNum || idx + 1}`}

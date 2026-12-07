@@ -27,6 +27,52 @@ export const STANDARD_TOEIC_STRUCTURE: Record<ToeicPartKey, number> = {
   PART_7: 54,
 };
 
+export const MINI_LISTENING_STRUCTURE: Record<ToeicPartKey, number> = {
+  PART_1: 6,
+  PART_2: 25,
+  PART_3: 39,
+  PART_4: 30,
+  PART_5: 0,
+  PART_6: 0,
+  PART_7: 0,
+};
+
+export const MINI_READING_STRUCTURE: Record<ToeicPartKey, number> = {
+  PART_1: 0,
+  PART_2: 0,
+  PART_3: 0,
+  PART_4: 0,
+  PART_5: 30,
+  PART_6: 16,
+  PART_7: 54,
+};
+
+export function sortComposeItemsByPart<T extends { part: string; stimulusId?: string | null }>(
+  items: readonly T[],
+): T[] {
+  const rank = (part: string): number => {
+    const key = part.toUpperCase().replace(' ', '_') as ToeicPartKey;
+    const idx = TOEIC_PART_ORDER.indexOf(key);
+    return idx === -1 ? TOEIC_PART_ORDER.length : idx;
+  };
+  const indexed = items.map((item, idx) => ({ item, idx }));
+  const stimFirstIdx = new Map<string, number>();
+  for (const entry of indexed) {
+    if (entry.item.stimulusId && !stimFirstIdx.has(entry.item.stimulusId)) {
+      stimFirstIdx.set(entry.item.stimulusId, entry.idx);
+    }
+  }
+  indexed.sort((a, b) => {
+    const rDiff = rank(a.item.part) - rank(b.item.part);
+    if (rDiff !== 0) return rDiff;
+    const sA = a.item.stimulusId ? (stimFirstIdx.get(a.item.stimulusId) ?? a.idx) : a.idx;
+    const sB = b.item.stimulusId ? (stimFirstIdx.get(b.item.stimulusId) ?? b.idx) : b.idx;
+    if (sA !== sB) return sA - sB;
+    return a.idx - b.idx;
+  });
+  return indexed.map((entry) => entry.item);
+}
+
 export function countSelectedQuestionsByPart(
   items: ReadonlyArray<{ part: string }>,
 ): Record<ToeicPartKey, number> {

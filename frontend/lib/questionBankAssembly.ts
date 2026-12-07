@@ -6,6 +6,7 @@ import {
   PART_NUMBER_RANGES,
   PART_TARGET_COUNTS,
   displayPartLabel,
+  resolveCanonicalPart,
   type MockImportPartKey,
 } from "./mockTestImportParser.ts";
 import type { MockTestImportQuestionInput } from "./api/mockTests.ts";
@@ -17,6 +18,9 @@ import {
 } from "./mockTestAssembly.ts";
 
 export interface QuestionBankFilterCriteria {
+  part?: MockImportPartKey | "ALL";
+  origin?: string | "ALL";
+  sourceId?: string;
   difficultyBand?: QuestionDifficulty | "ALL";
   status?: "ALL" | "PUBLISHED" | "DRAFT";
   approvalStatus?: "ALL" | "APPROVED" | "DRAFT";
@@ -59,6 +63,13 @@ export function filterQuestionBankItems(
   criteria?: QuestionBankFilterCriteria
 ): { filteredItems: QuestionItem[]; stats: QuestionBankStats } {
   const kw = String(criteria?.keyword || "").trim().toLowerCase();
+  const partFilter =
+    criteria?.part && criteria.part !== "ALL" ? criteria.part : null;
+  const originFilter =
+    criteria?.origin && criteria.origin !== "ALL"
+      ? criteria.origin.toUpperCase()
+      : null;
+  const sourceIdFilter = criteria?.sourceId?.trim() || null;
   const band =
     criteria?.difficultyBand && criteria.difficultyBand !== "ALL"
       ? criteria.difficultyBand
@@ -71,6 +82,9 @@ export function filterQuestionBankItems(
       : null;
 
   const filteredItems = items.filter((q) => {
+    if (partFilter && parseExplicitQuestionBankPart(q.part) !== partFilter) return false;
+    if (originFilter && (q.origin || "").toUpperCase() !== originFilter) return false;
+    if (sourceIdFilter && (q.sourceId || "") !== sourceIdFilter) return false;
     if (band && q.difficulty !== band) return false;
     if (st && q.status !== st) return false;
     if (ap && (q.approvalStatus || "DRAFT").toUpperCase() !== ap) return false;
@@ -78,7 +92,8 @@ export function filterQuestionBankItems(
       const hit =
         (q.questionText || "").toLowerCase().includes(kw) ||
         (q.code || "").toLowerCase().includes(kw) ||
-        (q.passage || "").toLowerCase().includes(kw);
+        (q.passage || "").toLowerCase().includes(kw) ||
+        (q.transcript || "").toLowerCase().includes(kw);
       if (!hit) return false;
     }
     return true;
@@ -112,6 +127,43 @@ export function filterQuestionBankItems(
   });
 
   return { filteredItems, stats };
+}
+
+/**
+ * Chuyển đổi một QuestionItem từ Ngân hàng câu hỏi thành MockTestImportQuestionInput để nạp vào đề 7 Part.
+ */
+export function convertQuestionItemToMockInput(
+  q: QuestionItem,
+  questionNum: number
+): MockTestImportQuestionInput {
+  const opts: Record<string, string> = { A: "", B: "", C: "", D: "" };
+  (q.options || []).forEach((opt) => {
+    const k = String(opt.id || "").trim().toUpperCase();
+    if (k === "A" || k === "B" || k === "C" || k === "D") {
+      opts[k] = opt.text || "";
+    }
+  });
+  const resolvedPart =
+    parseExplicitQuestionBankPart(q.part) ||
+    resolveCanonicalPart(q.part, questionNum);
+
+  return {
+    questionNum,
+    part: resolvedPart,
+    questionText: q.questionText || q.transcript || `Question ${questionNum}`,
+    passage: q.passage || null,
+    bilingualPassage: q.bilingualPassage || null,
+    audioUrl: q.audioUrl || null,
+    imageUrl: q.imageUrl || null,
+    options: opts,
+    optionTranslations: q.optionTranslations || null,
+    correctAnswer: (q.correctAnswer || "A").trim().toUpperCase(),
+    explanation: q.explanation || "",
+    transcript: q.transcript || null,
+    translation: q.translation || q.questionTranslation || null,
+    trapNote: q.trapNote || null,
+    vocabList: (q.vocabList as unknown as Record<string, unknown>[]) || [],
+  };
 }
 
 /**
@@ -213,28 +265,9 @@ export function assembleListeningFromQuestionBank(
       if (fp !== "||") seen.add(fp);
 
       const qNum = startNum + collected.length;
-      const opts: Record<string, string> = { A: "", B: "", C: "", D: "" };
-      (q.options || []).forEach((opt) => {
-        const k = String(opt.id || "").trim().toUpperCase();
-        if (k === "A" || k === "B" || k === "C" || k === "D") {
-          opts[k] = opt.text || "";
-        }
-      });
-
       collected.push({
-        questionNum: qNum,
+        ...convertQuestionItemToMockInput(q, qNum),
         part: key,
-        questionText: q.questionText || q.transcript || `Question ${qNum}`,
-        audioUrl: q.audioUrl || null,
-        imageUrl: q.imageUrl || null,
-        options: opts,
-        optionTranslations: q.optionTranslations || null,
-        correctAnswer: (q.correctAnswer || "A").trim().toUpperCase(),
-        explanation: q.explanation || "",
-        transcript: q.transcript || null,
-        translation: q.translation || q.questionTranslation || null,
-        trapNote: q.trapNote || null,
-        vocabList: (q.vocabList as unknown as Record<string, unknown>[]) || [],
       });
     }
 

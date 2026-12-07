@@ -77,4 +77,7 @@ export interface QuestionItem {
   locked?: boolean;
   lockReason?: string | null;
   version?: number;
+  origin?: string | null;
+  sourceType?: string | null;
+  sourceId?: string | null;
 }

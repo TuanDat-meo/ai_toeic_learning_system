@@ -37,6 +37,7 @@ export interface MockTestDetailModalProps {
   onClose: () => void;
   onOpenAudit: (test: TestItem) => void;
   onEditTest?: (test: TestItem) => void;
+  onOpenReplaceSevenParts?: (test: TestItem) => void;
 }
 
 type DetailTab = "overview" | "questions" | "vocab";
@@ -58,6 +59,7 @@ export const MockTestDetailModal: React.FC<MockTestDetailModalProps> = ({
   onClose,
   onOpenAudit,
   onEditTest,
+  onOpenReplaceSevenParts,
 }) => {
   const [activeTab, setActiveTab] = useState<DetailTab>("overview");
   const [selectedPartFilter, setSelectedPartFilter] = useState<string>("ALL");
@@ -427,12 +429,20 @@ export const MockTestDetailModal: React.FC<MockTestDetailModalProps> = ({
                                     : "Đoạn văn"}
                                 </span>
                               </p>
-                              {["Part 1", "Part 2", "Part 3", "Part 4"].includes(qPart) && onEditTest && (
+                              {["Part 1", "Part 2", "Part 3", "Part 4"].includes(qPart) &&
+                                (onOpenReplaceSevenParts || onEditTest) && (
                                 <button
                                   type="button"
-                                  onClick={() => onEditTest(test)}
+                                  onClick={() => {
+                                    onClose();
+                                    if (onOpenReplaceSevenParts && test.creationSource !== "QUESTION_BANK") {
+                                      onOpenReplaceSevenParts(test);
+                                    } else if (onEditTest) {
+                                      onEditTest(test);
+                                    }
+                                  }}
                                   className="px-2 py-1 rounded-lg bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 text-indigo-700 text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer"
-                                  title="Mở trình sửa đề để cho AI Whisper nghe lại MP3 gốc và đồng bộ Transcript + A/B/C/D"
+                                  title="Mở trình sửa đề 7 Part để cho AI Whisper nghe lại MP3 gốc và đồng bộ Transcript + A/B/C/D"
                                 >
                                   <Sparkles className="w-3 h-3" />
                                   <span>Nghe lại MP3 &amp; Đồng bộ AI</span>

@@ -89,6 +89,14 @@ function MockTestTableRow({
               <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full border ${diffBadge.classes}`}>
                 {diffBadge.label}
               </span>
+              {(test.totalQuestions ?? 0) === 0 && (
+                <span
+                  className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-amber-50 text-amber-800 border border-amber-200"
+                  title="Đề thi chưa có câu hỏi — chưa thể xuất bản cho học viên"
+                >
+                  Chưa có câu hỏi
+                </span>
+              )}
               <span className="text-[10px] text-slate-400">
                 {test.totalQuestions ?? 0} câu · {test.durationMinutes ?? 0} phút
               </span>
@@ -166,10 +174,17 @@ function MockTestTableRow({
             <button
               type="button"
               onClick={() => onOpenCompose(test)}
-              className="p-1.5 sm:p-2 rounded-xl border border-indigo-200 bg-indigo-50/70 hover:bg-indigo-100 text-indigo-700 transition cursor-pointer"
+              className={`rounded-xl border border-indigo-200 bg-indigo-50/70 hover:bg-indigo-100 text-indigo-700 transition cursor-pointer flex items-center gap-1 whitespace-nowrap ${
+                test.creationSource === "QUESTION_BANK" && (test.totalQuestions ?? 0) === 0
+                  ? "px-2.5 py-1.5 text-xs font-bold"
+                  : "p-1.5 sm:p-2"
+              }`}
               title="Soạn / xem cấu trúc từ Ngân hàng câu hỏi"
             >
-              <CheckCircle2 className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
+              <CheckCircle2 className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" />
+              {test.creationSource === "QUESTION_BANK" && (test.totalQuestions ?? 0) === 0 && (
+                <span>Chọn câu từ NH</span>
+              )}
             </button>
           )}
           <button
@@ -264,8 +279,12 @@ function MockTestGridItem({
         <div className="p-3 bg-slate-50/90 rounded-2xl border border-slate-200/80 space-y-1.5 text-xs">
           <div className="flex justify-between items-center gap-2 text-slate-600">
             <span className="font-medium">Tổng số câu hỏi:</span>
-            <strong className="text-blue-700 font-mono font-bold whitespace-nowrap">
-              {test.totalQuestions ?? 0} câu
+            <strong
+              className={`font-mono font-bold whitespace-nowrap ${
+                (test.totalQuestions ?? 0) === 0 ? "text-amber-700" : "text-blue-700"
+              }`}
+            >
+              {(test.totalQuestions ?? 0) === 0 ? "0 câu (Chưa có câu hỏi)" : `${test.totalQuestions} câu`}
             </strong>
           </div>
           <div className="flex justify-between items-center gap-2 text-slate-600">
@@ -342,10 +361,17 @@ function MockTestGridItem({
             <button
               type="button"
               onClick={() => onOpenCompose(test)}
-              className="p-1.5 sm:p-2 rounded-xl border border-indigo-200 bg-indigo-50/70 hover:bg-indigo-100 text-indigo-700 transition cursor-pointer"
+              className={`rounded-xl border border-indigo-200 bg-indigo-50/70 hover:bg-indigo-100 text-indigo-700 transition cursor-pointer flex items-center gap-1 whitespace-nowrap ${
+                test.creationSource === "QUESTION_BANK" && (test.totalQuestions ?? 0) === 0
+                  ? "px-2.5 py-1.5 text-xs font-bold"
+                  : "p-1.5 sm:p-2"
+              }`}
               title="Soạn / xem cấu trúc từ Ngân hàng câu hỏi"
             >
-              <CheckCircle2 className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
+              <CheckCircle2 className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" />
+              {test.creationSource === "QUESTION_BANK" && (test.totalQuestions ?? 0) === 0 && (
+                <span>Chọn câu từ NH</span>
+              )}
             </button>
           )}
           <button

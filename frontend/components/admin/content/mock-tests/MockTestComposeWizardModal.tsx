@@ -2,8 +2,10 @@
 
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import {
+  ArrowDownUp,
   CheckCheck,
   Database,
+  FileText,
   Headphones,
   Image as ImageIcon,
   AlertTriangle,
@@ -24,11 +26,20 @@ import {
   X,
 } from "lucide-react";
 import { QUESTION_DIFFICULTY_BANDS } from "@/app/admin/content/questions/types";
+import { QuestionBankDetailDrawer } from "@/components/admin/content/questions/QuestionBankDetailDrawer";
 import { QuestionBankImportWorkflowPanel } from "@/components/admin/content/questions/QuestionBankImportWorkflowPanel";
+import {
+  QuestionEditModal,
+  type QuestionEditFormPayload,
+} from "@/components/admin/content/questions/QuestionEditModal";
+import { createQuestionBankQuestion } from "@/lib/api/questionBank";
 import {
   bulkApproveQuestions,
   getQuestionBankSummaryV2,
   listFilteredQuestionIdsV2,
+  listQuestionBankImportBatches,
+  type QuestionBankImportBatchDto,
+  type QuestionBankImportReportDto,
   type QuestionBankSummaryDto,
 } from "@/lib/api/question-bank-admin";
 import {
@@ -38,6 +49,7 @@ import {
   getComposedTestDetail,
   publishComposedTest,
   searchComposeCandidates,
+  unpublishComposedTest,
   updateComposedDraft,
   upgradeComposedQuestionVersion,
   validateComposedTest,
@@ -49,11 +61,15 @@ import {
 } from "@/lib/api/mock-test-compose";
 import type { MockTestCollectionItem } from "@/lib/api/mockTests";
 import { normalizeAdminApiError } from "@/lib/api/vocabulary-admin";
+import { extractYearAndTestFromText, normalizeMockMediaUrl } from "@/lib/mockTestImportParser";
 import {
   canPublishComposedTest,
   countSelectedQuestionsByPart,
   isCustomStructure,
+  MINI_LISTENING_STRUCTURE,
+  MINI_READING_STRUCTURE,
   moveItemInList,
+  sortComposeItemsByPart,
   STANDARD_TOEIC_STRUCTURE,
   TOEIC_PART_ORDER,
   type ToeicPartKey,
@@ -70,7 +86,9 @@ interface SelectedComposeItem {
   sourceStatus: string | null;
   hasNewerVersion?: boolean;
   latestVersion?: number | null;
-  options?: Array<{ id: string; text: string }>;
+  options?: Array<{ id: string; text: string; isCorrect?: boolean }>;
+  correctAnswer?: string;
+  transcript?: string | null;
 }
 
 interface MockTestComposeWizardModalProps {
@@ -122,6 +140,7 @@ export const MockTestComposeWizardModal: React.FC<MockTestComposeWizardModalProp
   const [candOrigin, setCandOrigin] = useState<string>("ALL");
   const [candUsage, setCandUsage] = useState<string>("");
   const [candKeyword, setCandKeyword] = useState<string>("");
+  const [candImportBatchId, setCandImportBatchId] = useState<string>("");
   const [groupByStimulus, setGroupByStimulus] = useState<boolean>(false);
   const [candPage, setCandPage] = useState<number>(0);
   const [candTotalPages, setCandTotalPages] = useState<number>(1);
@@ -129,10 +148,26 @@ export const MockTestComposeWizardModal: React.FC<MockTestComposeWizardModalProp
   const [candGroups, setCandGroups] = useState<CandidateGroupDto[]>([]);
   const [candLoading, setCandLoading] = useState<boolean>(false);
   const [bankSummary, setBankSummary] = useState<QuestionBankSummaryDto | null>(null);
+  const [importBatches, setImportBatches] = useState<QuestionBankImportBatchDto[]>([]);
+  const [recentCommittedBatch, setRecentCommittedBatch] = useState<{
+    batchId: string;
+    importedCount: number;
+  } | null>(null);
   const [showBankImportPanel, setShowBankImportPanel] = useState<boolean>(false);
   const [bankImportTick, setBankImportTick] = useState<number>(0);
   const [approvingDrafts, setApprovingDrafts] = useState<boolean>(false);
   const [wizardNotice, setWizardNotice] = useState<string | null>(null);
+
+  // Selected list filter & Question Bank Detail / Create integration
+  const [selectedPartFilter, setSelectedPartFilter] = useState<string>("ALL");
+  const [drawerQuestionId, setDrawerQuestionId] = useState<string | null>(null);
+  const [createModalOpen, setCreateModalOpen] = useState<boolean>(false);
+  const [creatingQuestion, setCreatingQuestion] = useState<boolean>(false);
+
+  // Student Preview (Step 4) state
+  const [previewPartFilter, setPreviewPartFilter] = useState<string>("ALL");
+  const [previewAnswers, setPreviewAnswers] = useState<Record<string, string>>({});
+  const [previewShowKeys, setPreviewShowKeys] = useState<boolean>(false);
 
   // Auto-suggest preview
   const [suggestPreview, setSuggestPreview] = useState<AutoSuggestResponseDto | null>(null);
@@ -167,6 +202,7 @@ export const MockTestComposeWizardModal: React.FC<MockTestComposeWizardModalProp
         hasNewerVersion: it.hasNewerVersion,
         latestVersion: it.latestVersion,
         options: it.options,
+        correctAnswer: it.correctAnswer,
       })),
     );
     setValidation(detail.validation);
@@ -175,8 +211,12 @@ export const MockTestComposeWizardModal: React.FC<MockTestComposeWizardModalProp
 
   const loadBankSummary = useCallback(async () => {
     try {
-      const sum = await getQuestionBankSummaryV2();
+      const [sum, batches] = await Promise.all([
+        getQuestionBankSummaryV2(),
+        listQuestionBankImportBatches().catch(() => []),
+      ]);
       setBankSummary(sum);
+      setImportBatches(batches.filter((b) => b.status === "COMMITTED"));
     } catch {
       // Non-blocking: older sessions or restricted permissions still search candidates
     }
@@ -189,6 +229,12 @@ export const MockTestComposeWizardModal: React.FC<MockTestComposeWizardModalProp
     setSuggestPreview(null);
     setConfirmCustomStructure(false);
     setShowBankImportPanel(false);
+    setRecentCommittedBatch(null);
+    setCandImportBatchId("");
+    setSelectedPartFilter("ALL");
+    setPreviewPartFilter("ALL");
+    setPreviewAnswers({});
+    setPreviewShowKeys(false);
     void loadBankSummary();
     if (initialTestId) {
       setLoadingTest(true);
@@ -215,7 +261,7 @@ export const MockTestComposeWizardModal: React.FC<MockTestComposeWizardModalProp
       setDirty(false);
       setStep(1);
     }
-  }, [isOpen, initialTestId, collections, hydrateFromDetail]);
+  }, [isOpen, initialTestId, collections, hydrateFromDetail, loadBankSummary]);
 
   const loadCandidates = useCallback(async () => {
     try {
@@ -227,6 +273,7 @@ export const MockTestComposeWizardModal: React.FC<MockTestComposeWizardModalProp
         origin: candOrigin,
         usage: candUsage,
         keyword: candKeyword,
+        importBatchId: candImportBatchId || undefined,
         groupByStimulus,
         page: candPage,
         size: 12,
@@ -239,7 +286,7 @@ export const MockTestComposeWizardModal: React.FC<MockTestComposeWizardModalProp
     } finally {
       setCandLoading(false);
     }
-  }, [candPart, candDifficulty, candSkill, candOrigin, candUsage, candKeyword, groupByStimulus, candPage]);
+  }, [candPart, candDifficulty, candSkill, candOrigin, candUsage, candKeyword, candImportBatchId, groupByStimulus, candPage]);
 
   useEffect(() => {
     if (isOpen && step === 2) {
@@ -265,8 +312,74 @@ export const MockTestComposeWizardModal: React.FC<MockTestComposeWizardModalProp
     () => TOEIC_PART_ORDER.reduce((sum, p) => sum + (targetStructure[p] || 0), 0),
     [targetStructure],
   );
+  const mediaCtx = useMemo(() => extractYearAndTestFromText(volId, title), [volId, title]);
+  const visibleSelectedEntries = useMemo(
+    () =>
+      selectedItems
+        .map((item, globalIndex) => ({ item, globalIndex }))
+        .filter(
+          ({ item }) =>
+            selectedPartFilter === "ALL" ||
+            item.part.toUpperCase().replace(" ", "_") === selectedPartFilter,
+        ),
+    [selectedItems, selectedPartFilter],
+  );
+  const previewGroups = useMemo(() => {
+    const filtered = selectedItems.filter(
+      (item) =>
+        previewPartFilter === "ALL" ||
+        item.part.toUpperCase().replace(" ", "_") === previewPartFilter,
+    );
+    const groups: Array<{
+      key: string;
+      stimulusId: string | null;
+      part: string;
+      passage: string | null;
+      audioUrl: string | null;
+      imageUrl: string | null;
+      items: Array<SelectedComposeItem & { displayNumber: number }>;
+    }> = [];
+    const globalNumById = new Map<string, number>();
+    selectedItems.forEach((item, idx) => globalNumById.set(item.questionId, idx + 1));
+
+    for (const item of filtered) {
+      const num = globalNumById.get(item.questionId) ?? 1;
+      const last = groups[groups.length - 1];
+      if (item.stimulusId && last && last.stimulusId === item.stimulusId) {
+        last.items.push({ ...item, displayNumber: num });
+        if (!last.passage && item.passage) last.passage = item.passage;
+        if (!last.audioUrl && item.audioUrl) last.audioUrl = item.audioUrl;
+        if (!last.imageUrl && item.imageUrl) last.imageUrl = item.imageUrl;
+      } else {
+        groups.push({
+          key: item.stimulusId ? `stim-${item.stimulusId}-${num}` : `q-${item.questionId}`,
+          stimulusId: item.stimulusId,
+          part: item.part,
+          passage: item.passage,
+          audioUrl: item.audioUrl,
+          imageUrl: item.imageUrl,
+          items: [{ ...item, displayNumber: num }],
+        });
+      }
+    }
+    return groups;
+  }, [selectedItems, previewPartFilter]);
 
   if (!isOpen) return null;
+
+  const toSelectedComposeItem = (q: CandidateQuestionDto): SelectedComposeItem => ({
+    questionId: q.id,
+    part: q.part,
+    questionText: q.questionText,
+    passage: q.passage,
+    audioUrl: q.audioUrl,
+    imageUrl: q.imageUrl,
+    stimulusId: q.stimulusId,
+    sourceStatus: q.sourceStatus,
+    options: q.options,
+    correctAnswer: q.correctAnswer,
+    transcript: q.transcript ?? null,
+  });
 
   const handleRequestClose = () => {
     if (dirty && !window.confirm("Bạn có thay đổi chưa lưu. Bạn chắc chắn muốn thoát?")) {
@@ -275,21 +388,26 @@ export const MockTestComposeWizardModal: React.FC<MockTestComposeWizardModalProp
     onClose();
   };
 
+  const handleStepNavigation = (targetStep: WizardStep) => {
+    if (targetStep === 1) {
+      setStep(1);
+      return;
+    }
+    if (step === 1 && !title.trim()) {
+      setError("Vui lòng nhập tên đề thi trước khi chuyển sang bước tiếp theo.");
+      return;
+    }
+    if (targetStep === 3) {
+      void handleValidateStep();
+      return;
+    }
+    setError(null);
+    setStep(targetStep);
+  };
+
   const addQuestion = (q: CandidateQuestionDto) => {
     if (lockedForEditing || selectedIdSet.has(q.id)) return;
-    setSelectedItems((prev) => [
-      ...prev,
-      {
-        questionId: q.id,
-        part: q.part,
-        questionText: q.questionText,
-        passage: q.passage,
-        audioUrl: q.audioUrl,
-        imageUrl: q.imageUrl,
-        stimulusId: q.stimulusId,
-        sourceStatus: q.sourceStatus,
-      },
-    ]);
+    setSelectedItems((prev) => [...prev, toSelectedComposeItem(q)]);
     setDirty(true);
   };
 
@@ -297,19 +415,45 @@ export const MockTestComposeWizardModal: React.FC<MockTestComposeWizardModalProp
     if (lockedForEditing) return;
     const toAdd = g.questions.filter((q) => !selectedIdSet.has(q.id));
     if (toAdd.length === 0) return;
-    setSelectedItems((prev) => [
-      ...prev,
-      ...toAdd.map((q) => ({
-        questionId: q.id,
-        part: q.part,
-        questionText: q.questionText,
-        passage: q.passage,
-        audioUrl: q.audioUrl,
-        imageUrl: q.imageUrl,
-        stimulusId: q.stimulusId,
-        sourceStatus: q.sourceStatus,
-      })),
-    ]);
+    setSelectedItems((prev) => [...prev, ...toAdd.map(toSelectedComposeItem)]);
+    setDirty(true);
+  };
+
+  const handleAddVisiblePage = () => {
+    if (lockedForEditing) return;
+    const incoming: CandidateQuestionDto[] = [];
+    if (groupByStimulus) {
+      for (const g of candGroups) {
+        for (const q of g.questions) {
+          if (!selectedIdSet.has(q.id)) incoming.push(q);
+        }
+      }
+    } else {
+      for (const q of candItems) {
+        if (!selectedIdSet.has(q.id)) incoming.push(q);
+      }
+    }
+    if (incoming.length === 0) {
+      setWizardNotice("Tất cả câu ở trang hiện tại đã có trong danh sách đề.");
+      return;
+    }
+    setSelectedItems((prev) => sortComposeItemsByPart([...prev, ...incoming.map(toSelectedComposeItem)]));
+    setDirty(true);
+    setWizardNotice(`Đã thêm ${incoming.length} câu từ trang hiện tại và sắp xếp theo chuẩn Part 1 → 7.`);
+  };
+
+  const handleSortSelectedByPart = () => {
+    if (lockedForEditing || selectedItems.length === 0) return;
+    setSelectedItems((prev) => sortComposeItemsByPart(prev));
+    setDirty(true);
+    setWizardNotice("Đã sắp xếp danh sách câu hỏi chuẩn Part 1 → Part 7 (giữ liền nhóm stimulus).");
+  };
+
+  const handleRemoveSelectedPart = () => {
+    if (lockedForEditing || selectedPartFilter === "ALL") return;
+    setSelectedItems((prev) =>
+      prev.filter((item) => item.part.toUpperCase().replace(" ", "_") !== selectedPartFilter),
+    );
     setDirty(true);
   };
 
@@ -323,7 +467,9 @@ export const MockTestComposeWizardModal: React.FC<MockTestComposeWizardModalProp
     setDirty(true);
   };
 
-  const handleSaveDraft = async (): Promise<ComposedTestDetailDto | null> => {
+  const handleSaveDraft = async (
+    overrideItems?: SelectedComposeItem[],
+  ): Promise<ComposedTestDetailDto | null> => {
     if (!title.trim()) {
       setError("Vui lòng nhập tên đề thi trước khi lưu.");
       return null;
@@ -331,7 +477,8 @@ export const MockTestComposeWizardModal: React.FC<MockTestComposeWizardModalProp
     try {
       setBusy(true);
       setError(null);
-      const entries = selectedItems.map((it) => ({ questionId: Number(it.questionId) }));
+      const sourceItems = overrideItems ?? selectedItems;
+      const entries = sourceItems.map((it) => ({ questionId: Number(it.questionId) }));
       const saved = testId
         ? await updateComposedDraft(testId, {
             title: title.trim(),
@@ -363,10 +510,10 @@ export const MockTestComposeWizardModal: React.FC<MockTestComposeWizardModalProp
     }
   };
 
-  const handleValidateStep = async () => {
+  const handleValidateStep = async (overrideItems?: SelectedComposeItem[]) => {
     let activeId = testId;
-    if (!activeId || dirty) {
-      const saved = await handleSaveDraft();
+    if (!activeId || dirty || overrideItems) {
+      const saved = await handleSaveDraft(overrideItems);
       if (!saved) return;
       activeId = saved.test.id;
     }
@@ -391,7 +538,23 @@ export const MockTestComposeWizardModal: React.FC<MockTestComposeWizardModalProp
       setError(null);
       const published = await publishComposedTest(testId, expectedVersion, confirmCustomStructure);
       hydrateFromDetail(published);
-      onSaved("Đã xuất bản đề thi thành công!");
+      onSaved("Đã xuất bản đề thi thành công! Học viên có thể làm bài ngay.");
+    } catch (err) {
+      setError(normalizeAdminApiError(err).message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleUnpublish = async () => {
+    if (!testId || status !== "PUBLISHED") return;
+    if (!window.confirm("Đưa đề thi về bản nháp (DRAFT)? Học viên sẽ tạm ẩn đề này.")) return;
+    try {
+      setBusy(true);
+      setError(null);
+      const updated = await unpublishComposedTest(testId, expectedVersion);
+      hydrateFromDetail(updated);
+      onSaved("Đã đưa đề thi về trạng thái Bản nháp (DRAFT).");
     } catch (err) {
       setError(normalizeAdminApiError(err).message);
     } finally {
@@ -429,26 +592,176 @@ export const MockTestComposeWizardModal: React.FC<MockTestComposeWizardModalProp
     }
   };
 
-  const handleQuickApprovePendingDrafts = async () => {
+  const handleUpgradeAllOutdated = async () => {
+    if (!testId || lockedForEditing) return;
+    const outdatedIds = selectedItems.filter((i) => i.hasNewerVersion).map((i) => i.questionId);
+    if (outdatedIds.length === 0) return;
+    try {
+      setBusy(true);
+      let currentDetail: ComposedTestDetailDto | null = null;
+      let curVersion = expectedVersion;
+      for (const qId of outdatedIds) {
+        currentDetail = await upgradeComposedQuestionVersion(testId, qId, curVersion);
+        curVersion = currentDetail.test.version;
+      }
+      if (currentDetail) {
+        hydrateFromDetail(currentDetail);
+        onSaved(`Đã nâng cấp ${outdatedIds.length} câu lên phiên bản Ngân hàng mới nhất.`);
+      }
+    } catch (err) {
+      setError(normalizeAdminApiError(err).message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleQuickApprovePendingDrafts = async (batchId?: string) => {
     if (approvingDrafts || lockedForEditing) return;
     setApprovingDrafts(true);
     setError(null);
     try {
-      const matched = await listFilteredQuestionIdsV2({ approvalStatus: "DRAFT" });
+      const matched = await listFilteredQuestionIdsV2({
+        approvalStatus: "DRAFT",
+        ...(batchId ? { sourceId: `IMPORT-${batchId}` } : {}),
+      });
       if (matched.ids.length === 0) {
-        setWizardNotice("Không còn câu hỏi Nháp (DRAFT) nào cần duyệt trong Ngân hàng.");
+        setWizardNotice(
+          batchId
+            ? "Lô import này không còn câu DRAFT nào cần duyệt."
+            : "Không còn câu hỏi Nháp (DRAFT) nào cần duyệt trong Ngân hàng.",
+        );
         await loadBankSummary();
         return;
       }
       const res = await bulkApproveQuestions(matched.ids);
       setWizardNotice(
-        `Đã duyệt nhanh ${res.successCount}/${matched.ids.length} câu hỏi Ngân hàng sang APPROVED để ghép đề ngay!`
+        `Đã duyệt nhanh ${res.successCount}/${matched.ids.length} câu hỏi sang APPROVED để ghép đề ngay!`,
       );
       await Promise.all([loadBankSummary(), loadCandidates()]);
     } catch (err) {
       setError(normalizeAdminApiError(err).message);
     } finally {
       setApprovingDrafts(false);
+    }
+  };
+
+  const handlePullBatchIntoTest = async (batchId: string) => {
+    if (lockedForEditing || approvingDrafts) return;
+    setApprovingDrafts(true);
+    setError(null);
+    try {
+      const draftIds = await listFilteredQuestionIdsV2({
+        approvalStatus: "DRAFT",
+        sourceId: `IMPORT-${batchId}`,
+      });
+      if (draftIds.ids.length > 0) {
+        await bulkApproveQuestions(draftIds.ids);
+      }
+
+      const collected: CandidateQuestionDto[] = [];
+      let pageIdx = 0;
+      let totalP = 1;
+      do {
+        const res = await searchComposeCandidates({
+          part: "ALL",
+          importBatchId: batchId,
+          groupByStimulus: false,
+          page: pageIdx,
+          size: 100,
+        });
+        collected.push(...res.items);
+        totalP = res.totalPages;
+        pageIdx += 1;
+      } while (pageIdx < totalP && pageIdx < 10);
+
+      const newItems = collected.filter((q) => !selectedIdSet.has(q.id));
+      if (newItems.length > 0) {
+        setSelectedItems((prev) =>
+          sortComposeItemsByPart([...prev, ...newItems.map(toSelectedComposeItem)]),
+        );
+        setDirty(true);
+      }
+      setCandOrigin("IMPORT_FILE");
+      setCandImportBatchId(batchId);
+      setCandPage(0);
+      setWizardNotice(
+        `Đã duyệt & nạp ${newItems.length} câu từ lô import vào đề (tổng ${collected.length} câu hợp lệ trong lô).`,
+      );
+      await Promise.all([loadBankSummary(), loadCandidates()]);
+    } catch (err) {
+      setError(normalizeAdminApiError(err).message);
+    } finally {
+      setApprovingDrafts(false);
+    }
+  };
+
+  const handleCreateBankQuestion = async (formData: QuestionEditFormPayload) => {
+    setCreatingQuestion(true);
+    setError(null);
+    try {
+      const options = [
+        { id: "A", text: formData.optA, isCorrect: formData.correctAnswer === "A" },
+        { id: "B", text: formData.optB, isCorrect: formData.correctAnswer === "B" },
+        { id: "C", text: formData.optC, isCorrect: formData.correctAnswer === "C" },
+        ...(formData.part === "Part 2" && !formData.optD.trim()
+          ? []
+          : [{ id: "D", text: formData.optD, isCorrect: formData.correctAnswer === "D" }]),
+      ];
+      const created = await createQuestionBankQuestion({
+        part: formData.part,
+        skill: formData.skill,
+        difficulty: formData.difficulty,
+        questionText: formData.questionText,
+        passage: formData.passage || undefined,
+        bilingualPassage: formData.bilingualPassage || undefined,
+        imageUrl: formData.imageUrl || undefined,
+        audioUrl: formData.audioUrl || undefined,
+        transcript: formData.transcript || undefined,
+        options,
+        correctAnswer: formData.correctAnswer,
+        explanation: formData.explanation,
+        translation: formData.translation || undefined,
+        questionTranslation: formData.questionTranslation || undefined,
+        trapNote: formData.trapNote || undefined,
+        optionTranslations: formData.optionTranslations,
+        tags: formData.tags,
+        status: formData.status,
+      });
+
+      const approveRes = await bulkApproveQuestions([created.id]);
+      if (approveRes.successCount > 0) {
+        const normalizedPart = created.part.toUpperCase().replace(" ", "_");
+        setSelectedItems((prev) =>
+          sortComposeItemsByPart([
+            ...prev,
+            {
+              questionId: created.id,
+              part: normalizedPart,
+              questionText: created.questionText,
+              passage: created.passage ?? null,
+              audioUrl: created.audioUrl ?? null,
+              imageUrl: created.imageUrl ?? null,
+              stimulusId: created.stimulusId ?? null,
+              sourceStatus: "ACTIVE",
+              options: created.options,
+              correctAnswer: created.correctAnswer,
+              transcript: created.transcript ?? null,
+            },
+          ]),
+        );
+        setDirty(true);
+        setWizardNotice(`Đã tạo, duyệt APPROVED câu #${created.id} và tự động thêm vào đề!`);
+      } else {
+        setWizardNotice(
+          `Đã tạo câu Nháp #${created.id}. Hãy kiểm tra điều kiện duyệt trong Chi tiết trước khi ghép đề.`,
+        );
+      }
+      setCreateModalOpen(false);
+      await Promise.all([loadBankSummary(), loadCandidates()]);
+    } catch (err) {
+      setError(normalizeAdminApiError(err).message);
+    } finally {
+      setCreatingQuestion(false);
     }
   };
 
@@ -474,24 +787,15 @@ export const MockTestComposeWizardModal: React.FC<MockTestComposeWizardModalProp
   const applySuggestPreview = () => {
     if (!suggestPreview) return;
     const toAdd = suggestPreview.suggestedQuestions.filter((q) => !selectedIdSet.has(q.id));
-    setSelectedItems((prev) => [
-      ...prev,
-      ...toAdd.map((q) => ({
-        questionId: q.id,
-        part: q.part,
-        questionText: q.questionText,
-        passage: q.passage,
-        audioUrl: q.audioUrl,
-        imageUrl: q.imageUrl,
-        stimulusId: q.stimulusId,
-        sourceStatus: q.sourceStatus,
-      })),
-    ]);
+    setSelectedItems((prev) =>
+      sortComposeItemsByPart([...prev, ...toAdd.map(toSelectedComposeItem)]),
+    );
     setSuggestPreview(null);
     setDirty(true);
   };
 
   return (
+    <>
     <div
       className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-3 md:p-6"
       role="dialog"
@@ -516,10 +820,20 @@ export const MockTestComposeWizardModal: React.FC<MockTestComposeWizardModalProp
               )}
             </div>
             <p className="text-xs text-indigo-800 mt-0.5 font-medium">
-              Liên kết trực tiếp Ngân hàng câu hỏi đã duyệt (APPROVED) · Hỗ trợ Import V2 (Dry-run) &amp; tách nguyên nhóm Listening/Reading cho học viên thi ngay.
+              Liên kết trực tiếp Ngân hàng câu hỏi đã duyệt (APPROVED) · Kế thừa Import V2 (Dry-run → Commit → Rollback), kiểm duyệt chi tiết &amp; tách nguyên nhóm Listening/Reading cho học viên thi ngay.
             </p>
           </div>
           <div className="flex items-center gap-2">
+            {status === "PUBLISHED" && testId && (
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => void handleUnpublish()}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-amber-300 bg-amber-50 text-amber-800 text-xs font-semibold hover:bg-amber-100 cursor-pointer"
+              >
+                Đưa về bản nháp
+              </button>
+            )}
             {lockedForEditing && testId && (
               <button
                 type="button"
@@ -554,13 +868,7 @@ export const MockTestComposeWizardModal: React.FC<MockTestComposeWizardModalProp
             <button
               key={s.key}
               type="button"
-              onClick={() => {
-                if (s.key === 3) {
-                  void handleValidateStep();
-                } else {
-                  setStep(s.key);
-                }
-              }}
+              onClick={() => handleStepNavigation(s.key)}
               className={`px-3 py-1.5 rounded-xl cursor-pointer transition ${
                 step === s.key
                   ? "bg-slate-900 text-white"
@@ -682,43 +990,100 @@ export const MockTestComposeWizardModal: React.FC<MockTestComposeWizardModalProp
               </div>
 
               <div className="rounded-2xl border border-slate-200 p-4 space-y-3 bg-slate-50/70">
-                <div className="flex items-center justify-between">
+                <div className="flex flex-wrap items-center justify-between gap-2">
                   <h3 className="font-bold text-slate-900">
-                    Cấu trúc số câu theo Part (Tổng: {totalTarget} câu)
+                    Cấu trúc số câu theo Part (Tổng: {totalTarget} câu · Nghe{" "}
+                    {targetStructure.PART_1 + targetStructure.PART_2 + targetStructure.PART_3 + targetStructure.PART_4}{" "}
+                    · Đọc {targetStructure.PART_5 + targetStructure.PART_6 + targetStructure.PART_7})
                   </h3>
-                  <button
-                    type="button"
-                    disabled={lockedForEditing}
-                    onClick={() => {
-                      setTargetStructure({ ...STANDARD_TOEIC_STRUCTURE });
-                      setDirty(true);
-                    }}
-                    className="text-blue-600 font-semibold hover:underline cursor-pointer"
-                  >
-                    Khôi phục chuẩn 200 câu
-                  </button>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      disabled={lockedForEditing}
+                      onClick={() => {
+                        setTargetStructure({ ...STANDARD_TOEIC_STRUCTURE });
+                        setDurationMinutes(120);
+                        setDirty(true);
+                      }}
+                      className="px-2.5 py-1 rounded-lg bg-blue-50 text-blue-700 font-semibold hover:bg-blue-100 cursor-pointer disabled:opacity-40"
+                    >
+                      Chuẩn 200 câu
+                    </button>
+                    <button
+                      type="button"
+                      disabled={lockedForEditing}
+                      onClick={() => {
+                        setTargetStructure({ ...MINI_LISTENING_STRUCTURE });
+                        setDurationMinutes(45);
+                        setDirty(true);
+                      }}
+                      className="px-2.5 py-1 rounded-lg bg-sky-50 text-sky-700 font-semibold hover:bg-sky-100 cursor-pointer disabled:opacity-40"
+                    >
+                      Listening 100 câu
+                    </button>
+                    <button
+                      type="button"
+                      disabled={lockedForEditing}
+                      onClick={() => {
+                        setTargetStructure({ ...MINI_READING_STRUCTURE });
+                        setDurationMinutes(75);
+                        setDirty(true);
+                      }}
+                      className="px-2.5 py-1 rounded-lg bg-emerald-50 text-emerald-700 font-semibold hover:bg-emerald-100 cursor-pointer disabled:opacity-40"
+                    >
+                      Reading 100 câu
+                    </button>
+                  </div>
                 </div>
                 <div className="grid grid-cols-2 sm:grid-cols-7 gap-2">
-                  {TOEIC_PART_ORDER.map((p) => (
-                    <label key={p} className="block">
-                      <span className="font-semibold text-slate-600">{p.replace("_", " ")}</span>
-                      <input
-                        type="number"
-                        min={0}
-                        disabled={lockedForEditing}
-                        value={targetStructure[p]}
-                        onChange={(e) => {
-                          setTargetStructure((prev) => ({
-                            ...prev,
-                            [p]: Math.max(0, Number(e.target.value) || 0),
-                          }));
-                          setDirty(true);
-                        }}
-                        className="mt-1 w-full rounded-xl border border-slate-200 bg-white px-2.5 py-1.5 disabled:bg-slate-100"
-                      />
-                    </label>
-                  ))}
+                  {TOEIC_PART_ORDER.map((p) => {
+                    const bankAvail = bankSummary?.byPart?.[p];
+                    const insufficient = typeof bankAvail === "number" && bankAvail < targetStructure[p];
+                    return (
+                      <label key={p} className="block">
+                        <span className="font-semibold text-slate-600">{p.replace("_", " ")}</span>
+                        <input
+                          type="number"
+                          min={0}
+                          disabled={lockedForEditing}
+                          value={targetStructure[p]}
+                          onChange={(e) => {
+                            setTargetStructure((prev) => ({
+                              ...prev,
+                              [p]: Math.max(0, Number(e.target.value) || 0),
+                            }));
+                            setDirty(true);
+                          }}
+                          className="mt-1 w-full rounded-xl border border-slate-200 bg-white px-2.5 py-1.5 disabled:bg-slate-100"
+                        />
+                        {typeof bankAvail === "number" && (
+                          <span
+                            className={`mt-0.5 block text-[10px] font-semibold ${
+                              insufficient ? "text-amber-700" : "text-emerald-700"
+                            }`}
+                          >
+                            Kho: {bankAvail} câu
+                          </span>
+                        )}
+                      </label>
+                    );
+                  })}
                 </div>
+                {bankSummary && (
+                  <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-indigo-200 bg-indigo-50/70 px-3 py-2 text-[11px] text-indigo-900">
+                    <span>
+                      <strong>Ngân hàng câu hỏi hiện có:</strong> {bankSummary.approvedCount} câu đã duyệt (APPROVED) ·{" "}
+                      {bankSummary.draftPendingCount} câu chờ duyệt (DRAFT)
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => handleStepNavigation(2)}
+                      className="font-bold text-indigo-700 hover:underline cursor-pointer"
+                    >
+                      Sang Bước 2 Import / Chọn câu →
+                    </button>
+                  </div>
+                )}
                 {isCustomStructure(targetStructure) && (
                   <p className="text-amber-800 font-medium flex items-center gap-1.5">
                     <AlertTriangle className="w-4 h-4 shrink-0" />
@@ -763,6 +1128,15 @@ export const MockTestComposeWizardModal: React.FC<MockTestComposeWizardModalProp
                       {!lockedForEditing && (
                         <button
                           type="button"
+                          onClick={() => setCreateModalOpen(true)}
+                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-[11px] font-bold cursor-pointer"
+                        >
+                          <Plus className="w-3.5 h-3.5" /> Tạo câu mới
+                        </button>
+                      )}
+                      {!lockedForEditing && (
+                        <button
+                          type="button"
                           onClick={() => setShowBankImportPanel((v) => !v)}
                           className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-indigo-300 bg-white hover:bg-indigo-100 text-indigo-800 text-[11px] font-bold cursor-pointer"
                         >
@@ -784,6 +1158,32 @@ export const MockTestComposeWizardModal: React.FC<MockTestComposeWizardModalProp
                       ))}
                     </div>
                   )}
+                  {recentCommittedBatch && !lockedForEditing && (
+                    <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-2 text-[11px] text-emerald-900">
+                      <span>
+                        <strong>Lô vừa Import ({recentCommittedBatch.batchId.slice(0, 8)}…):</strong>{" "}
+                        {recentCommittedBatch.importedCount} câu mới (ở trạng thái DRAFT).
+                      </span>
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <button
+                          type="button"
+                          disabled={approvingDrafts}
+                          onClick={() => void handleQuickApprovePendingDrafts(recentCommittedBatch.batchId)}
+                          className="px-2.5 py-1 rounded-lg bg-white border border-emerald-300 text-emerald-800 font-bold hover:bg-emerald-100 cursor-pointer"
+                        >
+                          Duyệt riêng lô này
+                        </button>
+                        <button
+                          type="button"
+                          disabled={approvingDrafts}
+                          onClick={() => void handlePullBatchIntoTest(recentCommittedBatch.batchId)}
+                          className="px-2.5 py-1 rounded-lg bg-emerald-600 text-white font-bold hover:bg-emerald-700 cursor-pointer"
+                        >
+                          Duyệt &amp; Nạp thẳng vào đề
+                        </button>
+                      </div>
+                    </div>
+                  )}
                 </div>
 
                 {showBankImportPanel && !lockedForEditing && (
@@ -796,6 +1196,12 @@ export const MockTestComposeWizardModal: React.FC<MockTestComposeWizardModalProp
                         void loadBankSummary();
                         void loadCandidates();
                       }}
+                      onBatchCommitted={(report: QuestionBankImportReportDto) => {
+                        setRecentCommittedBatch({
+                          batchId: report.batchId,
+                          importedCount: report.importedCount,
+                        });
+                      }}
                     />
                   </div>
                 )}
@@ -804,10 +1210,14 @@ export const MockTestComposeWizardModal: React.FC<MockTestComposeWizardModalProp
                   <div className="flex flex-wrap items-center gap-2">
                     <select
                       value={candPart}
-                      onChange={(e) => setCandPart(e.target.value)}
+                      onChange={(e) => {
+                        setCandPart(e.target.value);
+                        setCandPage(0);
+                      }}
                       aria-label="Lọc Part ứng viên"
                       className="rounded-xl border border-slate-200 bg-white px-2.5 py-1.5 font-semibold"
                     >
+                      <option value="ALL">Tất cả Part ({selectedItems.length}/{totalTarget})</option>
                       {TOEIC_PART_ORDER.map((p) => (
                         <option key={p} value={p}>
                           {p.replace("_", " ")} ({countsByPart[p]}/{targetStructure[p]})
@@ -853,11 +1263,30 @@ export const MockTestComposeWizardModal: React.FC<MockTestComposeWizardModalProp
                       className="rounded-xl border border-slate-200 bg-white px-2.5 py-1.5"
                     >
                       <option value="ALL">Mọi nguồn</option>
+                      <option value="IMPORT_FILE">Import V2 (File)</option>
+                      <option value="MOCK_TEST">Đề thi thử</option>
                       <option value="READING">Reading</option>
                       <option value="LISTENING">Listening</option>
-                      <option value="MOCK_TEST">Đề thi thử</option>
                       <option value="MANUAL">Nhập tay</option>
                     </select>
+                    {importBatches.length > 0 && (
+                      <select
+                        value={candImportBatchId}
+                        onChange={(e) => {
+                          setCandImportBatchId(e.target.value);
+                          setCandPage(0);
+                        }}
+                        aria-label="Lọc theo lô Import V2"
+                        className="rounded-xl border border-slate-200 bg-white px-2.5 py-1.5 max-w-[190px]"
+                      >
+                        <option value="">Tất cả lô Import</option>
+                        {importBatches.map((b) => (
+                          <option key={b.id} value={b.id}>
+                            Lô: {b.fileName} ({b.createdCount} câu)
+                          </option>
+                        ))}
+                      </select>
+                    )}
                     <select
                       value={candUsage}
                       onChange={(e) => {
@@ -882,8 +1311,8 @@ export const MockTestComposeWizardModal: React.FC<MockTestComposeWizardModalProp
                       Theo nhóm
                     </label>
                   </div>
-                  <div className="flex gap-2">
-                    <div className="relative flex-1">
+                  <div className="flex flex-wrap gap-2">
+                    <div className="relative flex-1 min-w-[180px]">
                       <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-2.5" />
                       <input
                         type="text"
@@ -896,6 +1325,15 @@ export const MockTestComposeWizardModal: React.FC<MockTestComposeWizardModalProp
                         className="w-full pl-8 pr-3 py-1.5 rounded-xl border border-slate-200 bg-white"
                       />
                     </div>
+                    {!lockedForEditing && (candItems.length > 0 || candGroups.length > 0) && (
+                      <button
+                        type="button"
+                        onClick={handleAddVisiblePage}
+                        className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl border border-blue-300 bg-blue-50 text-blue-800 font-semibold hover:bg-blue-100 cursor-pointer"
+                      >
+                        <Plus className="w-3.5 h-3.5" /> Thêm trang này
+                      </button>
+                    )}
                     <button
                       type="button"
                       disabled={busy || lockedForEditing}
@@ -989,181 +1427,274 @@ export const MockTestComposeWizardModal: React.FC<MockTestComposeWizardModalProp
                             key={q.id}
                             className="rounded-xl border border-slate-200 p-2.5 flex items-start justify-between gap-2"
                           >
-                            <div className="space-y-0.5">
-                              <div className="flex flex-wrap items-center gap-1.5">
-                                <span className="font-bold">#{q.id}</span>
-                                <span className="px-1.5 py-0.5 rounded bg-slate-100 font-semibold">{q.part}</span>
-                                {q.difficulty && (
-                                  <span className="px-1.5 py-0.5 rounded bg-indigo-50 text-indigo-700 font-semibold">
-                                    {q.difficulty}
-                                  </span>
-                                )}
-                                {q.audioUrl && (
-                                  <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-sky-50 text-sky-700 font-semibold">
-                                    <Headphones className="w-3 h-3" /> Audio
-                                  </span>
-                                )}
-                                {q.imageUrl && (
-                                  <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-amber-50 text-amber-800 font-semibold">
-                                    <ImageIcon className="w-3 h-3" /> Ảnh
-                                  </span>
-                                )}
-                                {q.sourceStatus === "ORPHANED" && (
-                                  <span className="px-1.5 py-0.5 rounded bg-orange-100 text-orange-800 font-semibold">
-                                    ORPHANED
-                                  </span>
-                                )}
-                                <span className="text-slate-500">Đã dùng: {q.usedInTestsCount}</span>
+                              <div className="space-y-0.5 min-w-0">
+                                <div className="flex flex-wrap items-center gap-1.5">
+                                  <span className="font-bold">#{q.id}</span>
+                                  <span className="px-1.5 py-0.5 rounded bg-slate-100 font-semibold">{q.part}</span>
+                                  {q.difficulty && (
+                                    <span className="px-1.5 py-0.5 rounded bg-indigo-50 text-indigo-700 font-semibold">
+                                      {q.difficulty}
+                                    </span>
+                                  )}
+                                  {q.audioUrl && (
+                                    <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-sky-50 text-sky-700 font-semibold">
+                                      <Headphones className="w-3 h-3" /> Audio
+                                    </span>
+                                  )}
+                                  {q.imageUrl && (
+                                    <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-amber-50 text-amber-800 font-semibold">
+                                      <ImageIcon className="w-3 h-3" /> Ảnh
+                                    </span>
+                                  )}
+                                  {q.sourceStatus === "ORPHANED" && (
+                                    <span className="px-1.5 py-0.5 rounded bg-orange-100 text-orange-800 font-semibold">
+                                      ORPHANED
+                                    </span>
+                                  )}
+                                  <span className="text-slate-500">Đã dùng: {q.usedInTestsCount}</span>
+                                  {q.options && q.options.length > 0 && (
+                                    <span className="text-emerald-700 font-semibold">
+                                      · Đáp án {q.correctAnswer} ({q.options.length} lựa chọn)
+                                    </span>
+                                  )}
+                                </div>
+                                <p className="text-slate-700 line-clamp-2">{q.questionText}</p>
                               </div>
-                              <p className="text-slate-700 line-clamp-2">{q.questionText}</p>
+                              <div className="shrink-0 flex items-center gap-1.5">
+                                <button
+                                  type="button"
+                                  onClick={() => setDrawerQuestionId(q.id)}
+                                  aria-label={`Xem chi tiết câu ${q.id}`}
+                                  className="inline-flex items-center gap-1 px-2 py-1 rounded-lg border border-slate-200 text-slate-700 hover:bg-slate-100 font-semibold cursor-pointer"
+                                >
+                                  <Eye className="w-3.5 h-3.5" />
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={lockedForEditing || added}
+                                  onClick={() => addQuestion(q)}
+                                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-blue-600 text-white font-semibold disabled:opacity-40 cursor-pointer"
+                                >
+                                  <Plus className="w-3.5 h-3.5" /> {added ? "Đã chọn" : "Thêm"}
+                                </button>
+                              </div>
                             </div>
-                            <button
-                              type="button"
-                              disabled={lockedForEditing || added}
-                              onClick={() => addQuestion(q)}
-                              className="shrink-0 inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-blue-600 text-white font-semibold disabled:opacity-40 cursor-pointer"
-                            >
-                              <Plus className="w-3.5 h-3.5" /> {added ? "Đã chọn" : "Thêm"}
-                            </button>
-                          </div>
-                        );
-                      })
+                          );
+                        })
+                      )}
+                    </div>
+                  )}
+
+                  <div className="flex items-center justify-between text-slate-600">
+                    <span>
+                      Trang {candPage + 1} / {candTotalPages}
+                    </span>
+                    <div className="flex gap-2">
+                      <button
+                        type="button"
+                        disabled={candPage <= 0}
+                        onClick={() => setCandPage((p) => Math.max(0, p - 1))}
+                        className="px-3 py-1 rounded-xl border border-slate-200 disabled:opacity-40 cursor-pointer"
+                      >
+                        Trước
+                      </button>
+                      <button
+                        type="button"
+                        disabled={candPage + 1 >= candTotalPages}
+                        onClick={() => setCandPage((p) => p + 1)}
+                        className="px-3 py-1 rounded-xl border border-slate-200 disabled:opacity-40 cursor-pointer"
+                      >
+                        Sau
+                      </button>
+                    </div>
+                  </div>
+                </div>
+
+                {/* Right: Selected Questions */}
+                <div className="lg:col-span-5 rounded-2xl border border-slate-200 p-3 flex flex-col max-h-[66vh]">
+                  <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
+                    <h3 className="font-bold text-slate-900">
+                      Danh sách đã chọn ({selectedItems.length}/{totalTarget} câu)
+                    </h3>
+                    {!lockedForEditing && selectedItems.length > 0 && (
+                      <div className="flex flex-wrap items-center gap-1">
+                        <button
+                          type="button"
+                          onClick={handleSortSelectedByPart}
+                          className="inline-flex items-center gap-1 px-2 py-1 rounded-lg border border-indigo-200 bg-indigo-50 text-indigo-800 font-semibold hover:bg-indigo-100 cursor-pointer"
+                        >
+                          <ArrowDownUp className="w-3 h-3" /> Sắp xếp P1→P7
+                        </button>
+                        {selectedPartFilter !== "ALL" && (
+                          <button
+                            type="button"
+                            onClick={handleRemoveSelectedPart}
+                            className="px-2 py-1 rounded-lg border border-rose-200 bg-rose-50 text-rose-700 font-semibold hover:bg-rose-100 cursor-pointer"
+                          >
+                            Gỡ {selectedPartFilter.replace("_", " ")}
+                          </button>
+                        )}
+                      </div>
                     )}
                   </div>
-                )}
-
-                <div className="flex items-center justify-between text-slate-600">
-                  <span>
-                    Trang {candPage + 1} / {candTotalPages}
-                  </span>
-                  <div className="flex gap-2">
+                  <div className="flex flex-wrap gap-1 mb-2.5">
                     <button
                       type="button"
-                      disabled={candPage <= 0}
-                      onClick={() => setCandPage((p) => Math.max(0, p - 1))}
-                      className="px-3 py-1 rounded-xl border border-slate-200 disabled:opacity-40 cursor-pointer"
+                      onClick={() => setSelectedPartFilter("ALL")}
+                      className={`px-2 py-0.5 rounded-full text-[11px] font-semibold cursor-pointer ${
+                        selectedPartFilter === "ALL"
+                          ? "bg-slate-900 text-white"
+                          : "bg-slate-100 text-slate-700 hover:bg-slate-200"
+                      }`}
                     >
-                      Trước
+                      Tất cả ({selectedItems.length})
                     </button>
-                    <button
-                      type="button"
-                      disabled={candPage + 1 >= candTotalPages}
-                      onClick={() => setCandPage((p) => p + 1)}
-                      className="px-3 py-1 rounded-xl border border-slate-200 disabled:opacity-40 cursor-pointer"
-                    >
-                      Sau
-                    </button>
+                    {TOEIC_PART_ORDER.map((p) => {
+                      const actual = countsByPart[p];
+                      const target = targetStructure[p];
+                      const ok = actual === target;
+                      const activeFilter = selectedPartFilter === p;
+                      return (
+                        <button
+                          type="button"
+                          key={p}
+                          onClick={() => setSelectedPartFilter(activeFilter ? "ALL" : p)}
+                          className={`px-2 py-0.5 rounded-full text-[11px] font-semibold cursor-pointer ${
+                            activeFilter
+                              ? "ring-2 ring-slate-900 "
+                              : ""
+                          }${ok ? "bg-emerald-100 text-emerald-800" : "bg-amber-100 text-amber-800"}`}
+                        >
+                          {p.replace("PART_", "P")}: {actual}/{target}
+                        </button>
+                      );
+                    })}
                   </div>
-                </div>
-              </div>
-
-              {/* Right: Selected Questions */}
-              <div className="lg:col-span-5 rounded-2xl border border-slate-200 p-3 flex flex-col max-h-[62vh]">
-                <h3 className="font-bold text-slate-900 mb-2">
-                  Danh sách đã chọn ({selectedItems.length}/{totalTarget} câu)
-                </h3>
-                <div className="flex flex-wrap gap-1 mb-3">
-                  {TOEIC_PART_ORDER.map((p) => {
-                    const actual = countsByPart[p];
-                    const target = targetStructure[p];
-                    const ok = actual === target;
-                    return (
-                      <span
-                        key={p}
-                        className={`px-2 py-0.5 rounded-full text-[11px] font-semibold ${
-                          ok ? "bg-emerald-100 text-emerald-800" : "bg-amber-100 text-amber-800"
-                        }`}
-                      >
-                        {p.replace("PART_", "P")}: {actual}/{target}
-                      </span>
-                    );
-                  })}
-                </div>
-                <div className="flex-1 overflow-y-auto space-y-1.5 pr-1">
-                  {selectedItems.length === 0 ? (
-                    <p className="text-slate-500 text-center py-8">Chưa có câu nào được chọn.</p>
-                  ) : (
-                    selectedItems.map((it, idx) => (
-                      <div
-                        key={it.questionId}
-                        className="rounded-xl border border-slate-200 p-2 flex items-start justify-between gap-2 bg-slate-50/60"
-                      >
-                        <div className="min-w-0">
-                          <div className="flex flex-wrap items-center gap-1">
-                            <span className="font-bold text-slate-900">Câu {idx + 1}</span>
-                            <span className="text-slate-500">#{it.questionId}</span>
-                            <span className="px-1.5 py-0.5 rounded bg-slate-200 font-semibold">{it.part}</span>
-                            {it.stimulusId && (
-                              <span className="px-1.5 py-0.5 rounded bg-blue-100 text-blue-800">
-                                Nhóm #{it.stimulusId}
-                              </span>
-                            )}
-                            {it.hasNewerVersion && !lockedForEditing && (
-                              <button
-                                type="button"
-                                onClick={() => void handleUpgradeVersion(it.questionId)}
-                                className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-indigo-100 text-indigo-800 font-semibold cursor-pointer"
-                              >
-                                <GitBranch className="w-3 h-3" /> Lên v{it.latestVersion}
-                              </button>
-                            )}
+                  <div className="flex-1 overflow-y-auto space-y-1.5 pr-1">
+                    {visibleSelectedEntries.length === 0 ? (
+                      <p className="text-slate-500 text-center py-8">
+                        {selectedItems.length === 0
+                          ? "Chưa có câu nào được chọn."
+                          : "Không có câu nào trong Part đang lọc."}
+                      </p>
+                    ) : (
+                      visibleSelectedEntries.map(({ item: it, globalIndex: idx }) => (
+                        <div
+                          key={it.questionId}
+                          className="rounded-xl border border-slate-200 p-2 flex items-start justify-between gap-2 bg-slate-50/60"
+                        >
+                          <div className="min-w-0">
+                            <div className="flex flex-wrap items-center gap-1">
+                              <span className="font-bold text-slate-900">Câu {idx + 1}</span>
+                              <span className="text-slate-500">#{it.questionId}</span>
+                              <span className="px-1.5 py-0.5 rounded bg-slate-200 font-semibold">{it.part}</span>
+                              {it.stimulusId && (
+                                <span className="px-1.5 py-0.5 rounded bg-blue-100 text-blue-800">
+                                  Nhóm #{it.stimulusId}
+                                </span>
+                              )}
+                              {it.hasNewerVersion && !lockedForEditing && (
+                                <button
+                                  type="button"
+                                  onClick={() => void handleUpgradeVersion(it.questionId)}
+                                  className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-indigo-100 text-indigo-800 font-semibold cursor-pointer"
+                                >
+                                  <GitBranch className="w-3 h-3" /> Lên v{it.latestVersion}
+                                </button>
+                              )}
+                            </div>
+                            <p className="text-slate-700 truncate mt-0.5">{it.questionText}</p>
                           </div>
-                          <p className="text-slate-700 truncate mt-0.5">{it.questionText}</p>
-                        </div>
-                        {!lockedForEditing && (
                           <div className="flex items-center gap-1 shrink-0">
                             <button
                               type="button"
-                              disabled={idx === 0}
-                              onClick={() => {
-                                setSelectedItems((prev) => moveItemInList(prev, idx, idx - 1));
-                                setDirty(true);
-                              }}
-                              aria-label="Di chuyển lên"
-                              className="p-1 rounded hover:bg-slate-200 disabled:opacity-30 cursor-pointer"
+                              onClick={() => setDrawerQuestionId(it.questionId)}
+                              aria-label="Xem chi tiết câu hỏi"
+                              className="p-1 rounded text-slate-600 hover:bg-slate-200 cursor-pointer"
                             >
-                              <ArrowUp className="w-3.5 h-3.5" />
+                              <Eye className="w-3.5 h-3.5" />
                             </button>
-                            <button
-                              type="button"
-                              disabled={idx === selectedItems.length - 1}
-                              onClick={() => {
-                                setSelectedItems((prev) => moveItemInList(prev, idx, idx + 1));
-                                setDirty(true);
-                              }}
-                              aria-label="Di chuyển xuống"
-                              className="p-1 rounded hover:bg-slate-200 disabled:opacity-30 cursor-pointer"
-                            >
-                              <ArrowDown className="w-3.5 h-3.5" />
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => removeQuestion(it.questionId, it.stimulusId)}
-                              aria-label="Gỡ câu hỏi"
-                              className="p-1 rounded text-rose-600 hover:bg-rose-50 cursor-pointer"
-                            >
-                              <Trash2 className="w-3.5 h-3.5" />
-                            </button>
+                            {!lockedForEditing && (
+                              <>
+                                <button
+                                  type="button"
+                                  disabled={idx === 0}
+                                  onClick={() => {
+                                    setSelectedItems((prev) => moveItemInList(prev, idx, idx - 1));
+                                    setDirty(true);
+                                  }}
+                                  aria-label="Di chuyển lên"
+                                  className="p-1 rounded hover:bg-slate-200 disabled:opacity-30 cursor-pointer"
+                                >
+                                  <ArrowUp className="w-3.5 h-3.5" />
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={idx === selectedItems.length - 1}
+                                  onClick={() => {
+                                    setSelectedItems((prev) => moveItemInList(prev, idx, idx + 1));
+                                    setDirty(true);
+                                  }}
+                                  aria-label="Di chuyển xuống"
+                                  className="p-1 rounded hover:bg-slate-200 disabled:opacity-30 cursor-pointer"
+                                >
+                                  <ArrowDown className="w-3.5 h-3.5" />
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => removeQuestion(it.questionId, it.stimulusId)}
+                                  aria-label="Gỡ câu hỏi"
+                                  className="p-1 rounded text-rose-600 hover:bg-rose-50 cursor-pointer"
+                                >
+                                  <Trash2 className="w-3.5 h-3.5" />
+                                </button>
+                              </>
+                            )}
                           </div>
-                        )}
-                      </div>
-                    ))
-                  )}
+                        </div>
+                      ))
+                    )}
+                  </div>
                 </div>
               </div>
-            </div>
           ) : step === 3 ? (
             <div className="w-full space-y-4 text-xs">
-              <div className="flex items-center justify-between">
+              <div className="flex flex-wrap items-center justify-between gap-2">
                 <h3 className="text-sm font-bold text-slate-900">Báo cáo kiểm tra hợp lệ phía máy chủ</h3>
-                <button
-                  type="button"
-                  disabled={busy}
-                  onClick={() => void handleValidateStep()}
-                  className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl border border-slate-200 font-semibold hover:bg-slate-50 cursor-pointer"
-                >
-                  <RefreshCw className="w-3.5 h-3.5" /> Kiểm tra lại
-                </button>
+                <div className="flex flex-wrap items-center gap-2">
+                  {validation?.blockingErrors.some((e) => e.code === "SPLIT_STIMULUS_GROUP") && !lockedForEditing && (
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={() => {
+                        const sorted = sortComposeItemsByPart(selectedItems);
+                        setSelectedItems(sorted);
+                        void handleValidateStep(sorted);
+                      }}
+                      className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl bg-indigo-600 text-white font-semibold hover:bg-indigo-700 cursor-pointer"
+                    >
+                      <ArrowDownUp className="w-3.5 h-3.5" /> Tự sắp xếp Part 1→7 &amp; kiểm tra lại
+                    </button>
+                  )}
+                  {validation?.warnings.some((w) => w.code === "NEWER_VERSION_AVAILABLE") && !lockedForEditing && (
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={() => void handleUpgradeAllOutdated()}
+                      className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl bg-amber-600 text-white font-semibold hover:bg-amber-700 cursor-pointer"
+                    >
+                      <GitBranch className="w-3.5 h-3.5" /> Nâng cấp tất cả lên bản mới nhất
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() => void handleValidateStep()}
+                    className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl border border-slate-200 font-semibold hover:bg-slate-50 cursor-pointer"
+                  >
+                    <RefreshCw className="w-3.5 h-3.5" /> Kiểm tra lại
+                  </button>
+                </div>
               </div>
 
               {validation && (
@@ -1186,6 +1717,16 @@ export const MockTestComposeWizardModal: React.FC<MockTestComposeWizardModalProp
                         </>
                       )}
                     </p>
+                    <div className="mt-2 flex flex-wrap gap-1.5 text-[11px]">
+                      {TOEIC_PART_ORDER.map((p) => (
+                        <span
+                          key={p}
+                          className="px-2 py-0.5 rounded-full bg-white/80 border border-slate-200 font-semibold text-slate-800"
+                        >
+                          {p.replace("PART_", "P")}: {validation.countsByPart?.[p] ?? 0}/{validation.targetByPart?.[p] ?? 0}
+                        </span>
+                      ))}
+                    </div>
                   </div>
 
                   {validation.blockingErrors.length > 0 && (
@@ -1194,18 +1735,29 @@ export const MockTestComposeWizardModal: React.FC<MockTestComposeWizardModalProp
                       {validation.blockingErrors.map((err, idx) => (
                         <div key={`${err.code}-${idx}`} className="flex items-center justify-between gap-2 text-rose-700">
                           <span>• {err.message}</span>
-                          {err.part && (
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setCandPart(err.part || "PART_1");
-                                setStep(2);
-                              }}
-                              className="underline font-semibold shrink-0 cursor-pointer"
-                            >
-                              Tới {err.part}
-                            </button>
-                          )}
+                          <div className="flex items-center gap-2 shrink-0">
+                            {err.questionId && (
+                              <button
+                                type="button"
+                                onClick={() => setDrawerQuestionId(err.questionId)}
+                                className="inline-flex items-center gap-1 px-2 py-0.5 rounded border border-rose-200 hover:bg-rose-50 font-semibold cursor-pointer"
+                              >
+                                <Eye className="w-3 h-3" /> Chi tiết #{err.questionId}
+                              </button>
+                            )}
+                            {err.part && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setCandPart(err.part || "PART_1");
+                                  setStep(2);
+                                }}
+                                className="underline font-semibold cursor-pointer"
+                              >
+                                Tới {err.part}
+                              </button>
+                            )}
+                          </div>
                         </div>
                       ))}
                     </div>
@@ -1239,39 +1791,158 @@ export const MockTestComposeWizardModal: React.FC<MockTestComposeWizardModalProp
               )}
             </div>
           ) : (
-            <div className="w-full space-y-3 text-xs">
-              <div className="rounded-2xl border border-slate-200 bg-slate-50 p-3 flex items-center gap-2 text-slate-700">
-                <Eye className="w-4 h-4 text-blue-600" />
-                <span>Chế độ xem trước hiển thị đề như học viên thấy trong phòng thi (ẩn đáp án & metadata quản trị).</span>
-              </div>
-              {selectedItems.map((it, idx) => (
-                <div key={it.questionId} className="rounded-2xl border border-slate-200 p-4 space-y-2">
-                  <div className="font-bold text-slate-900">
-                    Câu {idx + 1} · {it.part.replace("_", " ")}
-                  </div>
-                  {it.imageUrl && (
-                    <img
-                      src={it.imageUrl}
-                      alt={`Ảnh minh họa câu ${idx + 1}`}
-                      className="max-h-56 rounded-xl border border-slate-200 object-contain bg-white"
+            <div className="w-full space-y-4 text-xs">
+              <div className="rounded-2xl border border-slate-200 bg-slate-50 p-3 flex flex-wrap items-center justify-between gap-2 text-slate-700">
+                <div className="flex items-center gap-2">
+                  <Eye className="w-4 h-4 text-blue-600" />
+                  <span>
+                    Chế độ xem trước phòng thi học viên ({selectedItems.length} câu · tự động gom nhóm Listening/Reading &amp; media chuẩn).
+                  </span>
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <label className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-white border border-slate-200 cursor-pointer font-semibold">
+                    <input
+                      type="checkbox"
+                      checked={previewShowKeys}
+                      onChange={(e) => setPreviewShowKeys(e.target.checked)}
                     />
-                  )}
-                  {it.audioUrl && (
-                    <audio controls preload="none" src={it.audioUrl} className="w-full h-9" />
-                  )}
-                  {it.passage && <div className="rounded-xl bg-slate-50 p-3 whitespace-pre-wrap text-slate-700">{it.passage}</div>}
-                  <p className="font-medium text-slate-900">{it.questionText}</p>
-                  {it.options && it.options.length > 0 && (
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
-                      {it.options.map((opt) => (
-                        <div key={opt.id} className="rounded-lg border border-slate-200 px-3 py-1.5 text-slate-700">
-                          <strong>{opt.id}.</strong> {opt.text}
-                        </div>
-                      ))}
-                    </div>
+                    Hiện đáp án kiểm tra
+                  </label>
+                  {Object.keys(previewAnswers).length > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => setPreviewAnswers({})}
+                      className="px-2.5 py-1 rounded-lg border border-slate-200 bg-white hover:bg-slate-100 font-semibold cursor-pointer"
+                    >
+                      Xóa lựa chọn thử
+                    </button>
                   )}
                 </div>
-              ))}
+              </div>
+
+              <div className="flex flex-wrap gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => setPreviewPartFilter("ALL")}
+                  className={`px-3 py-1 rounded-full font-semibold cursor-pointer ${
+                    previewPartFilter === "ALL"
+                      ? "bg-slate-900 text-white"
+                      : "bg-slate-100 text-slate-700 hover:bg-slate-200"
+                  }`}
+                >
+                  Tất cả ({selectedItems.length})
+                </button>
+                {TOEIC_PART_ORDER.filter((p) => countsByPart[p] > 0).map((p) => (
+                  <button
+                    type="button"
+                    key={p}
+                    onClick={() => setPreviewPartFilter(p)}
+                    className={`px-3 py-1 rounded-full font-semibold cursor-pointer ${
+                      previewPartFilter === p
+                        ? "bg-blue-600 text-white"
+                        : "bg-slate-100 text-slate-700 hover:bg-slate-200"
+                    }`}
+                  >
+                    {p.replace("_", " ")} ({countsByPart[p]})
+                  </button>
+                ))}
+              </div>
+
+              {previewGroups.length === 0 ? (
+                <div className="rounded-2xl border border-dashed border-slate-300 py-12 text-center text-slate-500">
+                  Chưa có câu hỏi nào ở Bước 2 để xem trước. Hãy chọn câu hỏi hoặc chạy Import/Gợi ý tự động.
+                </div>
+              ) : (
+                previewGroups.map((group) => {
+                  const firstItem = group.items[0];
+                  const lastItem = group.items[group.items.length - 1];
+                  const normImage = group.imageUrl
+                    ? normalizeMockMediaUrl(group.imageUrl, mediaCtx) || group.imageUrl
+                    : null;
+                  const normAudio = group.audioUrl
+                    ? normalizeMockMediaUrl(group.audioUrl, mediaCtx) || group.audioUrl
+                    : null;
+                  return (
+                    <div key={group.key} className="rounded-2xl border border-slate-200 bg-white p-4 space-y-3">
+                      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-2">
+                        <span className="font-bold text-slate-900">
+                          {group.items.length > 1
+                            ? `Câu ${firstItem.displayNumber} – ${lastItem.displayNumber}`
+                            : `Câu ${firstItem.displayNumber}`}{" "}
+                          · {group.part.replace("_", " ")}
+                        </span>
+                        {group.stimulusId && (
+                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-blue-50 text-blue-700 text-[11px] font-semibold">
+                            <FileText className="w-3 h-3" /> Nhóm ngữ liệu #{group.stimulusId} ({group.items.length} câu)
+                          </span>
+                        )}
+                      </div>
+
+                      {normImage && (
+                        <img
+                          src={normImage}
+                          alt={`Ảnh minh họa câu ${firstItem.displayNumber}`}
+                          className="max-h-60 rounded-xl border border-slate-200 object-contain bg-white"
+                        />
+                      )}
+                      {normAudio && (
+                        <audio controls preload="none" src={normAudio} className="w-full h-9" />
+                      )}
+                      {group.passage && (
+                        <div className="rounded-xl bg-slate-50 border border-slate-200 p-3.5 whitespace-pre-wrap leading-relaxed text-slate-800">
+                          {group.passage}
+                        </div>
+                      )}
+
+                      <div className="space-y-3">
+                        {group.items.map((it) => {
+                          const picked = previewAnswers[it.questionId];
+                          return (
+                            <div key={it.questionId} className="rounded-xl border border-slate-100 bg-slate-50/40 p-3 space-y-2">
+                              <p className="font-semibold text-slate-900">
+                                {group.items.length > 1 ? `Câu ${it.displayNumber}: ` : ""}
+                                {it.questionText}
+                              </p>
+                              {it.options && it.options.length > 0 ? (
+                                <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+                                  {it.options.map((opt) => {
+                                    const isPicked = picked === opt.id;
+                                    const isRightKey =
+                                      previewShowKeys &&
+                                      (opt.isCorrect || it.correctAnswer?.toUpperCase() === opt.id.toUpperCase());
+                                    return (
+                                      <button
+                                        key={opt.id}
+                                        type="button"
+                                        onClick={() =>
+                                          setPreviewAnswers((prev) => ({ ...prev, [it.questionId]: opt.id }))
+                                        }
+                                        className={`text-left rounded-lg border px-3 py-1.5 transition cursor-pointer ${
+                                          isRightKey
+                                            ? "border-emerald-500 bg-emerald-50 text-emerald-900 font-semibold"
+                                            : isPicked
+                                              ? "border-blue-500 bg-blue-50 text-blue-900 font-semibold"
+                                              : "border-slate-200 bg-white text-slate-700 hover:bg-slate-50"
+                                        }`}
+                                      >
+                                        <strong>{opt.id}.</strong> {opt.text}
+                                      </button>
+                                    );
+                                  })}
+                                </div>
+                              ) : (
+                                <p className="text-[11px] text-amber-700">
+                                  Chưa tải đủ các lựa chọn A/B/C/D cho câu này.
+                                </p>
+                              )}
+                            </div>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  );
+                })
+              )}
             </div>
           )}
         </div>
@@ -1300,10 +1971,7 @@ export const MockTestComposeWizardModal: React.FC<MockTestComposeWizardModalProp
                   <button
                     type="button"
                     disabled={busy}
-                    onClick={() => {
-                      if (step === 1) setStep(2);
-                      else void handleValidateStep();
-                    }}
+                    onClick={() => handleStepNavigation(step === 1 ? 2 : 3)}
                     className="px-4 py-2 rounded-xl bg-slate-900 text-white font-semibold hover:bg-slate-800 cursor-pointer"
                   >
                     Tiếp tục
@@ -1324,5 +1992,28 @@ export const MockTestComposeWizardModal: React.FC<MockTestComposeWizardModalProp
         </div>
       </div>
     </div>
+
+    <QuestionBankDetailDrawer
+      questionId={drawerQuestionId}
+      onClose={() => setDrawerQuestionId(null)}
+      onSelectQuestionId={(id) => setDrawerQuestionId(id)}
+      onNotify={(msg) => setWizardNotice(msg)}
+      onChanged={() => {
+        void loadBankSummary();
+        void loadCandidates();
+        if (testId) {
+          void getComposedTestDetail(testId).then(hydrateFromDetail).catch(() => undefined);
+        }
+      }}
+    />
+
+    <QuestionEditModal
+      isOpen={createModalOpen}
+      editingQuestion={null}
+      onClose={() => setCreateModalOpen(false)}
+      onSave={handleCreateBankQuestion}
+      isSaving={creatingQuestion}
+    />
+    </>
   );
 };
