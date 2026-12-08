@@ -341,17 +341,7 @@ public class QuestionBankConflictService {
                     default -> throw new IllegalStateException("Unexpected cluster action.");
                 };
             } else {
-                String actionA = actions.get(edge.questionIdA());
-                String actionB = actions.get(edge.questionIdB());
-                if ("KEEP_SEPARATE".equals(actionA) && "KEEP_SEPARATE".equals(actionB)) {
-                    edgeStatus = "KEEP_BOTH";
-                } else if ("REJECT".equals(actionA) || "REJECT".equals(actionB)) {
-                    edgeStatus = "REJECTED";
-                } else if ("ARCHIVE".equals(actionA) || "ARCHIVE".equals(actionB)) {
-                    edgeStatus = "ARCHIVED";
-                } else {
-                    edgeStatus = "SUPERSEDED";
-                }
+                edgeStatus = "SUPERSEDED";
             }
             if ("SUPERSEDED".equals(edgeStatus)) superseded++;
             String edgeNote = "Cluster #" + clusterId + " resolved; canonical=" + canonical
@@ -707,7 +697,7 @@ public class QuestionBankConflictService {
     private void confirmAnswer(long canonical, String confirmedAnswer, String note) {
         String normalized = confirmedAnswer.trim().toUpperCase(Locale.ROOT);
         Boolean exists = jdbc.queryForObject(
-                "SELECT options ? ? FROM toeic_question_bank WHERE id = ?",
+                "SELECT jsonb_exists(options, ?) FROM toeic_question_bank WHERE id = ?",
                 Boolean.class, normalized, canonical);
         if (!Boolean.TRUE.equals(exists)) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST,

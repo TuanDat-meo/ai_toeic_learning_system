@@ -288,15 +288,18 @@ class QuestionBankCrudApiSmokeIntegrationTest {
         long canonicalId = detail.path("questionA").path("id").asLong();
         assertThat(detail.path("questionB").path("id").asLong()).isPositive();
         JsonNode merged = postJson("/api/admin/question-bank/v2/conflicts/" + mergedConflictId + "/resolve",
-                "{\"action\":\"MERGE\",\"canonicalQuestionId\":" + canonicalId + "}", 200);
+                "{\"action\":\"MERGE\",\"canonicalQuestionId\":" + canonicalId
+                        + ",\"note\":\"Confirmed canonical answer\",\"confirmedCorrectAnswer\":\"A\"}", 200);
         assertThat(merged.path("status").asText()).isEqualTo("MERGED");
 
         long keptConflictId = createConflictPair("Smoke KEEP " + adminId, "keep-");
         assertThat(postJson("/api/admin/question-bank/v2/conflicts/" + keptConflictId + "/resolve",
-                "{\"action\":\"KEEP_BOTH\"}", 200).path("status").asText()).isEqualTo("KEEP_BOTH");
+                "{\"action\":\"KEEP_BOTH\",\"note\":\"Keep both meanings\"}", 200)
+                .path("status").asText()).isEqualTo("KEEP_BOTH");
         long ignoredConflictId = createConflictPair("Smoke IGNORE " + adminId, "ignore-");
         assertThat(postJson("/api/admin/question-bank/v2/conflicts/" + ignoredConflictId + "/resolve",
-                "{\"action\":\"IGNORE\"}", 200).path("status").asText()).isEqualTo("IGNORED");
+                "{\"action\":\"IGNORE\",\"note\":\"Reviewed as unrelated\"}", 200)
+                .path("status").asText()).isEqualTo("IGNORED");
 
         assertBadPayload(new QuestionBankQuestionRequest(null, "Part 5", "missing options", null, null, null,
                 List.of(new QuestionBankOption("A", "A", true)), "A", "Grammar", "650-750", null, "DRAFT"));

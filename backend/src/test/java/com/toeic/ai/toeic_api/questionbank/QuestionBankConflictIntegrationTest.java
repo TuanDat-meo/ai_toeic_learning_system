@@ -230,7 +230,7 @@ class QuestionBankConflictIntegrationTest {
     }
 
     @Test
-    void keepSeparateDecisionReopensOnlyAfterQuestionContentChanges() {
+    void keepSeparateDecisionKeepsHistoryAndDetectsVersionedContentChanges() {
         String prefix = "keep-separate-rescan-" + UUID.randomUUID();
         String stem = "Choose the best response " + prefix;
         String sourceA = prefix + "-a";
@@ -242,14 +242,18 @@ class QuestionBankConflictIntegrationTest {
         conflictService.resolve(conflictId,
                 new QuestionBankConflictService.ResolutionRequest("KEEP_BOTH", null, "Distinct meanings."),
                 adminId);
-        syncVariant(sourceA, stem,
+        syncVariant(sourceA, stem, false);
+        assertThat(jdbc.queryForObject("SELECT status FROM question_bank_conflicts WHERE id = ?",
+                String.class, conflictId)).isEqualTo("KEEP_BOTH");
+
+        long updatedFirst = syncVariant(sourceA, stem,
                 Map.of("A", "A revised", "B", "A2", "C", "A3", "D", "A4"), "A");
 
         assertThat(jdbc.queryForObject("SELECT status FROM question_bank_conflicts WHERE id = ?",
-                String.class, conflictId)).isEqualTo("OPEN");
-        assertThat(jdbc.queryForObject("""
-                SELECT resolution_note FROM question_bank_conflicts WHERE id = ?
-                """, String.class, conflictId)).contains("content changed");
+                String.class, conflictId)).isEqualTo("KEEP_BOTH");
+        long updatedConflictId = conflictId(new long[] { updatedFirst, second });
+        assertThat(jdbc.queryForObject("SELECT status FROM question_bank_conflicts WHERE id = ?",
+                String.class, updatedConflictId)).isEqualTo("OPEN");
     }
 
     private long[] createConflictPair(String sourcePrefix) {

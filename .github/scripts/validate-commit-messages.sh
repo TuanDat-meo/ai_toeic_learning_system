@@ -18,10 +18,10 @@ for message in "${messages[@]}"; do
     exit 1
   fi
 
-  if [[ ! "$message" =~ ^(feat|fix|docs|refactor|test|chore):\ (.+)$ ]]; then
+  if [[ ! "$message" =~ ^(feat|fix|docs|refactor|test|chore|ui):\ (.+)$ ]]; then
     echo "Invalid commit message: $message"
     echo "Expected: <type>: <description>"
-    echo "Allowed types: feat, fix, docs, refactor, test, chore."
+    echo "Allowed types: feat, fix, docs, refactor, test, chore, ui."
     exit 1
   fi
 

@@ -251,8 +251,12 @@ class QuestionBankAggregationIntegrationTest {
                 """, Integer.class, mockSourceId)).isEqualTo(currentCount);
         assertThat(applicationEvents.stream(QuestionSourceChangedEvent.class).count())
                 .isEqualTo(sourceChangedEventsAfterFirst);
-        assertThat(applicationEvents.stream(QuestionBankAggregationRequestedEvent.class).count())
-                .isEqualTo(aggregationEventsAfterFirst);
+        List<QuestionBankAggregationRequestedEvent> aggregationEvents =
+                applicationEvents.stream(QuestionBankAggregationRequestedEvent.class).toList();
+        assertThat(aggregationEvents).hasSize((int) aggregationEventsAfterFirst + 1);
+        QuestionBankAggregationRequestedEvent recheckedConflict = aggregationEvents.getLast();
+        assertThat(recheckedConflict.sourceType()).isEqualTo("READING_CARD");
+        assertThat(readingCardIds).contains(recheckedConflict.sourceId());
     }
 
     @Test
