@@ -1513,28 +1513,32 @@ export const DictationFormModal: React.FC<DictationFormModalProps> = ({
     : [];
 
   return (
-    <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4">
-      <div className="bg-white rounded-3xl max-w-2xl w-full p-6 sm:p-7 shadow-2xl border border-slate-200 space-y-4 animate-in zoom-in-95 duration-150 max-h-[92vh] overflow-y-auto custom-scrollbar">
-        <div className="flex items-center justify-between pb-3 border-b border-slate-100">
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 p-2 backdrop-blur-xs sm:p-4">
+      <div className="flex max-h-[95dvh] w-full max-w-6xl flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white p-5 shadow-2xl animate-in zoom-in-95 duration-150 sm:rounded-3xl sm:p-8">
+        <div className="flex shrink-0 items-center justify-between border-b border-slate-100 pb-4">
           <div>
-            <span className="text-xs font-bold text-blue-600 uppercase tracking-wider">
+            <span className="text-sm font-bold text-blue-600 uppercase tracking-wider">
               Listening Studio • Luyện nghe &amp; Chép chính tả
             </span>
-            <h3 className="text-lg font-bold text-slate-900 mt-0.5">
+            <h3 className="text-xl sm:text-2xl font-bold text-slate-900 mt-1">
               {editingDictationCard ? "Chỉnh sửa bài luyện nghe TOEIC" : "Tạo bài luyện nghe TOEIC mới"}
             </h3>
           </div>
           <button
             type="button"
             onClick={() => setShowDictationModal(false)}
-            className="w-8 h-8 rounded-full bg-slate-100 hover:bg-slate-200 text-slate-500 flex items-center justify-center transition cursor-pointer"
+            className="w-10 h-10 rounded-full bg-slate-100 hover:bg-slate-200 text-slate-500 flex items-center justify-center transition cursor-pointer"
           >
             <X className="w-4 h-4" />
           </button>
         </div>
 
-        <form onSubmit={(e) => triggerSubmitWithStatus(e, dictationFormContentStatus)} className="space-y-3.5 text-xs font-medium">
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+        <form
+          onSubmit={(e) => triggerSubmitWithStatus(e, dictationFormContentStatus)}
+          className="flex min-h-0 flex-1 flex-col text-sm font-medium"
+        >
+          <div className="min-h-0 flex-1 space-y-5 overflow-y-auto py-5 pr-1 custom-scrollbar sm:pr-2">
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
             <div className="sm:col-span-2">
               <label className="block text-slate-700 font-bold mb-1">
                 Tiêu đề bài nghe <span className="text-red-500">*</span>
@@ -1567,7 +1571,7 @@ export const DictationFormModal: React.FC<DictationFormModalProps> = ({
             </div>
           </div>
 
-          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
             <div>
               <label className="block text-slate-700 font-bold mb-1" title="Nhập 0 nếu là bài nghe bổ trợ theo chủ đề không gắn Test số">
                 Test số <span className="text-[10px] font-normal text-slate-400">(0 = chủ đề)</span>
@@ -1995,25 +1999,25 @@ export const DictationFormModal: React.FC<DictationFormModalProps> = ({
                 Đoạn Transcript Tiếng Anh (Câu {safeIdx + 1}) <span className="text-red-500">*</span>
               </label>
               <textarea
-                rows={3}
+                rows={5}
                 placeholder="Ví dụ: Some workers are setting up a conference room for the annual shareholders meeting."
                 value={currentQ.fullTranscript || ""}
                 onChange={(e) => {
                   updateCurrentQuestion({ fullTranscript: e.target.value });
                   if (errorMsg) setErrorMsg(null);
                 }}
-                className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 text-xs font-medium focus:outline-hidden focus:border-blue-500 bg-white resize-none"
+                className="w-full resize-y rounded-xl border border-slate-200 bg-white px-3.5 py-3 text-sm font-medium focus:outline-hidden focus:border-blue-500"
               />
             </div>
 
             <div>
               <label className="block text-slate-700 font-bold mb-1">Bản dịch nghĩa Tiếng Việt (Câu {safeIdx + 1})</label>
               <textarea
-                rows={2}
+                rows={3}
                 placeholder="Ví dụ: Một số công nhân đang sắp xếp phòng hội thảo cho cuộc họp cổ đông thường niên."
                 value={currentQ.vietnameseTranslation || ""}
                 onChange={(e) => updateCurrentQuestion({ vietnameseTranslation: e.target.value })}
-                className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 text-xs font-medium focus:outline-hidden focus:border-blue-500 bg-white resize-none"
+                className="w-full resize-y rounded-xl border border-slate-200 bg-white px-3.5 py-3 text-sm font-medium focus:outline-hidden focus:border-blue-500"
               />
             </div>
 
@@ -2330,30 +2334,31 @@ export const DictationFormModal: React.FC<DictationFormModalProps> = ({
               ⚠️ {errorMsg}
             </div>
           )}
+          </div>
 
-          <div className="flex flex-wrap items-center justify-between gap-2 pt-3 border-t border-slate-100">
-            <span className="text-[11px] text-slate-500">
+          <div className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-t border-slate-200 bg-white pt-4">
+            <span className="text-sm text-slate-600">
               Tổng cộng <strong>{dictationQuestionsList.length} câu</strong> trong bài luyện nghe này
             </span>
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
               <button
                 type="button"
                 onClick={() => setShowDictationModal(false)}
-                className="px-4 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-semibold cursor-pointer"
+                className="px-5 py-3 rounded-xl bg-slate-100 text-slate-800 hover:bg-slate-200 text-sm font-semibold cursor-pointer focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-slate-500"
               >
                 Hủy
               </button>
               <button
                 type="button"
                 onClick={(e) => triggerSubmitWithStatus(e, "DRAFT")}
-                className="px-4 py-2 rounded-xl bg-amber-100 hover:bg-amber-200 text-amber-900 border border-amber-300 text-xs font-bold cursor-pointer"
+                className="px-5 py-3 rounded-xl bg-amber-100 text-amber-950 hover:bg-amber-200 text-sm font-bold cursor-pointer focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-amber-700"
               >
                 📝 Lưu bản nháp
               </button>
               <button
                 type="button"
                 onClick={(e) => triggerSubmitWithStatus(e, "PUBLISHED")}
-                className="px-5 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold shadow-xs cursor-pointer"
+                className="px-6 py-3 rounded-xl bg-blue-700 text-white hover:bg-blue-800 text-sm font-bold shadow-xs cursor-pointer focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-700"
               >
                 🚀 {editingDictationCard ? "Lưu & Xuất bản" : "Tạo & Xuất bản"}
               </button>
@@ -2678,26 +2683,30 @@ export const LevelFormModal: React.FC<LevelFormModalProps> = ({
   };
 
   return (
-    <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4">
-      <div className="bg-white rounded-3xl max-w-2xl w-full p-6 shadow-2xl border border-slate-200 space-y-4 animate-in zoom-in-95 duration-150 max-h-[90vh] overflow-y-auto custom-scrollbar">
-        <div className="flex items-center justify-between">
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 p-2 backdrop-blur-xs sm:p-4">
+      <div className="flex max-h-[95dvh] w-full max-w-6xl flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white p-5 shadow-2xl animate-in zoom-in-95 duration-150 sm:rounded-3xl sm:p-8">
+        <div className="flex shrink-0 items-center justify-between border-b border-slate-100 pb-4">
           <div>
-            <span className="text-xs font-bold text-blue-600 uppercase tracking-wider">{levelFormPart}</span>
-            <h3 className="text-lg font-bold text-slate-900">
+            <span className="text-sm font-bold text-blue-600 uppercase tracking-wider">{levelFormPart}</span>
+            <h3 className="text-xl sm:text-2xl font-bold text-slate-900 mt-1">
               {editingLevelCard ? "Chỉnh sửa chủ điểm" : "Thêm chủ điểm luyện nghe mới"}
             </h3>
           </div>
           <button
             type="button"
             onClick={() => setShowLevelModal(false)}
-            className="w-8 h-8 rounded-full bg-slate-100 hover:bg-slate-200 text-slate-500 flex items-center justify-center transition cursor-pointer"
+            className="w-10 h-10 rounded-full bg-slate-100 hover:bg-slate-200 text-slate-500 flex items-center justify-center transition cursor-pointer"
           >
             <X className="w-4 h-4" />
           </button>
         </div>
 
-        <form onSubmit={(e) => triggerSubmitWithStatus(e, levelFormContentStatus)} className="space-y-3.5">
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+        <form
+          onSubmit={(e) => triggerSubmitWithStatus(e, levelFormContentStatus)}
+          className="flex min-h-0 flex-1 flex-col"
+        >
+          <div className="min-h-0 flex-1 space-y-5 overflow-y-auto py-5 pr-1 custom-scrollbar sm:pr-2">
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
             <div className="sm:col-span-2">
               <label className="block text-xs font-bold text-slate-700 mb-1">Tiêu đề chủ điểm *</label>
               <input
@@ -2730,7 +2739,7 @@ export const LevelFormModal: React.FC<LevelFormModalProps> = ({
             </div>
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
             <div>
               <label className="block text-xs font-bold text-slate-700 mb-1">Phần thi</label>
               <select
@@ -3288,29 +3297,31 @@ export const LevelFormModal: React.FC<LevelFormModalProps> = ({
             </div>
           )}
 
-          <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-100">
-            <span className="text-[11px] text-slate-500">
+          </div>
+
+          <div className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-t border-slate-200 bg-white pt-4">
+            <span className="text-sm text-slate-600">
               Tổng cộng <strong>{levelFormQuestionsList.length} câu hỏi</strong> trong chủ điểm này
             </span>
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
               <button
                 type="button"
                 onClick={() => setShowLevelModal(false)}
-                className="px-4 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-semibold cursor-pointer"
+                className="px-5 py-3 rounded-xl bg-slate-100 text-slate-800 hover:bg-slate-200 text-sm font-semibold cursor-pointer focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-slate-500"
               >
                 Hủy
               </button>
               <button
                 type="button"
                 onClick={(e) => triggerSubmitWithStatus(e, "DRAFT")}
-                className="px-4 py-2 rounded-xl bg-amber-100 hover:bg-amber-200 text-amber-900 border border-amber-300 text-xs font-bold cursor-pointer"
+                className="px-5 py-3 rounded-xl bg-amber-100 text-amber-950 hover:bg-amber-200 text-sm font-bold cursor-pointer focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-amber-700"
               >
                 📝 Lưu bản nháp
               </button>
               <button
                 type="button"
                 onClick={(e) => triggerSubmitWithStatus(e, "PUBLISHED")}
-                className="px-5 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold shadow-xs cursor-pointer"
+                className="px-6 py-3 rounded-xl bg-blue-700 text-white hover:bg-blue-800 text-sm font-bold shadow-xs cursor-pointer focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-700"
               >
                 🚀 {editingLevelCard ? "Lưu & Xuất bản" : "Tạo & Xuất bản"}
               </button>
