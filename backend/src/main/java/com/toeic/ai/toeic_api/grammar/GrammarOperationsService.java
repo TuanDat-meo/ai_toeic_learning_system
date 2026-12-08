@@ -7,6 +7,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 
+import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -647,7 +648,8 @@ public class GrammarOperationsService {
                 """, (rs, row) -> {
                     Map<String, Object> content = Map.of();
                     try {
-                        content = objectMapper.readValue(rs.getString("content_json"), Map.class);
+                        content = objectMapper.readValue(rs.getString("content_json"),
+                                new TypeReference<Map<String, Object>>() {});
                     } catch (Exception ignored) {
                     }
                     return new RevisionView(
@@ -667,7 +669,8 @@ public class GrammarOperationsService {
                 """, (rs, row) -> {
                     Map<String, Object> content = Map.of();
                     try {
-                        content = objectMapper.readValue(rs.getString("content_json"), Map.class);
+                        content = objectMapper.readValue(rs.getString("content_json"),
+                                new TypeReference<Map<String, Object>>() {});
                     } catch (Exception ignored) {
                     }
                     return new RevisionView(

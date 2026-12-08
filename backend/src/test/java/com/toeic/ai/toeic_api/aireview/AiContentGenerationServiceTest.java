@@ -142,7 +142,6 @@ class AiContentGenerationServiceTest {
         RestClient client = mock(RestClient.class);
         RestClient.RequestBodyUriSpec post = mock(RestClient.RequestBodyUriSpec.class);
         RestClient.RequestBodySpec request = mock(RestClient.RequestBodySpec.class);
-        RestClient.ResponseSpec response = mock(RestClient.ResponseSpec.class);
         ReflectionTestUtils.setField(service, "geminiClient", client);
         when(client.post()).thenReturn(post);
         when(post.uri(anyString(), any(Object[].class))).thenReturn(request);

@@ -219,6 +219,7 @@ export const CONTENT_TYPES: ContentTypeConfig[] = [
     },
     documentExtensions: ['pdf', 'png', 'jpg', 'jpeg', 'webp', 'doc', 'docx', 'txt', 'md'],
     mediaExtensions: ['mp3', 'wav', 'm4a', 'mp4', 'png', 'jpg', 'jpeg', 'webp'],
+    hidden: true,
   },
   {
     id: 'READING',
@@ -227,6 +228,7 @@ export const CONTENT_TYPES: ContentTypeConfig[] = [
     sample: { title: 'Office notice', part: 'PART_7', content: 'The office will be closed...', topic: 'Workplace', difficulty: 'EASY', source: 'Practice set', audioUrl: 'https://example.com/reading_passage.mp3', imageUrl: 'https://example.com/office_notice.png' },
     documentExtensions: ['pdf', 'png', 'jpg', 'jpeg', 'webp', 'doc', 'docx', 'txt', 'html', 'md'],
     mediaExtensions: ['mp3', 'wav', 'm4a', 'mp4', 'png', 'jpg', 'jpeg', 'webp'],
+    hidden: true,
   },
   {
     id: 'QUESTION',

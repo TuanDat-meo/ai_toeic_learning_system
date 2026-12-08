@@ -8,7 +8,6 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.security.core.Authentication;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
-import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
@@ -202,6 +201,26 @@ public class QuestionBankAdminController {
             @RequestParam(defaultValue = "0") int page,
             @RequestParam(defaultValue = "20") int size) {
         return conflictService.list(status, page, size);
+    }
+
+    @GetMapping("/conflicts/clusters")
+    public QuestionBankConflictService.ConflictClusterPage listConflictClusters(
+            @RequestParam(defaultValue = "0") int page,
+            @RequestParam(defaultValue = "20") int size) {
+        return conflictService.listOpenClusters(page, size);
+    }
+
+    @GetMapping("/conflicts/clusters/{id}")
+    public QuestionBankConflictService.ConflictClusterDetail getConflictCluster(@PathVariable long id) {
+        return conflictService.clusterDetail(id);
+    }
+
+    @PostMapping("/conflicts/clusters/{id}/resolve")
+    public QuestionBankConflictService.ClusterResolutionResult resolveConflictCluster(
+            @PathVariable long id,
+            @RequestBody QuestionBankConflictService.ClusterResolutionRequest request,
+            Authentication authentication) {
+        return conflictService.resolveCluster(id, request, resolveAdminId(authentication));
     }
 
     @GetMapping("/conflicts/{id}")

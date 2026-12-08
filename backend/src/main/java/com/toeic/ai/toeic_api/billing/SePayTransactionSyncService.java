@@ -8,7 +8,6 @@ import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
 import java.time.format.DateTimeParseException;
 import java.util.List;
-import java.util.Map;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
@@ -123,7 +122,7 @@ public class SePayTransactionSyncService {
                 String description = java.util.stream.Stream.of(
                                 item.transactionContent(), item.code(), item.referenceNumber())
                         .filter(part -> part != null && !part.isBlank())
-                        .map(String::trim)
+                        .map(value -> value.trim())
                         .collect(java.util.stream.Collectors.joining(" "));
                 if (description.isEmpty()) continue;
                 if (transactions.confirmSePayPayment(description, amountIn, parseTransferTime(item.transactionDate()))) {

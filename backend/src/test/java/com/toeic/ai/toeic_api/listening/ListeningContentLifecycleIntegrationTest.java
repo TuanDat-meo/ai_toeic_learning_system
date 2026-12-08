@@ -3,6 +3,8 @@ package com.toeic.ai.toeic_api.listening;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import java.util.Objects;
+
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -39,8 +41,10 @@ class ListeningContentLifecycleIntegrationTest {
         assertThat(created.contentStatus()).isEqualTo("DRAFT");
         assertThat(created.questions()).hasSize(1);
         assertThat(created.questions().getFirst().fullTranscript()).isEqualTo("Could you send the report?");
-        assertThat(service.listAdminCards()).extracting(ListeningDictationCard::id).contains(created.id());
-        assertThat(service.listCards(null)).extracting(ListeningDictationCard::id).doesNotContain(created.id());
+        assertThat(service.listAdminCards()).extracting(card -> Objects.requireNonNull(card).id())
+                .contains(created.id());
+        assertThat(service.listCards(null)).extracting(card -> Objects.requireNonNull(card).id())
+                .doesNotContain(created.id());
 
         var updated = service.updateCard(created.id(), request(title + " updated", "PUBLISHED", "Part 3", "The meeting begins at noon."));
         assertThat(updated.title()).isEqualTo(title + " updated");
@@ -127,14 +131,17 @@ class ListeningContentLifecycleIntegrationTest {
         assertThat(created.part()).isEqualTo("Part 4");
         assertThat(created.contentStatus()).isEqualTo("DRAFT");
         assertThat(created.rules()).containsExactly("Listen for the reason.");
-        assertThat(service.listAdminUnits()).extracting(ListeningService.ListeningUnit::id).contains(created.id());
-        assertThat(service.listUnits()).extracting(ListeningService.ListeningUnit::id).doesNotContain(created.id());
+        assertThat(service.listAdminUnits()).extracting(unit -> Objects.requireNonNull(unit).id())
+                .contains(created.id());
+        assertThat(service.listUnits()).extracting(unit -> Objects.requireNonNull(unit).id())
+                .doesNotContain(created.id());
 
         var updated = service.updateUnit(created.id(), unitRequest(title + " edited", "DRAFT", "4", java.util.List.of("Track key details.")));
         assertThat(updated.title()).isEqualTo(title + " edited");
         assertThat(updated.rules()).containsExactly("Track key details.");
         assertThat(service.updateUnitPublicationStatus(created.id(), "PUBLISHED").contentStatus()).isEqualTo("PUBLISHED");
-        assertThat(service.listUnits()).extracting(ListeningService.ListeningUnit::id).contains(created.id());
+        assertThat(service.listUnits()).extracting(unit -> Objects.requireNonNull(unit).id())
+                .contains(created.id());
 
         service.deleteUnit(created.id());
         assertThatThrownBy(() -> service.updateUnit(created.id(), request)).isInstanceOf(ResponseStatusException.class);

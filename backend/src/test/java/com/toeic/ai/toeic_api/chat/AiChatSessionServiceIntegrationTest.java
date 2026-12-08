@@ -29,12 +29,14 @@ class AiChatSessionServiceIntegrationTest {
         assertThat(appended.sessionTitle()).isEqualTo("hello TOEIC");
         var messages = sessions.getSessionMessages(first.sessionId(), user, false);
         assertThat(messages).hasSize(4);
-        assertThat(messages).extracting(AiChatSessionService.SessionMessage::role).contains("user", "model");
-        assertThat(messages).extracting(AiChatSessionService.SessionMessage::content)
+        assertThat(messages).extracting(message -> java.util.Objects.requireNonNull(message).role())
+                .contains("user", "model");
+        assertThat(messages).extracting(message -> java.util.Objects.requireNonNull(message).content())
                 .contains("  hello   TOEIC  ", "Hello reply", "follow-up", "Follow-up reply");
 
         var summaries = sessions.listUserSessions(user, false);
-        assertThat(summaries).extracting(AiChatSessionService.SessionSummary::id).contains(first.sessionId());
+        assertThat(summaries)
+                .extracting(summary -> java.util.Objects.requireNonNull(summary).id()).contains(first.sessionId());
         assertThat(summaries.getFirst().messageCount()).isEqualTo(4);
         assertThat(summaries.getFirst().lastMessage()).isNotBlank();
     }
@@ -61,9 +63,11 @@ class AiChatSessionServiceIntegrationTest {
         var studentSession = sessions.recordExchange(student, null, false, "student prompt", "answer");
         var adminSession = sessions.recordExchange(admin, null, true, "admin prompt", "admin answer");
 
-        assertThat(sessions.listUserSessions(student, false)).extracting(AiChatSessionService.SessionSummary::id)
+        assertThat(sessions.listUserSessions(student, false))
+                .extracting(summary -> java.util.Objects.requireNonNull(summary).id())
                 .contains(studentSession.sessionId()).doesNotContain(adminSession.sessionId());
-        assertThat(sessions.listUserSessions(admin, true)).extracting(AiChatSessionService.SessionSummary::id)
+        assertThat(sessions.listUserSessions(admin, true))
+                .extracting(summary -> java.util.Objects.requireNonNull(summary).id())
                 .contains(adminSession.sessionId());
         assertThatThrownBy(() -> sessions.getSessionMessages(adminSession.sessionId(), admin, false))
                 .isInstanceOf(ResponseStatusException.class)

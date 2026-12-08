@@ -71,7 +71,7 @@ class VocabularyFoundationIntegrationTest {
 
         // Student sees only PUBLISHED & released set, and only APPROVED word
         List<VocabularyService.VocabularyTestSet> studentSummaries = vocabularyService.listSetSummaries("TEST");
-        assertThat(studentSummaries).extracting(VocabularyService.VocabularyTestSet::id)
+        assertThat(studentSummaries).extracting(set -> java.util.Objects.requireNonNull(set).id())
                 .contains(publishedSetId)
                 .doesNotContain(futureSetId);
 
@@ -82,7 +82,7 @@ class VocabularyFoundationIntegrationTest {
         assertThat(pubSummary.wordCount()).isEqualTo(1);
 
         VocabularyService.VocabularyTestSet studentDetails = vocabularyService.getSetDetails(publishedSetId, studentId);
-        assertThat(studentDetails.words()).extracting(VocabularyService.VocabularyWord::id)
+        assertThat(studentDetails.words()).extracting(word -> java.util.Objects.requireNonNull(word).id())
                 .containsExactly(approvedWordId);
 
         assertThatThrownBy(() -> vocabularyService.getSetDetails(futureSetId, studentId))
@@ -98,7 +98,7 @@ class VocabularyFoundationIntegrationTest {
 
         // Admin sees both sets and both words
         VocabularyService.VocabularyTestSet adminDetails = vocabularyService.getSetDetails(publishedSetId, studentId, true);
-        assertThat(adminDetails.words()).extracting(VocabularyService.VocabularyWord::id)
+        assertThat(adminDetails.words()).extracting(word -> java.util.Objects.requireNonNull(word).id())
                 .containsExactlyInAnyOrder(approvedWordId, draftWordId);
     }
 
@@ -127,7 +127,7 @@ class VocabularyFoundationIntegrationTest {
                         "sai", null, 800, null, null));
         assertThat(answer.correct()).isFalse();
         assertThat(vocabularyService.getWeakVocabularyWords(studentId, 50))
-                .extracting(VocabularyService.WeakVocabularyWord::wordId)
+                .extracting(word -> java.util.Objects.requireNonNull(word).wordId())
                 .contains(created.id());
 
         // Delete set1 -> word stays alive in set2, set_id moves to set2, word_count in set2 is 1
@@ -213,10 +213,10 @@ class VocabularyFoundationIntegrationTest {
         jdbc.update("INSERT INTO vocabulary_set_words (set_id, word_id, order_index) VALUES (?, ?, 0)", orphanSet, wordId);
 
         assertThat(vocabularyService.listSetSummaries("TEST"))
-                .extracting(VocabularyService.VocabularyTestSet::id)
+                .extracting(set -> java.util.Objects.requireNonNull(set).id())
                 .contains(orphanSet);
         assertThat(vocabularyService.getSetDetails(orphanSet, studentId).words())
-                .extracting(VocabularyService.VocabularyWord::id)
+                .extracting(word -> java.util.Objects.requireNonNull(word).id())
                 .containsExactly(wordId);
     }
 

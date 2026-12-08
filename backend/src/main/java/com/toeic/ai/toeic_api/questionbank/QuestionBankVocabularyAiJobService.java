@@ -8,6 +8,7 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
 
@@ -75,7 +76,7 @@ public class QuestionBankVocabularyAiJobService {
         }
         List<VocabularyWord> words = resolveWords(request);
         String scope = request.setId() == null || request.setId().isBlank()
-                ? "WORDS:" + sha256(words.stream().map(VocabularyWord::id).sorted().toList().toString())
+                ? "WORDS:" + sha256(words.stream().map(word -> Objects.requireNonNull(word).id()).sorted().toList().toString())
                 : "SET:" + request.setId().trim();
         jdbc.execute((org.springframework.jdbc.core.ConnectionCallback<Void>) connection -> {
             try (var statement = connection.prepareStatement("SELECT pg_advisory_xact_lock(hashtextextended(?, 0))")) {
@@ -94,7 +95,7 @@ public class QuestionBankVocabularyAiJobService {
         }
 
         UUID jobId = UUID.randomUUID();
-        String wordJson = writeJson(words.stream().map(VocabularyWord::id).toList());
+        String wordJson = writeJson(words.stream().map(word -> Objects.requireNonNull(word).id()).toList());
         jdbc.update("""
                 INSERT INTO question_bank_vocabulary_ai_jobs (
                     id, set_id, request_key, requested_word_ids, status, total_words, requested_by
@@ -146,7 +147,7 @@ public class QuestionBankVocabularyAiJobService {
                     }
                     var raw = aiContentGenerationService.generateRawVocabularyQuestion(
                             word.word(), word.meaning(), word.example(),
-                            distractors.stream().map(VocabularyWord::word).toList());
+                            distractors.stream().map(distractor -> Objects.requireNonNull(distractor).word()).toList());
                     generated++;
                     ParsedQuestion question = parseAndValidate(raw.payload(), word);
                     Map<String, Object> metadata = Map.of(
@@ -246,7 +247,7 @@ public class QuestionBankVocabularyAiJobService {
         LinkedHashSet<String> requestedIds = new LinkedHashSet<>();
         if (request.wordIds() != null) {
             request.wordIds().stream().filter(id -> id != null && !id.isBlank())
-                    .map(String::trim).forEach(requestedIds::add);
+                    .map(id -> Objects.requireNonNull(id).trim()).forEach(requestedIds::add);
         }
         if (!hasSet && requestedIds.isEmpty()) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Cần chỉ định bộ từ hoặc danh sách từ.");
@@ -322,7 +323,7 @@ public class QuestionBankVocabularyAiJobService {
         JsonNode optionsNode = payload.path("options");
         Map<String, String> options = new LinkedHashMap<>();
         if (optionsNode.isObject()) {
-            optionsNode.fields().forEachRemaining(entry -> options.put(
+            optionsNode.properties().forEach(entry -> options.put(
                     entry.getKey().trim().toUpperCase(Locale.ROOT), entry.getValue().asText("").trim()));
         } else if (optionsNode.isArray()) {
             for (int i = 0; i < optionsNode.size() && i < 4; i++) {
@@ -338,7 +339,7 @@ public class QuestionBankVocabularyAiJobService {
         if (options.size() != 4 || !options.keySet().equals(Set.of("A", "B", "C", "D"))) {
             throw new IllegalArgumentException("Phải có đúng bốn lựa chọn A/B/C/D.");
         }
-        if (options.values().stream().anyMatch(String::isBlank)) {
+        if (options.values().stream().anyMatch(value -> Objects.requireNonNull(value).isBlank())) {
             throw new IllegalArgumentException("Có lựa chọn bị trống.");
         }
         if (options.values().stream().map(value -> value.toLowerCase(Locale.ROOT)).distinct().count() != 4) {
@@ -353,8 +354,7 @@ public class QuestionBankVocabularyAiJobService {
             throw new IllegalArgumentException("Nội dung câu hỏi làm lộ đáp án.");
         }
         long explicitlyCorrect = optionsNode.isObject()
-                ? java.util.stream.StreamSupport.stream(
-                        java.util.Spliterators.spliteratorUnknownSize(optionsNode.fields(), 0), false)
+                ? optionsNode.properties().stream()
                         .filter(entry -> entry.getValue().path("isCorrect").asBoolean(false)).count()
                 : optionsNode.isArray()
                         ? java.util.stream.StreamSupport.stream(optionsNode.spliterator(), false)

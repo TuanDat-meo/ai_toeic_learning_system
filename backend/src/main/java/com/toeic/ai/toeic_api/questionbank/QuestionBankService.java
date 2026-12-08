@@ -71,9 +71,38 @@ public class QuestionBankService {
 
     public record LegacyGroupBackfillPreviewResult(int ungroupedQuestions, List<LegacyGroupCandidate> certainGroups, List<LegacyGroupCandidate> uncertainGroups) {}
 
-    public record StimulusUpdateRequest(String passage, String bilingualPassage, String audioUrl, String imageUrl, String transcript, String translation) {}
+    public record StimulusUpdateRequest(
+            String passage,
+            String bilingualPassage,
+            String audioUrl,
+            String imageUrl,
+            String transcript,
+            String translation,
+            List<Map<String, Object>> passages
+    ) {
+        public StimulusUpdateRequest(
+                String passage,
+                String bilingualPassage,
+                String audioUrl,
+                String imageUrl,
+                String transcript,
+                String translation) {
+            this(passage, bilingualPassage, audioUrl, imageUrl, transcript, translation, null);
+        }
+    }
 
-    public record StimulusDto(long id, String part, String passage, String bilingualPassage, String audioUrl, String imageUrl, String transcript, String translation, String stimulusHash) {}
+    public record StimulusDto(
+            long id,
+            String part,
+            String passage,
+            String bilingualPassage,
+            List<Map<String, Object>> passages,
+            String audioUrl,
+            String imageUrl,
+            String transcript,
+            String translation,
+            String stimulusHash
+    ) {}
 
     @Transactional
     public UploadedMedia uploadMedia(MultipartFile file) {
@@ -191,7 +220,7 @@ public class QuestionBankService {
         List<QuestionBankOption> options = new ArrayList<>();
         JsonNode optionsNode = source.path("options");
         if (optionsNode.isObject()) {
-            optionsNode.fields().forEachRemaining(entry -> options.add(new QuestionBankOption(
+            optionsNode.properties().forEach(entry -> options.add(new QuestionBankOption(
                     entry.getKey().toUpperCase(Locale.ROOT), entry.getValue().asText(), entry.getKey().equalsIgnoreCase(answer))));
         } else if (optionsNode.isArray()) {
             optionsNode.forEach(option -> options.add(new QuestionBankOption(
@@ -882,9 +911,7 @@ public class QuestionBankService {
         }
         Map<String, JsonNode> optionValues = new LinkedHashMap<>();
         if (options != null && options.isObject()) {
-            var fields = options.fields();
-            while (fields.hasNext()) {
-                Map.Entry<String, JsonNode> option = fields.next();
+            for (Map.Entry<String, JsonNode> option : options.properties()) {
                 optionValues.put(option.getKey().trim().toUpperCase(Locale.ROOT), option.getValue());
             }
         } else if (options != null && options.isArray()) {
@@ -982,7 +1009,7 @@ public class QuestionBankService {
     @Transactional
     public StimulusDto updateStimulus(long stimulusId, StimulusUpdateRequest request, UUID adminId) {
         List<Map<String, Object>> rows = jdbc.queryForList(
-                "SELECT id, part FROM question_bank_stimuli WHERE id = ?", stimulusId);
+                "SELECT id, part, passages::text AS passages_json FROM question_bank_stimuli WHERE id = ?", stimulusId);
         if (rows.isEmpty()) {
             throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Không tìm thấy stimulus " + stimulusId);
         }
@@ -1003,26 +1030,40 @@ public class QuestionBankService {
                     "Nhóm stimulus #" + stimulusId + " có câu hỏi đang bị khóa. Vui lòng tạo phiên bản mới cho từng câu thay vì sửa trực tiếp.");
         }
         String part = String.valueOf(rows.getFirst().get("part"));
+        String passagesJson = request.passages() == null
+                ? String.valueOf(rows.getFirst().get("passages_json"))
+                : writeJson(request.passages());
         String hash = QuestionBankHashUtil.computeStimulusHash(
-                part, request.passage(), "[]", request.audioUrl(), request.imageUrl(), request.transcript());
+                part, request.passage(), passagesJson, request.audioUrl(), request.imageUrl(), request.transcript());
         jdbc.update("""
                 UPDATE question_bank_stimuli
                 SET passage = ?, bilingual_passage = ?, audio_url = ?, image_url = ?,
-                    transcript = ?, translation = ?, stimulus_hash = ?, updated_at = now()
+                    transcript = ?, translation = ?, passages = ?::jsonb, stimulus_hash = ?, updated_at = now()
                 WHERE id = ?
                 """,
                 blankToNull(request.passage()), blankToNull(request.bilingualPassage()),
                 blankToNull(request.audioUrl()), blankToNull(request.imageUrl()),
                 blankToNull(request.transcript()), blankToNull(request.translation()),
-                hash, stimulusId);
+                passagesJson, hash, stimulusId);
         recordAudit(adminId, "QB_STIMULUS_UPDATE", String.valueOf(stimulusId), "Updated stimulus " + stimulusId);
         return jdbc.queryForObject("""
-                SELECT id, part, passage, bilingual_passage, audio_url, image_url, transcript, translation, stimulus_hash
+                SELECT id, part, passage, bilingual_passage, passages::text AS passages_json,
+                       audio_url, image_url, transcript, translation, stimulus_hash
                 FROM question_bank_stimuli WHERE id = ?
                 """, (rs, rowNum) -> new StimulusDto(
                 rs.getLong("id"), rs.getString("part"), rs.getString("passage"),
-                rs.getString("bilingual_passage"), rs.getString("audio_url"), rs.getString("image_url"),
-                rs.getString("transcript"), rs.getString("translation"), rs.getString("stimulus_hash")), stimulusId);
+                rs.getString("bilingual_passage"), parsePassages(rs.getString("passages_json"), stimulusId),
+                rs.getString("audio_url"), rs.getString("image_url"), rs.getString("transcript"),
+                rs.getString("translation"), rs.getString("stimulus_hash")), stimulusId);
+    }
+
+    private List<Map<String, Object>> parsePassages(String passagesJson, long stimulusId) {
+        if (passagesJson == null || passagesJson.isBlank()) return List.of();
+        try {
+            return objectMapper.readValue(passagesJson, new TypeReference<>() {});
+        } catch (Exception ex) {
+            throw new IllegalStateException("Không thể đọc danh sách đoạn văn stimulus #" + stimulusId, ex);
+        }
     }
 
     public LegacyGroupBackfillPreviewResult previewLegacyGroupBackfill() {
@@ -1527,7 +1568,8 @@ public class QuestionBankService {
     private Map<String, String> optionsMap(List<QuestionBankOption> options) {
         Map<String, String> map = new LinkedHashMap<>();
         if (options == null) return map;
-        options.stream().sorted(java.util.Comparator.comparing(QuestionBankOption::id))
+        options.stream().sorted(java.util.Comparator.comparing(option ->
+                        Objects.requireNonNull(option).id()))
                 .forEach(option -> map.put(option.id().trim().toUpperCase(Locale.ROOT), option.text().trim()));
         return map;
     }
@@ -1538,9 +1580,7 @@ public class QuestionBankService {
             JsonNode root = objectMapper.readTree(json);
             Map<String, String> options = new LinkedHashMap<>();
             if (root.isObject()) {
-                var fields = root.fields();
-                while (fields.hasNext()) {
-                    Map.Entry<String, JsonNode> entry = fields.next();
+                for (Map.Entry<String, JsonNode> entry : root.properties()) {
                     if (entry.getValue().isTextual()) options.put(entry.getKey(), entry.getValue().asText());
                 }
             } else if (root.isArray()) {
@@ -1580,7 +1620,7 @@ public class QuestionBankService {
         if (tags == null || tags.isEmpty()) return List.of();
         return tags.stream()
                 .filter(Objects::nonNull)
-                .map(String::trim)
+                .map(tag -> Objects.requireNonNull(tag).trim())
                 .filter(s -> !s.isBlank())
                 .distinct()
                 .limit(20)

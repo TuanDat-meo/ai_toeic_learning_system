@@ -7,6 +7,7 @@ import {
   chunkIdsForBulk,
   compareQuestionSourceValues,
   collectGroupQuestionIds,
+  getOriginDisplayLabel,
   isQuestionLockConflictError,
   MAX_BULK_BATCH_SIZE,
   mergeBulkOutcomes,
@@ -28,6 +29,10 @@ test("chunkIdsForBulk splits >500 IDs into 500-item batches and deduplicates", (
   assert.equal(batches[0].length, MAX_BULK_BATCH_SIZE);
   assert.equal(batches[1].length, MAX_BULK_BATCH_SIZE);
   assert.equal(batches[2].length, 205);
+});
+
+test("chunkIdsForBulk normalizes numeric IDs from API responses", () => {
+  assert.deepEqual(chunkIdsForBulk([101, " 102 ", 101, ""]), [["101", "102"]]);
 });
 
 test("mergeBulkOutcomes aggregates counts and item outcomes across batches", () => {
@@ -78,6 +83,10 @@ test("collectGroupQuestionIds deduplicates and trims group question IDs", () => 
   assert.deepEqual(ids, ["101", "102"]);
 });
 
+test("collectGroupQuestionIds normalizes numeric question IDs", () => {
+  assert.deepEqual(collectGroupQuestionIds([{ id: 101 }, { id: " 102 " }]), ["101", "102"]);
+});
+
 test("isQuestionLockConflictError detects HTTP 409 and lock conflict messages", () => {
   assert.equal(isQuestionLockConflictError(409, "Conflict"), true);
   assert.equal(isQuestionLockConflictError(400, "Câu hỏi đang bị khóa bởi đề đã xuất bản"), true);
@@ -105,4 +114,9 @@ test("source metadata parser safely rejects invalid and non-object JSON", () => 
   assert.deepEqual(parseQuestionSourceMetadata('{"sourcePage":"4"}'), { sourcePage: "4" });
   assert.equal(parseQuestionSourceMetadata("not-json"), null);
   assert.equal(parseQuestionSourceMetadata("[]"), null);
+});
+
+test("origin labels include grammar and vocabulary question sources", () => {
+  assert.equal(getOriginDisplayLabel("GRAMMAR"), "Ngữ pháp");
+  assert.equal(getOriginDisplayLabel("VOCABULARY"), "Từ vựng");
 });

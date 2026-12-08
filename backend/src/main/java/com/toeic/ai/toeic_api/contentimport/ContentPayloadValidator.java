@@ -514,7 +514,7 @@ public class ContentPayloadValidator {
             ObjectNode mergedOptions = currentOptions.isObject()
                     ? (ObjectNode) currentOptions.deepCopy()
                     : objectMapper.createObjectNode();
-            inlineOptions.fields().forEachRemaining(entry -> {
+            inlineOptions.properties().forEach(entry -> {
                 if (!mergedOptions.hasNonNull(entry.getKey())
                         || mergedOptions.path(entry.getKey()).asText().isBlank()) {
                     mergedOptions.set(entry.getKey(), entry.getValue().deepCopy());
@@ -536,7 +536,7 @@ public class ContentPayloadValidator {
                 ? (ObjectNode) question.path("underlinedParts").deepCopy()
                 : objectMapper.createObjectNode();
 
-        options.fields().forEachRemaining(entry -> {
+        options.properties().forEach(entry -> {
             if (!entry.getValue().isTextual()) return;
             Matcher underlineMatcher = UNDERLINE_MARKER.matcher(entry.getValue().asText());
             if (!underlineMatcher.find()) return;
@@ -610,7 +610,7 @@ public class ContentPayloadValidator {
         }
         if (inferred.isEmpty() && (normalizedContext.contains("nguyên âm") || normalizedContext.contains("vowel")
                 || normalizedContext.contains("'ee'") || normalizedContext.contains("'ea'"))) {
-            options.fields().forEachRemaining(entry -> {
+            options.properties().forEach(entry -> {
                 if (!entry.getValue().isTextual()) return;
                 Matcher vowelGroup = Pattern.compile("(?i)[aeiou]{1,3}")
                         .matcher(entry.getValue().asText());
@@ -653,7 +653,7 @@ public class ContentPayloadValidator {
 
     private boolean hasDuplicateOptionTexts(ObjectNode options) {
         List<String> values = new ArrayList<>();
-        options.fields().forEachRemaining(entry -> {
+        options.properties().forEach(entry -> {
             if (entry.getValue().isTextual()) {
                 values.add(entry.getValue().asText().trim().toLowerCase(Locale.ROOT));
             }
@@ -663,7 +663,7 @@ public class ContentPayloadValidator {
 
     private void addOptionSuffixes(ObjectNode options, Map<String, String> result, String suffixPattern) {
         Pattern pattern = Pattern.compile("(?i)(" + suffixPattern + ")$");
-        options.fields().forEachRemaining(entry -> {
+        options.properties().forEach(entry -> {
             if (!entry.getValue().isTextual()) return;
             Matcher matcher = pattern.matcher(entry.getValue().asText());
             if (matcher.find()) result.put(entry.getKey(), matcher.group(1));
@@ -672,7 +672,7 @@ public class ContentPayloadValidator {
 
     private void addOptionMatches(ObjectNode options, Map<String, String> result, String expression) {
         Pattern pattern = Pattern.compile(expression);
-        options.fields().forEachRemaining(entry -> {
+        options.properties().forEach(entry -> {
             if (!entry.getValue().isTextual()) return;
             Matcher matcher = pattern.matcher(entry.getValue().asText());
             if (matcher.find()) result.put(entry.getKey(), matcher.group());
@@ -1134,7 +1134,7 @@ public class ContentPayloadValidator {
         }
         if (options.isObject()) {
             ArrayNode converted = objectMapper.createArrayNode();
-            options.fields().forEachRemaining(entry -> {
+            options.properties().forEach(entry -> {
                 ObjectNode item = objectMapper.createObjectNode();
                 item.put("id", entry.getKey());
                 item.put("text", entry.getValue().asText());

@@ -2,7 +2,6 @@ package com.toeic.ai.toeic_api.questionbank;
 
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
-import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -381,7 +380,7 @@ public class QuestionBankVocabularyService {
         }
         List<String> clean = ids.stream()
                 .filter(s -> s != null && !s.isBlank())
-                .map(String::trim)
+                .map(value -> value.trim())
                 .distinct()
                 .toList();
         if (clean.isEmpty() || clean.size() > MAX_BULK_ITEMS) {

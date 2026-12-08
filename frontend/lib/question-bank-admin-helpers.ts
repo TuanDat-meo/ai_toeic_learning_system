@@ -43,9 +43,9 @@ export function canApplyVocabReconcile(
 }
 
 export function collectGroupQuestionIds(
-  questions: ReadonlyArray<{ id: string }>,
+  questions: ReadonlyArray<{ id: string | number }>,
 ): string[] {
-  return Array.from(new Set(questions.map((q) => q.id.trim()).filter(Boolean)));
+  return Array.from(new Set(questions.map((q) => String(q.id).trim()).filter(Boolean)));
 }
 
 export function isQuestionLockConflictError(
@@ -144,6 +144,8 @@ export function getOriginDisplayLabel(origin: string | null | undefined): string
       return 'Import';
     case 'GRAMMAR':
       return 'Ngữ pháp';
+    case 'VOCABULARY':
+      return 'Từ vựng';
     default:
       return origin || 'Chưa phân loại';
   }

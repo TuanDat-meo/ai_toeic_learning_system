@@ -169,4 +169,15 @@ class SystemSettingsServiceIntegrationTest {
                 "SELECT count(*) FROM audit_logs WHERE user_id = ? AND entity_type = 'SYSTEM_SETTINGS'",
                 Integer.class, adminId)).isEqualTo(1);
     }
+
+    @Test
+    void publicSettingsEndpointReturnsExtendedSettings() throws Exception {
+        mockMvc.perform(get("/api/settings/public"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.defaultTargetScore").isNumber())
+                .andExpect(jsonPath("$.aiDailyChatLimitFree").isNumber())
+                .andExpect(jsonPath("$.showExplanationImmediately").isBoolean())
+                .andExpect(jsonPath("$.preventCopyingExam").isBoolean())
+                .andExpect(jsonPath("$.maintenanceMode").isBoolean());
+    }
 }

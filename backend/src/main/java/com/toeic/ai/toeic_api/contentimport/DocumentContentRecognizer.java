@@ -113,7 +113,8 @@ public class DocumentContentRecognizer {
                 : vocabularyFieldMapping.entrySet().stream()
                         .filter(entry -> entry.getKey() != null && entry.getValue() != null
                                 && !entry.getValue().isBlank())
-                        .collect(java.util.stream.Collectors.toMap(Map.Entry::getKey,
+                        .collect(java.util.stream.Collectors.toMap(
+                                entry -> java.util.Objects.requireNonNull(entry).getKey(),
                                 entry -> entry.getValue().trim()));
         if (fieldMapping.keySet().stream().anyMatch(key ->
                 !Set.of("word", "meaning", "pos", "ipa", "exampleEn", "exampleVi").contains(key))

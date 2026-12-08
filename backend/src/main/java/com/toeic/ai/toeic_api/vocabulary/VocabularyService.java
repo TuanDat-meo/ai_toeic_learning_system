@@ -17,6 +17,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
 import java.util.regex.Pattern;
@@ -855,7 +856,7 @@ public class VocabularyService {
                     }
                 }
                 Set<String> wrongWordIds = mmResult.wrongWords().stream()
-                        .map(GameScoringCalculator.WrongWordDetail::vocabularyId)
+                        .map(detail -> Objects.requireNonNull(detail).vocabularyId())
                         .collect(Collectors.toSet());
                 Set<String> rewardedWordIds = new HashSet<>();
                 for (var a : attempts) {
@@ -2351,11 +2352,11 @@ public class VocabularyService {
                       AND (w.audio_url IS NULL OR BTRIM(w.audio_url) = '')
                     """);
             List<Object> args = new ArrayList<>();
-            if (hasSetId) {
+            if (setId != null && !setId.isBlank()) {
                 sql.append(" AND sw.set_id = ?");
                 args.add(setId.trim());
             }
-            if (hasOrigin) {
+            if (origin != null && !origin.isBlank() && !"ALL".equalsIgnoreCase(origin)) {
                 sql.append(" AND s.origin = ?");
                 args.add(origin.trim().toUpperCase(Locale.ROOT));
             }

@@ -87,7 +87,6 @@ public class GeminiChatService {
     private final RestClient ollamaRestClient;
     private final String apiKey;
     private final String configuredModel;
-    private final String ollamaBaseUrl;
     private final String ollamaModel;
     private final tools.jackson.databind.ObjectMapper objectMapper = new tools.jackson.databind.ObjectMapper();
 
@@ -118,7 +117,6 @@ public class GeminiChatService {
 
         this.apiKey = apiKey != null ? apiKey.trim() : "";
         this.configuredModel = configuredModel != null && !configuredModel.isBlank() ? configuredModel : "gemini-3.5-flash";
-        this.ollamaBaseUrl = ollamaBaseUrl;
         this.ollamaModel = ollamaModel;
     }
 
@@ -137,7 +135,7 @@ public class GeminiChatService {
         String lastPrompt = messages.stream()
                 .filter(turn -> "user".equals(turn.role()))
                 .reduce((first, second) -> second)
-                .map(AiChatTurn::content)
+                .map(turn -> java.util.Objects.requireNonNull(turn).content())
                 .orElse(messages.getLast().content());
         String normalizedKey = BuiltInAssistantEngine.normalize(lastPrompt);
         String rolePrefix = isAdmin ? "ADMIN:" : "STUDENT:";

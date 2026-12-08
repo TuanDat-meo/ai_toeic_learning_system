@@ -67,7 +67,7 @@ public class SePayWebhookController {
         String description = java.util.stream.Stream.of(
                         event.content(), event.description(), event.code(), event.referenceCode())
                 .filter(part -> part != null && !part.isBlank())
-                .map(String::trim)
+                .map(value -> value.trim())
                 .collect(java.util.stream.Collectors.joining(" "));
         if (description.isEmpty()) {
             log.warn("SePay webhook rejected because transfer description is empty (eventId={})", event.id());

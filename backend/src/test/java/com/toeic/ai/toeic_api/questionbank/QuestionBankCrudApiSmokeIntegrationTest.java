@@ -269,6 +269,7 @@ class QuestionBankCrudApiSmokeIntegrationTest {
                 "SELECT deleted_at IS NULL FROM toeic_question_bank WHERE id = ?", Boolean.class, secondId)).isTrue();
 
         long duplicateId = postQuestion(question("CRUD smoke updated"), 201).path("id").asLong();
+        assertThat(duplicateId).isNotEqualTo(questionId);
         assertThat(jdbc.queryForObject("""
                 SELECT count(*) FROM toeic_question_bank
                 WHERE content_hash = (SELECT content_hash FROM toeic_question_bank WHERE id = ?)
@@ -287,15 +288,18 @@ class QuestionBankCrudApiSmokeIntegrationTest {
         long canonicalId = detail.path("questionA").path("id").asLong();
         assertThat(detail.path("questionB").path("id").asLong()).isPositive();
         JsonNode merged = postJson("/api/admin/question-bank/v2/conflicts/" + mergedConflictId + "/resolve",
-                "{\"action\":\"MERGE\",\"canonicalQuestionId\":" + canonicalId + "}", 200);
+                "{\"action\":\"MERGE\",\"canonicalQuestionId\":" + canonicalId
+                        + ",\"note\":\"Confirmed canonical answer\",\"confirmedCorrectAnswer\":\"A\"}", 200);
         assertThat(merged.path("status").asText()).isEqualTo("MERGED");
 
         long keptConflictId = createConflictPair("Smoke KEEP " + adminId, "keep-");
         assertThat(postJson("/api/admin/question-bank/v2/conflicts/" + keptConflictId + "/resolve",
-                "{\"action\":\"KEEP_BOTH\"}", 200).path("status").asText()).isEqualTo("KEEP_BOTH");
+                "{\"action\":\"KEEP_BOTH\",\"note\":\"Keep both meanings\"}", 200)
+                .path("status").asText()).isEqualTo("KEEP_BOTH");
         long ignoredConflictId = createConflictPair("Smoke IGNORE " + adminId, "ignore-");
         assertThat(postJson("/api/admin/question-bank/v2/conflicts/" + ignoredConflictId + "/resolve",
-                "{\"action\":\"IGNORE\"}", 200).path("status").asText()).isEqualTo("IGNORED");
+                "{\"action\":\"IGNORE\",\"note\":\"Reviewed as unrelated\"}", 200)
+                .path("status").asText()).isEqualTo("IGNORED");
 
         assertBadPayload(new QuestionBankQuestionRequest(null, "Part 5", "missing options", null, null, null,
                 List.of(new QuestionBankOption("A", "A", true)), "A", "Grammar", "650-750", null, "DRAFT"));
@@ -412,7 +416,9 @@ class QuestionBankCrudApiSmokeIntegrationTest {
                     : reason.contains("options") ? "INVALID_OPTIONS"
                     : reason.contains("đáp án") || reason.contains("dap an") ? "INVALID_ANSWER"
                     : "OTHER_VALIDATION";
-            errorReasons.merge(category, 1, Integer::sum);
+            errorReasons.merge(category, 1, (existing, increment) ->
+                    Math.addExact(java.util.Objects.requireNonNull(existing),
+                            java.util.Objects.requireNonNull(increment)));
         }
         System.out.printf("Import error reasons: %s%n", errorReasons);
 

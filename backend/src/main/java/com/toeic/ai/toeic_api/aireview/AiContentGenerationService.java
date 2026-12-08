@@ -109,8 +109,11 @@ public class AiContentGenerationService {
                 moderationEnabled ? null : java.sql.Timestamp.from(Instant.now()));
 
         AiContentPublishService.PublishedTarget publishedTarget = null;
+        String message;
         if (!moderationEnabled) {
             publishedTarget = publishService.publish(contentType, parsedPayload, adminId);
+            message = "Chế độ Kiểm duyệt AI đang tắt — nội dung đã được phát hành ngay tới "
+                    + publishedTarget.targetLabel() + ".";
             auditLogService.record(
                     adminId,
                     "AUTO_PUBLISH_AI_CONTENT",
@@ -119,6 +122,7 @@ public class AiContentGenerationService {
                     "Tự động phát hành nội dung AI vì chế độ Kiểm duyệt AI đang tắt (" + publishedTarget.targetLabel() + ").",
                     ipAddress);
         } else {
+            message = "AI đã tạo nội dung mới và đưa vào hàng đợi Chờ duyệt (chưa hiển thị cho học viên).";
             auditLogService.record(
                     adminId,
                     "GENERATE_AI_CONTENT",
@@ -143,10 +147,6 @@ public class AiContentGenerationService {
                 null,
                 null,
                 publishedTarget);
-
-        String message = moderationEnabled
-                ? "AI đã tạo nội dung mới và đưa vào hàng đợi Chờ duyệt (chưa hiển thị cho học viên)."
-                : "Chế độ Kiểm duyệt AI đang tắt — nội dung đã được phát hành ngay tới " + publishedTarget.targetLabel() + ".";
 
         return new GenerateResult(item, moderationEnabled, publishedTarget, message);
     }

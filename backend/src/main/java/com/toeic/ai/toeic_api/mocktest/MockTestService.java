@@ -23,7 +23,6 @@ import org.springframework.web.server.ResponseStatusException;
 
 import com.toeic.ai.toeic_api.learning.StudyPlanService;
 import com.toeic.ai.toeic_api.listening.ListeningService;
-import com.toeic.ai.toeic_api.questionbank.QuestionBankHashUtil;
 import com.toeic.ai.toeic_api.questionbank.QuestionBankService;
 import com.toeic.ai.toeic_api.reading.ReadingService;
 import com.toeic.ai.toeic_api.vocabulary.VocabularyExtractionRequestedEvent;
@@ -187,9 +186,10 @@ public class MockTestService {
                 RETURNING id
                 """, Integer.class, request.volId().trim(), request.title().trim(), toDatabaseDifficulty(request.difficulty()),
                 request.description(), request.durationMinutes(), request.status(), keyVocab);
-        if (testId != null) {
-            publishMockTestVocabExtraction(testId, request.title().trim(), request.keyVocab(), List.of());
+        if (testId == null) {
+            throw new IllegalStateException("Creating mock test did not return its generated id.");
         }
+        publishMockTestVocabExtraction(testId, request.title().trim(), request.keyVocab(), List.of());
         return findTest(testId);
     }
 
@@ -505,13 +505,13 @@ public class MockTestService {
         if (questionSourceChangeGateway == null) {
             throw new IllegalStateException("Question Bank source-change gateway is unavailable.");
         }
-        var syncOutcome = questionBankAggregationService.areSourceQuestionsUnchanged(
+        if (!questionBankAggregationService.areSourceQuestionsUnchanged(
                 com.toeic.ai.toeic_api.questionbank.QuestionBankAggregationService.SOURCE_MOCK_TEST,
-                mockSourceId, bankQuestions)
-                ? null
-                : questionSourceChangeGateway.publishAndSync(
+                mockSourceId, bankQuestions)) {
+            questionSourceChangeGateway.publishAndSync(
                         com.toeic.ai.toeic_api.questionbank.QuestionBankAggregationService.SOURCE_MOCK_TEST,
                         mockSourceId, normalizedTitle, bankQuestions, overrideEdited);
+        }
         for (int i = 0; i < normalizedItems.size(); i++) {
             var item = normalizedItems.get(i);
             String sourceItemKey = "Q" + item.questionNum();
@@ -732,176 +732,6 @@ public class MockTestService {
         return "PART_7";
     }
 
-    private String computeImportGroupKey(String bankPart, String audioUrl, String passage) {
-        if ("PART_3".equals(bankPart) || "PART_4".equals(bankPart)) {
-            String audioId = QuestionBankHashUtil.extractMediaIdentity(audioUrl);
-            return audioId.isBlank() ? null : "AUDIO:" + audioId;
-        }
-        if ("PART_6".equals(bankPart) || "PART_7".equals(bankPart)) {
-            String normPassage = QuestionBankHashUtil.normalizeText(passage);
-            return normPassage.isBlank() ? null : "PASSAGE:" + QuestionBankHashUtil.computeStimulusHash(
-                    bankPart, passage, "[]", null, null, null);
-        }
-        return null;
-    }
-
-    private MockTestImportResult.ImportQuestionOutcome upsertImportedBankQuestion(
-            int testId,
-            String sourceId,
-            String sourceItemKey,
-            String externalCode,
-            String bankPart,
-            String qText,
-            MockTestImportRequest.MockTestImportQuestionItem q,
-            Map<String, String> cleanOpts,
-            String ans,
-            String bankDifficultyBand,
-            String bankStatus,
-            String skill,
-            Long stimulusId,
-            int groupOrder,
-            String contentHash,
-            boolean overrideEdited,
-            int qNum) {
-        List<Map<String, Object>> existingRows = jdbc.queryForList("""
-                SELECT id, external_code, version, edited_by_admin
-                FROM toeic_question_bank
-                WHERE source_type = 'MOCK_TEST' AND source_id = ? AND source_item_key = ?
-                  AND is_current = TRUE AND deleted_at IS NULL
-                ORDER BY id DESC LIMIT 1
-                """, sourceId, sourceItemKey);
-
-        if (existingRows.isEmpty()) {
-            existingRows = jdbc.queryForList("""
-                    SELECT id, external_code, version, edited_by_admin
-                    FROM toeic_question_bank
-                    WHERE external_code = ? AND deleted_at IS NULL
-                    ORDER BY id DESC LIMIT 1
-                    """, externalCode);
-        }
-
-        if (!existingRows.isEmpty()) {
-            Map<String, Object> existing = existingRows.getFirst();
-            long existingId = ((Number) existing.get("id")).longValue();
-            boolean editedByAdmin = Boolean.TRUE.equals(existing.get("edited_by_admin"));
-
-            if (editedByAdmin && !overrideEdited) {
-                return new MockTestImportResult.ImportQuestionOutcome(
-                        qNum, "SKIPPED_EDITED", "Bỏ qua do đã chỉnh tay bởi admin", existingId);
-            }
-
-            boolean locked = questionBankService != null && questionBankService.isQuestionLocked(existingId);
-            Boolean usedInOtherTest = jdbc.queryForObject(
-                    "SELECT EXISTS (SELECT 1 FROM mock_test_question_links WHERE question_id = ? AND test_id <> ?)",
-                    Boolean.class, existingId, testId);
-
-            if ((editedByAdmin && overrideEdited) || locked || Boolean.TRUE.equals(usedInOtherTest)) {
-                int oldVersion = existing.get("version") != null ? ((Number) existing.get("version")).intValue() : 1;
-                int nextVersion = oldVersion + 1;
-                String oldCode = existing.get("external_code") != null
-                        ? String.valueOf(existing.get("external_code"))
-                        : externalCode;
-                String newCode = QuestionBankService.buildVersionedExternalCode(oldCode, nextVersion);
-
-                jdbc.update("UPDATE toeic_question_bank SET is_current = FALSE, updated_at = now() WHERE id = ?", existingId);
-
-                Long newId = jdbc.queryForObject("""
-                        INSERT INTO toeic_question_bank (
-                            external_code, part, question_text, passage, bilingual_passage,
-                            audio_url, image_url, options, option_translations, correct_answer,
-                            explanation, transcript, translation, trap_note, vocab_list,
-                            difficulty, status, skill,
-                            origin, source_type, source_id, source_item_key, source_status,
-                            auto_generated, edited_by_admin, approval_status,
-                            stimulus_id, group_order, content_hash, version, parent_question_id, is_current, updated_at
-                        ) VALUES (
-                            ?, ?, ?, ?, ?,
-                            ?, ?, ?::jsonb, ?::jsonb, ?,
-                            ?, ?, ?, ?, ?::jsonb,
-                            ?, ?, ?,
-                            'MOCK_TEST', 'MOCK_TEST', ?, ?, 'ACTIVE',
-                            TRUE, FALSE, 'APPROVED',
-                            ?, ?, ?, ?, ?, TRUE, now()
-                        )
-                        RETURNING id
-                        """, Long.class,
-                        newCode, bankPart, qText,
-                        blankToNull(q.passage()), blankToNull(q.bilingualPassage()),
-                        blankToNull(q.audioUrl()), blankToNull(q.imageUrl()),
-                        toJson(cleanOpts), toJson(q.optionTranslations() == null ? Map.of() : q.optionTranslations()),
-                        ans, blankToNull(q.explanation()),
-                        blankToNull(q.transcript()), blankToNull(q.translation()), blankToNull(q.trapNote()),
-                        toJson(q.vocabList() == null ? List.of() : q.vocabList()),
-                        bankDifficultyBand, bankStatus, skill,
-                        sourceId, sourceItemKey,
-                        stimulusId, groupOrder, contentHash, nextVersion, existingId);
-                if (editedByAdmin && overrideEdited) {
-                    log.info("MOCK_TEST_IMPORT_OVERRIDE_EDITED testId={} oldId={} newId={} version={}",
-                            testId, existingId, newId, nextVersion);
-                    return new MockTestImportResult.ImportQuestionOutcome(
-                            qNum, "NEW_VERSION_OVERRIDE", "Tạo phiên bản mới ghi đè bản đã chỉnh tay (overrideEdited=true)", newId);
-                }
-                return new MockTestImportResult.ImportQuestionOutcome(
-                        qNum, "NEW_VERSION", "Tạo phiên bản mới do câu bị khóa hoặc thuộc đề khác", newId);
-            }
-
-            jdbc.update("""
-                    UPDATE toeic_question_bank
-                    SET part = ?, question_text = ?, passage = ?, bilingual_passage = ?,
-                        audio_url = ?, image_url = ?, options = ?::jsonb, option_translations = ?::jsonb,
-                        correct_answer = ?, explanation = ?, transcript = ?, translation = ?, trap_note = ?,
-                        vocab_list = ?::jsonb, difficulty = ?, status = ?, skill = ?,
-                        origin = 'MOCK_TEST', source_type = 'MOCK_TEST', source_id = ?, source_item_key = ?,
-                        source_status = 'ACTIVE', auto_generated = TRUE, approval_status = 'APPROVED',
-                        stimulus_id = ?, group_order = ?, content_hash = ?, updated_at = now()
-                    WHERE id = ?
-                    """,
-                    bankPart, qText,
-                    blankToNull(q.passage()), blankToNull(q.bilingualPassage()),
-                    blankToNull(q.audioUrl()), blankToNull(q.imageUrl()),
-                    toJson(cleanOpts), toJson(q.optionTranslations() == null ? Map.of() : q.optionTranslations()),
-                    ans, blankToNull(q.explanation()),
-                    blankToNull(q.transcript()), blankToNull(q.translation()), blankToNull(q.trapNote()),
-                    toJson(q.vocabList() == null ? List.of() : q.vocabList()),
-                    bankDifficultyBand, bankStatus, skill,
-                    sourceId, sourceItemKey, stimulusId, groupOrder, contentHash, existingId);
-            return new MockTestImportResult.ImportQuestionOutcome(
-                    qNum, "UPDATED_IN_PLACE", "Cập nhật tại chỗ", existingId);
-        }
-
-        Long createdId = jdbc.queryForObject("""
-                INSERT INTO toeic_question_bank (
-                    external_code, part, question_text, passage, bilingual_passage,
-                    audio_url, image_url, options, option_translations, correct_answer,
-                    explanation, transcript, translation, trap_note, vocab_list,
-                    difficulty, status, skill,
-                    origin, source_type, source_id, source_item_key, source_status,
-                    auto_generated, edited_by_admin, approval_status,
-                    stimulus_id, group_order, content_hash, version, is_current, updated_at
-                ) VALUES (
-                    ?, ?, ?, ?, ?,
-                    ?, ?, ?::jsonb, ?::jsonb, ?,
-                    ?, ?, ?, ?, ?::jsonb,
-                    ?, ?, ?,
-                    'MOCK_TEST', 'MOCK_TEST', ?, ?, 'ACTIVE',
-                    TRUE, FALSE, 'APPROVED',
-                    ?, ?, ?, 1, TRUE, now()
-                )
-                RETURNING id
-                """, Long.class,
-                externalCode, bankPart, qText,
-                blankToNull(q.passage()), blankToNull(q.bilingualPassage()),
-                blankToNull(q.audioUrl()), blankToNull(q.imageUrl()),
-                toJson(cleanOpts), toJson(q.optionTranslations() == null ? Map.of() : q.optionTranslations()),
-                ans, blankToNull(q.explanation()),
-                blankToNull(q.transcript()), blankToNull(q.translation()), blankToNull(q.trapNote()),
-                toJson(q.vocabList() == null ? List.of() : q.vocabList()),
-                bankDifficultyBand, bankStatus, skill,
-                sourceId, sourceItemKey, stimulusId, groupOrder, contentHash);
-        return new MockTestImportResult.ImportQuestionOutcome(
-                qNum, "CREATED", "Tạo câu hỏi mới", createdId);
-    }
-
     private String cleanBaseMockTitle(String raw) {
         if (raw == null) return "ETS TOEIC";
         return raw.replaceAll("(?i)\\s*-\\s*(?:Full\\s*Test|Full\\s*7\\s*Part|Part\\s*[1-7]).*$", "")
@@ -911,10 +741,6 @@ public class MockTestService {
 
     private String normalizeWhitespace(String value) {
         return value == null ? "" : value.trim().replaceAll("\\s+", " ");
-    }
-
-    private String blankToNull(String value) {
-        return value == null || value.isBlank() ? null : value.trim();
     }
 
     private String inferYear(String volId, String title) {
@@ -1461,11 +1287,11 @@ public class MockTestService {
             if (root == null || root.isNull()) return Collections.emptyMap();
             Map<String, String> out = new LinkedHashMap<>();
             if (root.isObject()) {
-                root.fields().forEachRemaining(entry -> {
-                    if (entry.getValue() != null && !entry.getValue().isNull()) {
-                        out.put(entry.getKey(), entry.getValue().asText());
+                for (Map.Entry<String, com.fasterxml.jackson.databind.JsonNode> property : root.properties()) {
+                    if (property.getValue() != null && !property.getValue().isNull()) {
+                        out.put(property.getKey(), property.getValue().asText());
                     }
-                });
+                }
                 return out;
             }
             if (root.isArray()) {

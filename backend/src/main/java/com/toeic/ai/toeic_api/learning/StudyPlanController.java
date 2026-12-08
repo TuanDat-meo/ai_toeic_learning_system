@@ -17,8 +17,6 @@ import org.springframework.web.server.ResponseStatusException;
 import com.toeic.ai.toeic_api.user.ManagedUser;
 import com.toeic.ai.toeic_api.user.UserAccountService;
 
-import jakarta.validation.Valid;
-
 @RestController
 @RequestMapping("/api/study-plan")
 public class StudyPlanController {

@@ -10,7 +10,6 @@ import java.util.concurrent.Callable;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 
-import com.toeic.ai.toeic_api.listening.ListeningService;
 import com.toeic.ai.toeic_api.mocktest.MockTestImportRequest;
 import com.toeic.ai.toeic_api.mocktest.MockTestService;
 import com.toeic.ai.toeic_api.mocktest.MockTestUpsertRequest;
@@ -35,9 +34,6 @@ class VocabularyExtractionIntegrationTest {
 
     @Autowired
     private ReadingService readingService;
-
-    @Autowired
-    private ListeningService listeningService;
 
     @Autowired
     private MockTestService mockTestService;
@@ -145,7 +141,7 @@ class VocabularyExtractionIntegrationTest {
 
         // Auto-generated DRAFT set is hidden from students
         assertThat(vocabularyService.listSetSummaries(null))
-                .extracting(VocabularyService.VocabularyTestSet::id)
+                .extracting(set -> java.util.Objects.requireNonNull(set).id())
                 .doesNotContain(first.setId());
     }
 

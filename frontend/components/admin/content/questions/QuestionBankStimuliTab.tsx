@@ -37,6 +37,7 @@ export const QuestionBankStimuliTab: React.FC<QuestionBankStimuliTabProps> = ({
 
   const [selectedDetail, setSelectedDetail] = useState<StimulusDetailDto | null>(null);
   const [editPassage, setEditPassage] = useState("");
+  const [editPassages, setEditPassages] = useState<{ label?: string; content: string; textVi?: string }[]>([]);
   const [editAudioUrl, setEditAudioUrl] = useState("");
   const [editTranscript, setEditTranscript] = useState("");
   const [saving, setSaving] = useState(false);
@@ -64,6 +65,7 @@ export const QuestionBankStimuliTab: React.FC<QuestionBankStimuliTabProps> = ({
       const d = await getStimulusDetailV2(stimulusId);
       setSelectedDetail(d);
       setEditPassage(d.stimulus.passage || "");
+      setEditPassages(d.stimulus.passages || []);
       setEditAudioUrl(d.stimulus.audioUrl || "");
       setEditTranscript(d.stimulus.transcript || "");
     } catch (err) {
@@ -75,8 +77,14 @@ export const QuestionBankStimuliTab: React.FC<QuestionBankStimuliTabProps> = ({
     if (!selectedDetail) return;
     try {
       setSaving(true);
+      const passageText = editPassages.length > 0
+        ? editPassages.map((passage, index) =>
+            `${passage.label || `Văn bản ${index + 1}`}\n${passage.content}`,
+          ).join("\n\n")
+        : editPassage.trim();
       await updateStimulusGroup(selectedDetail.stimulus.id, {
-        passage: editPassage.trim() || null,
+        passage: passageText || null,
+        passages: editPassages.length > 0 ? editPassages : null,
         audioUrl: editAudioUrl.trim() || null,
         imageUrl: selectedDetail.stimulus.imageUrl,
         transcript: editTranscript.trim() || null,
@@ -119,16 +127,6 @@ export const QuestionBankStimuliTab: React.FC<QuestionBankStimuliTabProps> = ({
 
   return (
     <div className="space-y-4">
-      <div className="rounded-2xl border border-amber-200 bg-amber-50 p-3 text-xs text-amber-900 flex items-start gap-2">
-        <Info className="w-4 h-4 shrink-0 mt-0.5" />
-        <div>
-          <strong>Giới hạn hiện tại của Part 7 đa đoạn:</strong> Cột{" "}
-          <code>reading_exercise_cards.passages</code> hiện đang rỗng nên các bài đọc Part 7 nhiều đoạn
-          vẫn gom chung vào một khối <code>passage</code> (kèm phân tách <code>=== Văn bản N ===</code>{" "}
-          nếu có), chưa tự tách thành nhiều bản ghi đoạn văn riêng biệt.
-        </div>
-      </div>
-
       <div className="flex items-center justify-between gap-2">
         <select
           value={part}
@@ -187,7 +185,9 @@ export const QuestionBankStimuliTab: React.FC<QuestionBankStimuliTabProps> = ({
                   </div>
                 </div>
                 <p className="text-slate-600 line-clamp-2">
-                  {s.passage || s.transcript || s.audioUrl || "(Nhóm media)"}
+                  {s.passages?.length
+                    ? `${s.passages.length} đoạn văn · ${s.passages[0].content}`
+                    : s.passage || s.transcript || s.audioUrl || "(Nhóm media)"}
                 </p>
               </button>
             ))
@@ -250,16 +250,54 @@ export const QuestionBankStimuliTab: React.FC<QuestionBankStimuliTabProps> = ({
                 </div>
               </div>
 
-              <label className="block">
-                <span className="font-semibold text-slate-700">Đoạn văn dùng chung</span>
-                <textarea
-                  rows={5}
-                  disabled={selectedDetail.stimulus.anyLocked}
-                  value={editPassage}
-                  onChange={(e) => setEditPassage(e.target.value)}
-                  className="mt-1 w-full rounded-xl border border-slate-200 px-3 py-2 disabled:bg-slate-100"
-                />
-              </label>
+              {selectedDetail.stimulus.anyLocked && (
+                <div className="rounded-xl border border-rose-200 bg-rose-50 p-3 text-rose-800 flex items-start gap-2">
+                  <Info className="w-4 h-4 shrink-0 mt-0.5" />
+                  <p>
+                    <strong>Đang khóa:</strong> câu thuộc đề đã xuất bản hoặc đã có bài làm. Đây là khóa bảo vệ
+                    dữ liệu, không phải trạng thái duyệt; không thể sửa ngữ liệu nhóm trực tiếp. Khi sửa câu hỏi,
+                    hệ thống tạo phiên bản mới để giữ nguyên đề và lịch sử làm bài.
+                  </p>
+                </div>
+              )}
+
+              {editPassages.length > 0 ? (
+                <div className="space-y-2">
+                  <span className="font-semibold text-slate-700">Các đoạn văn của stimulus</span>
+                  {editPassages.map((passage, index) => (
+                    <label className="block" key={`${passage.label || "passage"}-${index}`}>
+                      <span className="text-slate-600">
+                        {passage.label || `Văn bản ${index + 1}`}
+                      </span>
+                      <textarea
+                        rows={4}
+                        disabled={selectedDetail.stimulus.anyLocked}
+                        value={passage.content}
+                        onChange={(event) => {
+                          const content = event.target.value;
+                          setEditPassages((current) =>
+                            current.map((item, itemIndex) =>
+                              itemIndex === index ? { ...item, content } : item,
+                            ),
+                          );
+                        }}
+                        className="mt-1 w-full rounded-xl border border-slate-200 px-3 py-2 disabled:bg-slate-100"
+                      />
+                    </label>
+                  ))}
+                </div>
+              ) : (
+                <label className="block">
+                  <span className="font-semibold text-slate-700">Đoạn văn dùng chung</span>
+                  <textarea
+                    rows={5}
+                    disabled={selectedDetail.stimulus.anyLocked}
+                    value={editPassage}
+                    onChange={(e) => setEditPassage(e.target.value)}
+                    className="mt-1 w-full rounded-xl border border-slate-200 px-3 py-2 disabled:bg-slate-100"
+                  />
+                </label>
+              )}
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                 <label className="block">

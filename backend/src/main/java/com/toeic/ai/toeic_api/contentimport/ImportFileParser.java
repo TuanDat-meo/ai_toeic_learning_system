@@ -287,7 +287,7 @@ public class ImportFileParser {
         }
         if (value.isObject()) {
             List<String> entries = new ArrayList<>();
-            value.fields().forEachRemaining(entry -> {
+            value.properties().forEach(entry -> {
                 String text = grammarValueAsText(entry.getValue());
                 if (!text.isBlank()) entries.add(entry.getKey() + ": " + text);
             });
@@ -623,7 +623,7 @@ public class ImportFileParser {
             List<ParsedImportRow> rows = new ArrayList<>();
             for (int index = headerIndex + 1; index < records.size(); index++) {
                 List<String> cells = records.get(index);
-                if (cells.stream().allMatch(String::isBlank)) continue;
+                if (cells.stream().allMatch(cell -> cell.isBlank())) continue;
                 if (cells.size() > headers.size()) {
                     throw new IllegalArgumentException("Dòng " + (index + 1) + " có số cột không khớp tiêu đề.");
                 }
@@ -673,7 +673,7 @@ public class ImportFileParser {
                 List<ParsedImportRow> rows = new ArrayList<>();
                 for (int index = headerIndex + 1; index < tableRows.size(); index++) {
                     List<String> cells = tableRows.get(index).select("th,td").eachText();
-                    if (cells.stream().allMatch(String::isBlank)) continue;
+                    if (cells.stream().allMatch(cell -> cell.isBlank())) continue;
                     rows.add(questionRow(headers, cells, index + 1));
                 }
                 return requireRows(rows);
@@ -707,7 +707,7 @@ public class ImportFileParser {
         List<ParsedImportRow> result = new ArrayList<>();
         for (ParsedImportRow source : sourceRows) {
             ObjectNode data = objectMapper.createObjectNode();
-            source.data().fields().forEachRemaining(field -> {
+            source.data().properties().forEach(field -> {
                 String canonical = canonicalQuestionHeader(field.getKey());
                 if (!canonical.isBlank() && !canonical.equals("stt") && !field.getValue().isNull()) {
                     data.set(canonical, field.getValue().deepCopy());
