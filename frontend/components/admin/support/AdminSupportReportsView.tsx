@@ -25,12 +25,13 @@ import {
 import { AdminPageFrame, type AdminMetric } from "@/components/admin/AdminPageFrame";
 import { exportToExcel } from "@/lib/exportExcel";
 import {
+  getNotifications,
   getReports,
   updateSupportReport,
   deleteSupportReport,
   batchUpdateSupportReports,
   batchDeleteSupportReports,
-  markAllNotificationsRead,
+  markNotificationRead,
   broadcastSupportReportChange,
   subscribeSupportReportChanges,
   type SupportReport,
@@ -38,6 +39,7 @@ import {
   type SupportReportPriority,
   type SupportReportStatus,
 } from "@/lib/api/support";
+import { findUnreadSupportNotificationIds } from "@/lib/notification-helpers";
 
 const categoryLabels: Record<SupportReportCategory, { label: string; bg: string }> = {
   QUESTION_ERROR: { label: "Lỗi câu hỏi/đáp án", bg: "bg-amber-50 text-amber-700 border-amber-200" },
@@ -234,9 +236,6 @@ export function AdminSupportReportsView() {
     try {
       const data = await getReports();
       setReports(data);
-      if (typeof window !== "undefined") {
-        window.dispatchEvent(new Event("notification-updated"));
-      }
     } catch {
       showFeedback("Không thể tải danh sách phản hồi. Đang thử kết nối lại...", true);
       if (!isRetry) {
@@ -419,7 +418,8 @@ export function AdminSupportReportsView() {
     setCorrectionExplanation(String(snapshot.explanation || ""));
     setCorrectionPassage(String(snapshot.passage || ""));
 
-    // Tự động chuyển PENDING -> IN_PROGRESS khi Admin vào xem để số thông báo tự động giảm dần
+    // Tự động chuyển PENDING -> IN_PROGRESS và đánh dấu đã đọc thông báo ticket này khi Admin bấm vào xem
+    let changed = false;
     if (report.status === "PENDING") {
       try {
         const updated = await updateSupportReport(report.id, {
@@ -429,9 +429,23 @@ export function AdminSupportReportsView() {
         setReports((current) => current.map((r) => (r.id === updated.id ? updated : r)));
         setActiveReport((prev) => (prev && prev.id === updated.id ? { ...prev, status: "IN_PROGRESS" } : prev));
         broadcastSupportReportChange("STATUS_CHANGE", { id: report.id, status: "IN_PROGRESS" });
+        changed = true;
       } catch (err) {
         console.warn("Không thể tự động cập nhật trạng thái sang IN_PROGRESS:", err);
       }
+    }
+
+    try {
+      const notifs = await getNotifications(100);
+      const matchedIds = findUnreadSupportNotificationIds(notifs, report.ticketCode);
+      if (matchedIds.length > 0) {
+        await Promise.all(matchedIds.map((nid) => markNotificationRead(nid).catch(() => {})));
+        if (!changed) {
+          window.dispatchEvent(new Event("notification-updated"));
+        }
+      }
+    } catch {
+      // Ignore notification mark-read errors
     }
   }
 

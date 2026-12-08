@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Download } from 'lucide-react';
 import {
   createManagedUser,
@@ -10,6 +10,15 @@ import {
   type ManagedUser,
 } from '@/lib/api/admin';
 import { getCurrentUser, type AuthUser } from '@/lib/api/auth';
+import {
+  getNotifications,
+  markNotificationRead,
+  type AppNotification,
+} from '@/lib/api/support';
+import {
+  findUnreadUserNotificationIds,
+  isUserRegistrationNotification,
+} from '@/lib/notification-helpers';
 import { UserFormModal } from './UserFormModal';
 import { UserManagementTable } from './UserManagementTable';
 import { UserManagementToolbar } from './UserManagementToolbar';
@@ -40,6 +49,15 @@ export function AdminUsersManagement() {
   const [saving, setSaving] = useState(false);
   const [statusUser, setStatusUser] = useState<ManagedUser | null>(null);
   const [workingUserId, setWorkingUserId] = useState<string | null>(null);
+  const [userNotifs, setUserNotifs] = useState<AppNotification[]>([]);
+
+  const loadUserNotifs = useCallback(() => {
+    getNotifications(100)
+      .then((list) => {
+        setUserNotifs(list.filter(isUserRegistrationNotification));
+      })
+      .catch(() => {});
+  }, []);
 
   useEffect(() => {
     let active = true;
@@ -50,8 +68,51 @@ export function AdminUsersManagement() {
       })
       .finally(() => { if (active) setLoading(false); });
     getCurrentUser().then((user) => { if (active) setCurrentUser(user); }).catch(() => undefined);
-    return () => { active = false; };
-  }, []);
+    loadUserNotifs();
+    window.addEventListener('notification-updated', loadUserNotifs);
+    return () => {
+      active = false;
+      window.removeEventListener('notification-updated', loadUserNotifs);
+    };
+  }, [loadUserNotifs]);
+
+  const unreadUserNotifs = useMemo(
+    () => userNotifs.filter((n) => !n.isRead),
+    [userNotifs]
+  );
+
+  const unreadUserEmails = useMemo(() => {
+    const emails = new Set<string>();
+    unreadUserNotifs.forEach((n) => {
+      if (n.referenceId) emails.add(n.referenceId.trim().toLowerCase());
+    });
+    return emails;
+  }, [unreadUserNotifs]);
+
+  const markUserNotifsReadForEmail = useCallback(
+    async (email: string) => {
+      const matchedIds = findUnreadUserNotificationIds(userNotifs, email);
+      if (matchedIds.length === 0) return;
+      const idSet = new Set(matchedIds);
+      setUserNotifs((prev) =>
+        prev.map((n) => (idSet.has(n.id) ? { ...n, isRead: true } : n))
+      );
+      await Promise.all(matchedIds.map((id) => markNotificationRead(id).catch(() => {})));
+      window.dispatchEvent(new Event('notification-updated'));
+    },
+    [userNotifs]
+  );
+
+  const handleMarkAllUserNotifsRead = async () => {
+    if (unreadUserNotifs.length === 0) return;
+    const ids = unreadUserNotifs.map((n) => n.id);
+    const idSet = new Set(ids);
+    setUserNotifs((prev) =>
+      prev.map((n) => (idSet.has(n.id) ? { ...n, isRead: true } : n))
+    );
+    await Promise.all(ids.map((id) => markNotificationRead(id).catch(() => {})));
+    window.dispatchEvent(new Event('notification-updated'));
+  };
 
   const filteredUsers = filterManagedUsers(users, search, roleFilter, statusFilter);
   const pageCount = Math.max(1, Math.ceil(filteredUsers.length / pageSize));
@@ -89,6 +150,7 @@ export function AdminUsersManagement() {
     setFormError('');
     setNotice('');
     setFormOpen(true);
+    void markUserNotifsReadForEmail(user.email);
   }
 
   async function saveUser(draft: UserDraft) {
@@ -150,6 +212,17 @@ export function AdminUsersManagement() {
           <p className="mt-2 text-sm leading-6 text-slate-500 md:text-base">Theo dõi tài khoản, phân loại học viên và quản trị viên, kiểm soát quyền truy cập.</p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
+          {unreadUserNotifs.length > 0 && (
+            <button
+              type="button"
+              onClick={() => void handleMarkAllUserNotifsRead()}
+              className="inline-flex h-11 items-center gap-2 rounded-xl border border-rose-200 bg-rose-50 px-3.5 text-xs font-semibold text-rose-700 hover:bg-rose-100 transition cursor-pointer"
+              title="Đánh dấu đã xem toàn bộ thông báo học viên mới đăng ký"
+            >
+              <span>{unreadUserNotifs.length} học viên mới chưa xem</span>
+              <span className="underline">Đánh dấu đã xem</span>
+            </button>
+          )}
           <span className="mr-2 rounded-full border border-blue-200 bg-blue-50 px-3 py-2 text-sm font-semibold text-blue-700">{loading ? 'Đang tải...' : `${users.length.toLocaleString('vi-VN')} thành viên`}</span>
           <button type="button" disabled={loading || filteredUsers.length === 0} onClick={() => exportManagedUsersCsv(filteredUsers)} className="inline-flex h-11 items-center gap-2 rounded-xl border border-slate-200 bg-white px-4 text-sm font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50"><Download size={16} aria-hidden="true" />Xuất CSV</button>
           <button type="button" onClick={openCreateModal} className="inline-flex h-11 items-center gap-2 rounded-xl bg-blue-600 px-4 text-sm font-semibold text-white shadow-sm shadow-blue-600/20 hover:bg-blue-700"><span aria-hidden="true">+</span>Thêm tài khoản mới</button>
@@ -175,7 +248,7 @@ export function AdminUsersManagement() {
       {notice ? <p role="status" className="rounded-md border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-900">{notice}</p> : null}
       {error ? <div role="alert" className="flex flex-col gap-3 rounded-md border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800 sm:flex-row sm:items-center sm:justify-between"><p>{error}</p><button type="button" disabled={loading} onClick={() => { setLoading(true); void refreshUsers().finally(() => setLoading(false)); }} className="shrink-0 font-semibold underline underline-offset-2 disabled:opacity-50">Tải lại danh sách</button></div> : null}
 
-      <UserManagementTable users={pageUsers} loading={loading} hasError={Boolean(error)} hasAnyUsers={users.length > 0} currentUserId={currentUser?.id ?? null} workingUserId={workingUserId} currentPage={currentPage} pageSize={pageSize} totalCount={filteredUsers.length} pageCount={pageCount} onPageChange={setPage} onPageSizeChange={(size) => { setPageSize(size); setPage(1); }} onEdit={openEditModal} onChangeStatus={setStatusUser} />
+      <UserManagementTable users={pageUsers} unreadUserEmails={unreadUserEmails} loading={loading} hasError={Boolean(error)} hasAnyUsers={users.length > 0} currentUserId={currentUser?.id ?? null} workingUserId={workingUserId} currentPage={currentPage} pageSize={pageSize} totalCount={filteredUsers.length} pageCount={pageCount} onPageChange={setPage} onPageSizeChange={(size) => { setPageSize(size); setPage(1); }} onEdit={openEditModal} onChangeStatus={(u) => { setStatusUser(u); void markUserNotifsReadForEmail(u.email); }} />
 
       {formOpen ? <UserFormModal key={editingUser?.id ?? 'new-user'} user={editingUser} currentUserId={currentUser?.id ?? null} saving={saving} serverError={formError} onClose={closeForm} onSubmit={saveUser} onClearServerError={() => setFormError('')} /> : null}
       {statusUser ? <UserStatusConfirmModal user={statusUser} saving={workingUserId === statusUser.id} onClose={() => { if (!workingUserId) setStatusUser(null); }} onConfirm={() => void changeUserStatus()} /> : null}

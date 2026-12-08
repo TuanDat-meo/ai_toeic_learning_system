@@ -6,6 +6,7 @@ import { formatUserDate } from './userManagement';
 
 export function UserManagementTable({
   users,
+  unreadUserEmails,
   loading,
   hasError,
   hasAnyUsers,
@@ -21,6 +22,7 @@ export function UserManagementTable({
   onChangeStatus,
 }: {
   users: ManagedUser[];
+  unreadUserEmails?: Set<string>;
   loading: boolean;
   hasError: boolean;
   hasAnyUsers: boolean;
@@ -54,9 +56,31 @@ export function UserManagementTable({
             )) : users.map((user) => {
               const isSelf = currentUserId === user.id;
               const isWorking = workingUserId === user.id;
+              const isUnreadNewUser = Boolean(unreadUserEmails?.has(user.email.trim().toLowerCase()));
               return (
-                <tr key={user.id} className="transition hover:bg-blue-50/30">
-                  <td className="px-5 py-5"><div className="flex min-w-0 items-center gap-3"><span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full border border-blue-100 bg-blue-50 text-xs font-bold text-blue-700">{user.fullName.trim().split(/\s+/).slice(-2).map((part) => part[0]?.toLocaleUpperCase()).join('')}</span><span className="min-w-0"><span className="block truncate text-sm font-semibold text-slate-900">{user.fullName}{isSelf ? ' (Bạn)' : ''}</span><span className="mt-0.5 block truncate text-xs text-slate-500">{user.email}</span><span className="mt-1 block font-mono text-[10px] text-slate-400">ID: {user.id.slice(0, 8).toUpperCase()}</span></span></div></td>
+                <tr key={user.id} className={`transition hover:bg-blue-50/30 ${isUnreadNewUser ? 'bg-rose-50/25' : ''}`}>
+                  <td className="px-5 py-5">
+                    <button
+                      type="button"
+                      onClick={() => onEdit(user)}
+                      className="flex min-w-0 items-center gap-3 text-left cursor-pointer group"
+                      title={isUnreadNewUser ? 'Bấm để xem thông tin học viên mới & đánh dấu đã đọc thông báo' : 'Xem / chỉnh sửa tài khoản'}
+                    >
+                      <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full border border-blue-100 bg-blue-50 text-xs font-bold text-blue-700">{user.fullName.trim().split(/\s+/).slice(-2).map((part) => part[0]?.toLocaleUpperCase()).join('')}</span>
+                      <span className="min-w-0">
+                        <span className="flex items-center gap-1.5 truncate text-sm font-semibold text-slate-900 group-hover:text-blue-700">
+                          <span className="truncate">{user.fullName}{isSelf ? ' (Bạn)' : ''}</span>
+                          {isUnreadNewUser && (
+                            <span className="shrink-0 rounded-full bg-rose-600 px-1.5 py-0.5 text-[9px] font-bold uppercase tracking-wide text-white">
+                              Mới
+                            </span>
+                          )}
+                        </span>
+                        <span className="mt-0.5 block truncate text-xs text-slate-500">{user.email}</span>
+                        <span className="mt-1 block font-mono text-[10px] text-slate-400">ID: {user.id.slice(0, 8).toUpperCase()}</span>
+                      </span>
+                    </button>
+                  </td>
                   <td className="px-4 py-5"><span className={`inline-flex rounded-full border px-3 py-1.5 text-xs font-medium ${user.role === 'ADMIN' ? 'border-blue-200 bg-blue-50 text-blue-700' : user.role === 'TEACHER' ? 'border-violet-200 bg-violet-50 text-violet-700' : 'border-emerald-200 bg-emerald-50 text-emerald-700'}`}>{user.role === 'ADMIN' ? 'Quản trị viên' : user.role === 'TEACHER' ? 'Giáo viên' : 'Học viên'}</span><p className="mt-2 text-xs text-slate-400">{user.role === 'ADMIN' ? 'Quyền quản trị hệ thống' : user.role === 'TEACHER' ? 'Tài khoản giảng dạy' : 'Tài khoản học viên'}</p></td>
                   <td className="px-4 py-5"><span className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1.5 text-xs font-medium ${user.status === 'ACTIVE' ? 'border-emerald-200 bg-emerald-50 text-emerald-700' : 'border-slate-200 bg-slate-100 text-slate-600'}`}><span className={`h-1.5 w-1.5 rounded-full ${user.status === 'ACTIVE' ? 'bg-emerald-600' : 'bg-slate-400'}`} />{user.status === 'ACTIVE' ? 'Đang hoạt động' : 'Đã khóa'}</span></td>
                   <td className="px-4 py-5 text-sm text-slate-500">{formatUserDate(user.createdAt)}</td>
