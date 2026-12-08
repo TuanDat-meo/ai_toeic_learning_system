@@ -1,69 +1,194 @@
 "use client";
 
-import React, { useEffect, useState, useMemo } from "react";
-import { ClipboardCheck, Sparkles } from "lucide-react";
-import { MockTest, MockTestQuestion, TestItem, PracticeQuestion } from "@/app/admin/content/mock-tests/types";
-import { SAMPLE_EXAM_QUESTIONS, INITIAL_TESTS_VOL1, INITIAL_TESTS_VOL2 } from "@/app/admin/content/mock-tests/mockData";
-import { StudentMockTestCardGrid } from "@/components/student/mock-tests/StudentMockTestCardGrid";
+import React, { useEffect, useState, useMemo, useCallback } from "react";
+import { TestItem, PracticeQuestion } from "@/app/admin/content/mock-tests/types";
+import {
+  clearMyMockTestAttempts,
+  fetchMockTests,
+  fetchMockTestQuestions,
+  fetchMockTestScoringConfig,
+  fetchVisibleCollections,
+  submitMockTestAttempt,
+  type MockTestCollectionItem,
+} from "@/lib/api/mockTests";
+import type { MockTestScoringConfig } from "@/lib/mockTestScoring";
+import { StudentMockTestCardGrid } from "@/components/mock-tests/StudentMockTestCardGrid";
 import { MockTestExamModal } from "@/components/admin/content/mock-tests/MockTestExamModal";
 import { MockTestPracticeModal } from "@/components/admin/content/mock-tests/MockTestPracticeModal";
 import { MockTestTranscriptModal } from "@/components/admin/content/mock-tests/MockTestTranscriptModal";
 import { MockTestVocabModal } from "@/components/admin/content/mock-tests/MockTestVocabModal";
-import { LearningQuotaBadge } from "@/components/student/billing/LearningQuotaBadge";
+import { LearningQuotaBadge } from "@/components/billing/LearningQuotaBadge";
 import { consumeLearningFeature } from "@/lib/api/billing";
+import { getPublicSystemSettings } from "@/lib/api/system-settings";
 import { MockTestHistoryModal } from "@/components/admin/content/mock-tests/MockTestHistoryModal";
+import { getRedoWrongQuestions, saveItemProgress } from "@/lib/practiceProgress";
+import { useMockTestExamController } from "@/lib/useMockTestExamController";
+import { logStudySession } from "@/lib/studyTracker";
+import { playUnifiedAnswerSound } from "@/lib/sound";
 
 export default function StudentMockTestsPage() {
-  const [selectedVol, setSelectedVol] = useState<"vol1" | "vol2">("vol1");
-  const [testsVol1, setTestsVol1] = useState<TestItem[]>(INITIAL_TESTS_VOL1);
-  const [testsVol2, setTestsVol2] = useState<TestItem[]>(INITIAL_TESTS_VOL2);
+  const [selectedVol, setSelectedVol] = useState<string>("all");
+  const [maintenanceMode, setMaintenanceMode] = useState(false);
+  const [allTests, setAllTests] = useState<TestItem[]>([]);
+  const [collections, setCollections] = useState<MockTestCollectionItem[]>([]);
+  const [scoringConfig, setScoringConfig] = useState<MockTestScoringConfig | null>(null);
+  const [activeExamQuestions, setActiveExamQuestions] = useState<PracticeQuestion[]>([]);
+  const [activePracticeQuestions, setActivePracticeQuestions] = useState<PracticeQuestion[]>([]);
+  const [activeTranscriptQuestions, setActiveTranscriptQuestions] = useState<PracticeQuestion[]>([]);
+  const [catalogError, setCatalogError] = useState<string | null>(null);
 
-  const currentTests = selectedVol === "vol1" ? testsVol1 : testsVol2;
+  const visibleCollections = useMemo(() => {
+    if (collections.length > 0) return collections;
+    return [
+      {
+        id: "vol1",
+        name: "ETS 2024",
+        description: "",
+        releaseYear: 2024,
+        badgeColor: "blue",
+        displayOrder: 1,
+        visibleToStudents: true,
+        totalTests: allTests.filter((t) => t.volId === "vol1" || t.volId === "ets2024").length,
+        publishedTests: allTests.filter((t) => t.volId === "vol1" || t.volId === "ets2024").length,
+        draftTests: 0,
+        attemptCount: 0,
+      },
+      {
+        id: "ets2023",
+        name: "ETS 2023",
+        description: "",
+        releaseYear: 2023,
+        badgeColor: "indigo",
+        displayOrder: 2,
+        visibleToStudents: true,
+        totalTests: allTests.filter((t) => t.volId === "ets2023" || t.volId === "vol2").length,
+        publishedTests: allTests.filter((t) => t.volId === "ets2023" || t.volId === "vol2").length,
+        draftTests: 0,
+        attemptCount: 0,
+      },
+      {
+        id: "ets2022",
+        name: "ETS 2022",
+        description: "",
+        releaseYear: 2022,
+        badgeColor: "emerald",
+        displayOrder: 3,
+        visibleToStudents: true,
+        totalTests: allTests.filter((t) => t.volId === "ets2022" || t.volId === "vol3").length,
+        publishedTests: allTests.filter((t) => t.volId === "ets2022" || t.volId === "vol3").length,
+        draftTests: 0,
+        attemptCount: 0,
+      },
+    ];
+  }, [collections, allTests]);
+
+  const currentTests = useMemo(() => {
+    return allTests.filter(
+      (test) =>
+        (test.status === "PUBLISHED" || test.status === "Đã phát hành") &&
+        (selectedVol === "all" || test.volId === selectedVol)
+    );
+  }, [allTests, selectedVol]);
+
+  const loadTests = useCallback(async () => {
+    try {
+      const [testsData, collectionsData, scoringData] = await Promise.all([
+        fetchMockTests(),
+        fetchVisibleCollections().catch(() => []),
+        fetchMockTestScoringConfig().catch(() => null),
+      ]);
+      setAllTests(testsData);
+      if (collectionsData.length > 0) {
+        setCollections(collectionsData);
+        setSelectedVol((prev) =>
+          prev === "all" || collectionsData.some((c) => c.id === prev) ? prev : "all"
+        );
+      }
+      if (scoringData) setScoringConfig(scoringData);
+      setCatalogError(null);
+    } catch (err) {
+      console.warn("Could not load mock tests from API:", err);
+      setCatalogError(err instanceof Error ? err.message : "Không thể tải danh sách đề thi.");
+    }
+  }, []);
+
+  useEffect(() => {
+    document.title = "Phòng Thi Thử TOEIC Trực Tuyến - TOEIC AI";
+    void loadTests();
+
+    const handleRefresh = () => {
+      void loadTests();
+    };
+    const handleStorage = (e: StorageEvent) => {
+      if (e.key === "toeic_mock_tests_last_updated") {
+        void loadTests();
+      }
+    };
+    const handleVisibility = () => {
+      if (document.visibilityState === "visible") {
+        void loadTests();
+      }
+    };
+    window.addEventListener("toeic-mock-tests-updated", handleRefresh);
+    window.addEventListener("storage", handleStorage);
+    window.addEventListener("focus", handleRefresh);
+    document.addEventListener("visibilitychange", handleVisibility);
+    return () => {
+      window.removeEventListener("toeic-mock-tests-updated", handleRefresh);
+      window.removeEventListener("storage", handleStorage);
+      window.removeEventListener("focus", handleRefresh);
+      document.removeEventListener("visibilitychange", handleVisibility);
+    };
+  }, [loadTests]);
+
+  useEffect(() => {
+    try {
+      const raw = localStorage.getItem("toeic_system_extended_settings");
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (typeof parsed?.maintenanceMode === "boolean") {
+          setMaintenanceMode(parsed.maintenanceMode);
+        }
+      }
+    } catch {}
+
+    let active = true;
+    getPublicSystemSettings()
+      .then((pub) => {
+        if (active && typeof pub?.maintenanceMode === "boolean") {
+          setMaintenanceMode(pub.maintenanceMode);
+        }
+      })
+      .catch(() => undefined);
+
+    const handleSettingsChange = (event: Event) => {
+      const custom = event as CustomEvent<{ maintenanceMode?: boolean }>;
+      if (custom.detail && typeof custom.detail.maintenanceMode === "boolean") {
+        setMaintenanceMode(custom.detail.maintenanceMode);
+      }
+    };
+    window.addEventListener("toeic:system-settings-changed", handleSettingsChange);
+    return () => {
+      active = false;
+      window.removeEventListener("toeic:system-settings-changed", handleSettingsChange);
+    };
+  }, []);
+
 
   // State Toast Notification
   const [toastMessage, setToastMessage] = useState<string | null>(null);
-  const triggerToast = (msg: string) => {
+  const triggerToast = useCallback((msg: string) => {
     setToastMessage(msg);
     setTimeout(() => setToastMessage(null), 2800);
-  };
+  }, []);
 
   // Sound Effects Synthesizer
-  const playSfx = (type: "correct" | "wrong" | "incorrect" | "click") => {
-    try {
-      const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
-      if (!AudioCtx) return;
-      const ctx = new AudioCtx();
-      const osc = ctx.createOscillator();
-      const gain = ctx.createGain();
-      osc.connect(gain);
-      gain.connect(ctx.destination);
-
-      if (type === "correct") {
-        osc.frequency.setValueAtTime(523.25, ctx.currentTime);
-        osc.frequency.exponentialRampToValueAtTime(880, ctx.currentTime + 0.15);
-        gain.gain.setValueAtTime(0.1, ctx.currentTime);
-        gain.gain.exponentialRampToValueAtTime(0.01, ctx.currentTime + 0.2);
-        osc.start();
-        osc.stop(ctx.currentTime + 0.2);
-      } else if (type === "wrong" || type === "incorrect") {
-        osc.frequency.setValueAtTime(220, ctx.currentTime);
-        osc.frequency.setValueAtTime(160, ctx.currentTime + 0.1);
-        gain.gain.setValueAtTime(0.12, ctx.currentTime);
-        gain.gain.exponentialRampToValueAtTime(0.01, ctx.currentTime + 0.25);
-        osc.start();
-        osc.stop(ctx.currentTime + 0.25);
-      } else {
-        osc.frequency.setValueAtTime(400, ctx.currentTime);
-        gain.gain.setValueAtTime(0.05, ctx.currentTime);
-        gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.05);
-        osc.start();
-        osc.stop(ctx.currentTime + 0.05);
-      }
-    } catch {}
+  const playSfx = (_type?: string) => {
+    playUnifiedAnswerSound();
   };
 
-  const playPracticeSfx = (type: "correct" | "wrong" | "click") => {
-    playSfx(type);
+  const playPracticeSfx = (_type?: string) => {
+    playUnifiedAnswerSound();
   };
 
   const formatTime = (sec: number) => {
@@ -74,18 +199,84 @@ export default function StudentMockTestsPage() {
 
   // State Thi thử (Exam Mode)
   const [examModalTest, setExamModalTest] = useState<TestItem | null>(null);
-  const [examDurationType, setExamDurationType] = useState<"120" | "60" | "30">("120");
-  const [examStarted, setExamStarted] = useState(false);
-  const [examTimeRemaining, setExamTimeRemaining] = useState(120 * 60);
-  const [examAnswers, setExamAnswers] = useState<{ [qId: number]: string }>({});
-  const [examCurrentQIndex, setExamCurrentQIndex] = useState(0);
-  const [examSubmitted, setExamSubmitted] = useState(false);
-  const [examResultScore, setExamResultScore] = useState<{
-    total: number;
-    listening: number;
-    reading: number;
-    correctCount: number;
-  } | null>(null);
+  const examModalTestRef = React.useRef<TestItem | null>(null);
+  useEffect(() => {
+    examModalTestRef.current = examModalTest;
+  }, [examModalTest]);
+
+  const {
+    examDurationType,
+    setExamDurationType,
+    examStarted,
+    examSubmitted,
+    examSectionPhase,
+    sectionTimeRemaining,
+    examTimeRemaining,
+    examAnswers,
+    setExamAnswers,
+    examCurrentQIndex,
+    setExamCurrentQIndex,
+    examResultScore,
+    startExamNow: startControlledExam,
+    advanceToReading,
+    submitExam: handleSubmitExam,
+    restartExam: handleRestartExam,
+    resetSession: resetExamSession,
+  } = useMockTestExamController({
+    activeQuestions: activeExamQuestions,
+    scoringConfig,
+    triggerToast,
+    onPersistAttempt: async ({ breakdown, questionsToGrade, durationSeconds }) => {
+      const targetTest = examModalTestRef.current;
+      const maxPossibleScore = Math.min(
+        990,
+        (breakdown.listeningTotal > 0 ? 495 : 0) + (breakdown.readingTotal > 0 ? 495 : 0)
+      );
+      if (targetTest) {
+        saveItemProgress(
+          `mock-test-${targetTest.id}`,
+          breakdown.answeredCount,
+          questionsToGrade.length,
+          breakdown.total,
+          breakdown.correctCount,
+          breakdown.wrongCount,
+          breakdown.wrongQuestionIds,
+          undefined,
+          breakdown.answeredQuestionIds
+        );
+        const durationMin = Math.max(1, Math.round(durationSeconds / 60));
+        try {
+          logStudySession(durationMin, 1);
+        } catch {}
+
+        try {
+          await submitMockTestAttempt({
+            testId: targetTest.id,
+            score: breakdown.total,
+            listeningScore: breakdown.listening,
+            readingScore: breakdown.reading,
+            correctCount: breakdown.correctCount,
+            totalCount: questionsToGrade.length,
+            durationSeconds,
+          });
+          void loadTests();
+          triggerToast(
+            `Đã nộp bài & lưu kết quả: ${breakdown.total}/${maxPossibleScore} điểm (${breakdown.correctCount}/${questionsToGrade.length} câu đúng).`
+          );
+          return;
+        } catch (error) {
+          triggerToast(
+            error instanceof Error
+              ? `Kết quả chưa được lưu trên máy chủ: ${error.message}`
+              : "Kết quả chưa được lưu trên máy chủ."
+          );
+        }
+      }
+      triggerToast(
+        `Bạn đạt ${breakdown.total}/${maxPossibleScore} điểm (${breakdown.correctCount}/${questionsToGrade.length} câu đúng).`
+      );
+    },
+  });
 
   useEffect(() => {
     const isTaking = Boolean(examModalTest && examStarted && !examSubmitted);
@@ -119,31 +310,36 @@ export default function StudentMockTestsPage() {
   // Modals Transcript & Từ vựng & Lịch sử
   const [transcriptModalTest, setTranscriptModalTest] = useState<TestItem | null>(null);
   const [vocabModalTest, setVocabModalTest] = useState<TestItem | null>(null);
+  const [activeVocabQuestions, setActiveVocabQuestions] = useState<PracticeQuestion[]>([]);
+  const [isVocabLoading, setIsVocabLoading] = useState(false);
+  const [isRedoPracticeMode, setIsRedoPracticeMode] = useState(false);
   const [historyModalTest, setHistoryModalTest] = useState<TestItem | null>(null);
-  const [savedVocabBag, setSavedVocabBag] = useState<string[]>([]);
+  const [savedVocabBag, setSavedVocabBag] = useState<string[]>(() => {
+    if (typeof window === "undefined") return [];
+    try {
+      const raw = localStorage.getItem("toeic_mock_saved_vocab_bag");
+      const parsed = raw ? JSON.parse(raw) : [];
+      return Array.isArray(parsed) ? parsed : [];
+    } catch {
+      return [];
+    }
+  });
+
+  const handleToggleSaveVocab = useCallback((word: string) => {
+    setSavedVocabBag((prev) => {
+      const next = prev.includes(word) ? prev.filter((w) => w !== word) : [...prev, word];
+      try {
+        localStorage.setItem("toeic_mock_saved_vocab_bag", JSON.stringify(next));
+      } catch {}
+      return next;
+    });
+  }, []);
 
   // Audio state
   const [isPlayingAudio, setIsPlayingAudio] = useState(false);
   const [isSfxEnabled, setIsSfxEnabled] = useState(true);
 
-  // Timer đồng hồ đếm ngược khi thi thử
-  React.useEffect(() => {
-    let timer: NodeJS.Timeout;
-    if (examStarted && !examSubmitted && examTimeRemaining > 0) {
-      timer = setInterval(() => {
-        setExamTimeRemaining((prev) => {
-          if (prev <= 1) {
-            clearInterval(timer);
-            return 0;
-          }
-          return prev - 1;
-        });
-      }, 1000);
-    }
-    return () => clearInterval(timer);
-  }, [examStarted, examSubmitted, examTimeRemaining]);
-
-  // ✅ FIX 3: Timer đếm giờ cho Practice Mode — đồng hồ chạy đúng
+  // Timer đếm giờ cho Practice Mode
   React.useEffect(() => {
     let practiceTimer: NodeJS.Timeout;
     if (practiceModalTest && !isTimerPaused) {
@@ -154,16 +350,10 @@ export default function StudentMockTestsPage() {
     return () => clearInterval(practiceTimer);
   }, [practiceModalTest, isTimerPaused]);
 
-  const handleStartExamNow = async (_customParts?: string[], customMinutes?: number) => {
-    const mins = customMinutes ?? parseInt(examDurationType, 10);
+  const handleStartExamNow = async (customParts?: string[], customMinutes?: number) => {
     try {
       await consumeLearningFeature("MOCK_TEST_EXAM");
-      setExamTimeRemaining(mins * 60);
-      setExamStarted(true);
-      setExamSubmitted(false);
-      setExamAnswers({});
-      setExamCurrentQIndex(0);
-      setExamResultScore(null);
+      startControlledExam(customParts, customMinutes);
     } catch (error) {
       triggerToast(error instanceof Error ? error.message : "Không thể bắt đầu thi thử.");
     }
@@ -182,35 +372,6 @@ export default function StudentMockTestsPage() {
     }
   };
 
-  const handleSubmitExam = (effectiveQuestions?: PracticeQuestion[]) => {
-    setExamSubmitted(true);
-    const questionsToGrade = effectiveQuestions && effectiveQuestions.length > 0 ? effectiveQuestions : SAMPLE_EXAM_QUESTIONS;
-    let correct = 0;
-    let correctLC = 0;
-    let correctRC = 0;
-    questionsToGrade.forEach((q) => {
-      if (examAnswers[q.id] === q.correctAnswer) {
-        correct += 1;
-        const isListening = ["Part 1", "Part 2", "Part 3", "Part 4"].includes(q.part);
-        if (isListening) correctLC++;
-        else correctRC++;
-      }
-    });
-
-    const isFullScale = questionsToGrade.length >= 200;
-    const estLC = isFullScale ? Math.min(495, correctLC * 5) : correctLC * 5;
-    const estRC = isFullScale ? Math.min(495, correctRC * 5) : correctRC * 5;
-    const estTotal = isFullScale ? Math.min(990, estLC + estRC) : correct * 5;
-
-    setExamResultScore({
-      total: estTotal,
-      listening: estLC,
-      reading: estRC,
-      correctCount: correct,
-    });
-    triggerToast("Đã nộp bài thi thành công!");
-  };
-
   return (
     <div className="space-y-6 pb-12 animate-in fade-in duration-150">
       {/* Toast thông báo */}
@@ -221,42 +382,118 @@ export default function StudentMockTestsPage() {
       )}
 
       {/* Header chuẩn phong cách tối giản, sạch sẽ như Admin */}
-      <header className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between border-b border-slate-200/80 pb-5">
+      <header className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between border-b border-slate-200/80 dark:border-slate-800 pb-5">
         <div>
-          <p className="text-xs font-medium text-slate-400">
+          <p className="text-xs font-medium text-slate-400 dark:text-slate-400">
             Trang chủ <span className="px-1.5">/</span> Lộ trình TOEIC <span className="px-1.5">/</span>{" "}
-            <span className="font-semibold text-blue-700">Thi thử trực tuyến</span>
+            <span className="font-semibold text-blue-700 dark:text-blue-400">Thi thử trực tuyến</span>
           </p>
-          <h1 className="mt-2 text-2xl font-bold tracking-tight text-slate-950 md:text-[28px]">
+          <h1 className="mt-2 text-2xl font-bold tracking-tight text-slate-950 dark:text-white md:text-[28px]">
             Phòng Thi Thử TOEIC Trực Tuyến
           </h1>
-          <p className="mt-1.5 text-xs text-slate-500 md:text-sm">
-            Trải nghiệm thi thử 200 câu với đồng hồ đếm ngược hoặc luyện tập linh hoạt từng phần theo tiến độ của bạn.
+          <p className="mt-1.5 text-xs text-slate-500 dark:text-slate-400 md:text-sm">
+            Làm các đề thi đã được phát hành, với đồng hồ đếm ngược hoặc luyện tập linh hoạt theo tiến độ của bạn.
           </p>
         </div>
 
         <div className="flex flex-wrap items-center gap-2 self-start sm:self-auto">
-          <span className="inline-flex items-center gap-2 rounded-xl border border-blue-200 bg-blue-50/80 px-3.5 py-2 text-xs font-bold text-blue-700 shadow-2xs">
-            <ClipboardCheck className="w-4 h-4 text-blue-600" />
-            {testsVol1.length + testsVol2.length} Đề thi TOEIC Full 7 Parts
-          </span>
           <LearningQuotaBadge featureKey="MOCK_TEST" />
         </div>
       </header>
 
+      {/* Banner thông báo bảo trì hệ thống */}
+      {maintenanceMode && (
+        <div role="alert" className="flex items-start gap-3 rounded-2xl border border-amber-300 bg-amber-50 p-4 text-amber-900 shadow-sm animate-in fade-in">
+          <span className="text-xl">⚠️</span>
+          <div>
+            <p className="font-bold text-sm">Hệ thống đang trong chế độ bảo trì &amp; cập nhật dữ liệu</p>
+            <p className="mt-0.5 text-xs text-amber-800">
+              Quản trị viên đang cập nhật và tối ưu hóa ngân hàng đề thi. Các kết quả làm bài vẫn được ghi nhận, vui lòng lưu ý thời gian hoàn thành bài thi.
+            </p>
+          </div>
+        </div>
+      )}
+
       {/* Grid danh sách các đề thi thử */}
+      {catalogError && (
+        <div role="alert" className="flex items-center justify-between gap-4 rounded-2xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-700">
+          <span>{catalogError}</span>
+          <button type="button" onClick={() => void loadTests()} className="font-bold underline">Thử lại</button>
+        </div>
+      )}
       <StudentMockTestCardGrid
         tests={currentTests}
+        collections={visibleCollections}
         selectedVol={selectedVol}
         setSelectedVol={setSelectedVol}
-        onOpenExam={(test) => {
-          setExamModalTest(test);
-          setExamStarted(false);
-          setExamSubmitted(false);
+        onOpenExam={async (test) => {
+          try {
+            const qs = await fetchMockTestQuestions(test.id, "EXAM");
+            if (qs.length === 0) {
+              triggerToast("Đề thi này hiện chưa có câu hỏi.");
+              return;
+            }
+            setActiveExamQuestions(qs);
+            setExamModalTest(test);
+            resetExamSession();
+          } catch (error) {
+            triggerToast(error instanceof Error ? error.message : "Không thể tải câu hỏi.");
+          }
         }}
-        onOpenPractice={(test) => { void handleOpenPractice(test); }}
-        onOpenTranscript={(test) => setTranscriptModalTest(test)}
-        onOpenVocab={(test) => setVocabModalTest(test)}
+        onOpenPractice={async (test, isRedo = false) => {
+          try {
+            const qs = await fetchMockTestQuestions(test.id, "PRACTICE");
+            if (qs.length === 0) {
+              triggerToast("Đề thi này hiện chưa có câu hỏi.");
+              return;
+            }
+            let questionsToUse = qs;
+            let actualRedo = false;
+            if (isRedo) {
+              const filtered = getRedoWrongQuestions(questionsToUse, `mock-test-${test.id}`, questionsToUse.length);
+              if (filtered.length > 0) {
+                questionsToUse = filtered;
+                actualRedo = true;
+              } else {
+                triggerToast("Bạn chưa có câu sai nào cho đề này — đang mở toàn bộ đề để luyện tập.");
+              }
+            }
+            setIsRedoPracticeMode(actualRedo);
+            setActivePracticeQuestions(questionsToUse);
+            void handleOpenPractice(test);
+          } catch (error) {
+            triggerToast(error instanceof Error ? error.message : "Không thể tải câu hỏi.");
+          }
+        }}
+        onOpenTranscript={async (test) => {
+          try {
+            const qs = await fetchMockTestQuestions(test.id);
+            if (qs.length === 0) {
+              triggerToast("Đề thi này hiện chưa có câu hỏi.");
+              return;
+            }
+            setActiveTranscriptQuestions(qs);
+          } catch (error) {
+            triggerToast(error instanceof Error ? error.message : "Không thể tải câu hỏi.");
+            return;
+          }
+          setTranscriptModalTest(test);
+        }}
+        onOpenVocab={async (test) => {
+          setVocabModalTest(test);
+          setActiveVocabQuestions([]);
+          if ((test.keyVocab?.length || 0) === 0) {
+            setIsVocabLoading(true);
+            try {
+              const qs = await fetchMockTestQuestions(test.id);
+              setActiveVocabQuestions(qs);
+            } catch {
+              // Giữ danh sách rỗng nếu không tải được
+            } finally {
+              setIsVocabLoading(false);
+            }
+          }
+        }}
         onOpenHistory={(test) => setHistoryModalTest(test)}
       />
 
@@ -264,11 +501,14 @@ export default function StudentMockTestsPage() {
       {examModalTest && (
         <MockTestExamModal
           test={examModalTest}
-          activeExamQuestions={SAMPLE_EXAM_QUESTIONS}
+          scoringConfig={scoringConfig}
+          activeExamQuestions={activeExamQuestions}
           activeExamParts={["Part 1", "Part 2", "Part 3", "Part 4", "Part 5", "Part 6", "Part 7"]}
           examDurationType={examDurationType}
           setExamDurationType={setExamDurationType}
           examStarted={examStarted}
+          examSectionPhase={examSectionPhase}
+          sectionTimeRemaining={sectionTimeRemaining}
           examTimeRemaining={examTimeRemaining}
           examAnswers={examAnswers}
           setExamAnswers={setExamAnswers}
@@ -283,8 +523,13 @@ export default function StudentMockTestsPage() {
           playSfx={playSfx}
           triggerToast={triggerToast}
           formatTime={formatTime}
-          onClose={() => setExamModalTest(null)}
+          onClose={() => {
+            resetExamSession();
+            setExamModalTest(null);
+          }}
           onStartExamNow={handleStartExamNow}
+          onAdvanceToReading={() => advanceToReading()}
+          onRestartExam={handleRestartExam}
           onSubmitExam={handleSubmitExam}
           onOpenQuestionGrid={() => setIsQuestionGridOpen(true)}
         />
@@ -294,7 +539,7 @@ export default function StudentMockTestsPage() {
       {practiceModalTest && (
         <MockTestPracticeModal
           test={practiceModalTest}
-          filteredPracticeQuestions={SAMPLE_EXAM_QUESTIONS}
+          filteredPracticeQuestions={activePracticeQuestions}
           practiceCurrentQIndex={practiceCurrentQIndex}
           setPracticeCurrentQIndex={setPracticeCurrentQIndex}
           practiceAnswers={practiceAnswers}
@@ -334,9 +579,15 @@ export default function StudentMockTestsPage() {
           setIsVocabExpanded={setIsVocabExpanded}
           isPlayingAudio={isPlayingAudio}
           setIsPlayingAudio={setIsPlayingAudio}
+          savedVocabBag={savedVocabBag}
+          onToggleSaveVocab={handleToggleSaveVocab}
+          isRedoMode={isRedoPracticeMode}
           playSfx={playPracticeSfx}
           triggerToast={triggerToast}
-          onClose={() => setPracticeModalTest(null)}
+          onClose={() => {
+            setIsRedoPracticeMode(false);
+            setPracticeModalTest(null);
+          }}
         />
       )}
 
@@ -344,7 +595,7 @@ export default function StudentMockTestsPage() {
       {transcriptModalTest && (
         <MockTestTranscriptModal
           test={transcriptModalTest}
-          questions={SAMPLE_EXAM_QUESTIONS}
+          questions={activeTranscriptQuestions}
           onClose={() => setTranscriptModalTest(null)}
         />
       )}
@@ -353,12 +604,10 @@ export default function StudentMockTestsPage() {
       {vocabModalTest && (
         <MockTestVocabModal
           test={vocabModalTest}
+          questions={activeVocabQuestions}
+          isLoading={isVocabLoading}
           savedVocabBag={savedVocabBag}
-          onToggleSaveVocab={(word) => {
-            setSavedVocabBag((prev) =>
-              prev.includes(word) ? prev.filter((w) => w !== word) : [...prev, word]
-            );
-          }}
+          onToggleSaveVocab={handleToggleSaveVocab}
           onClose={() => setVocabModalTest(null)}
         />
       )}
@@ -367,17 +616,26 @@ export default function StudentMockTestsPage() {
       {historyModalTest && (
         <MockTestHistoryModal
           test={historyModalTest}
+          totalMaxScore={scoringConfig?.totalMaxScore ?? 990}
           onClose={() => setHistoryModalTest(null)}
-          onClearHistory={(testId) => {
-            const clearAttempts = (list: TestItem[]) =>
-              list.map((t) => (t.id === testId ? { ...t, historyAttempts: [] } : t));
-            if (selectedVol === "vol1") {
-              setTestsVol1(clearAttempts);
-            } else {
-              setTestsVol2(clearAttempts);
+          onClearHistory={async (testId) => {
+            try {
+              await clearMyMockTestAttempts(testId);
+              setAllTests((prev) =>
+                prev.map((t) =>
+                  t.id === testId
+                    ? { ...t, historyAttempts: [], score: undefined, listeningScore: undefined, readingScore: undefined }
+                    : t
+                )
+              );
+              setHistoryModalTest((prev) =>
+                prev && prev.id === testId ? { ...prev, historyAttempts: [] } : prev
+              );
+              void loadTests();
+              triggerToast("Đã xóa toàn bộ lịch sử làm bài của đề này!");
+            } catch (error) {
+              triggerToast(error instanceof Error ? error.message : "Không thể xóa lịch sử làm bài.");
             }
-            setHistoryModalTest((prev) => (prev && prev.id === testId ? { ...prev, historyAttempts: [] } : prev));
-            triggerToast("Đã làm mới lịch sử thi thử!");
           }}
         />
       )}

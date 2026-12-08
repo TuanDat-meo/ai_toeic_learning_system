@@ -8,13 +8,15 @@ import {
   HelpCircle,
   AlertTriangle,
   Sliders,
+  ClipboardCheck,
   Download,
   LayoutGrid,
   List,
   CheckCircle2,
+  Archive,
 } from "lucide-react";
 
-export type GrammarAdminTab = "topics" | "questions" | "traps_matrix" | "curriculum";
+export type GrammarAdminTab = "topics" | "archived" | "questions" | "review" | "traps_matrix" | "curriculum";
 
 interface GrammarFilterBarProps {
   activeMainTab: GrammarAdminTab;
@@ -23,13 +25,12 @@ interface GrammarFilterBarProps {
   setSearchQuery: (q: string) => void;
   filterPart: string;
   setFilterPart: (p: string) => void;
-  filterScore: string;
-  setFilterScore: (s: string) => void;
   filterStatus: string;
   setFilterStatus: (st: string) => void;
   viewMode: "table" | "grid";
   setViewMode: (vm: "table" | "grid") => void;
   totalTopicsCount: number;
+  archivedTopicsCount: number;
   totalQuestionsCount: number;
   selectedTopicIds: string[];
   onOpenCreateModal: () => void;
@@ -46,13 +47,12 @@ export const GrammarFilterBar: React.FC<GrammarFilterBarProps> = ({
   setSearchQuery,
   filterPart,
   setFilterPart,
-  filterScore,
-  setFilterScore,
   filterStatus,
   setFilterStatus,
   viewMode,
   setViewMode,
   totalTopicsCount,
+  archivedTopicsCount,
   totalQuestionsCount,
   selectedTopicIds,
   onOpenCreateModal,
@@ -62,7 +62,7 @@ export const GrammarFilterBar: React.FC<GrammarFilterBarProps> = ({
   onBulkDelete,
 }) => {
   return (
-    <div className="space-y-6">
+    <div className="w-full min-w-0 space-y-5 sm:space-y-6">
       {/* Header Banner - Image 1 Clean Layout */}
       <header className="flex flex-col gap-5 xl:flex-row xl:items-center xl:justify-between">
         <div className="max-w-2xl">
@@ -73,9 +73,6 @@ export const GrammarFilterBar: React.FC<GrammarFilterBarProps> = ({
           <h1 className="mt-2 text-2xl font-bold tracking-tight text-slate-950 md:text-[30px]">
             Quản lý chuyên đề ngữ pháp TOEIC
           </h1>
-          <p className="mt-2 text-sm leading-6 text-slate-500 md:text-base">
-            Hệ thống quản trị chuyên đề Part 5 &amp; 6, ngân hàng câu hỏi phân loại, ma trận bẫy đề và thống kê làm bài.
-          </p>
         </div>
 
         <div className="flex flex-wrap items-center gap-2.5">
@@ -99,82 +96,108 @@ export const GrammarFilterBar: React.FC<GrammarFilterBarProps> = ({
       </header>
 
       {/* Main Admin Feature Tabs */}
-      <div className="flex items-center gap-2 overflow-x-auto pb-1 no-scrollbar select-none">
+      <nav aria-label="Các khu vực quản lý ngữ pháp" className="grid min-w-0 grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-6">
         <button
           type="button"
           onClick={() => setActiveMainTab("topics")}
-          className={`px-4 py-2.5 rounded-2xl text-xs font-extrabold whitespace-nowrap transition cursor-pointer flex items-center gap-2 border ${
+          className={`flex min-h-12 w-full min-w-0 cursor-pointer items-center justify-center gap-2 rounded-2xl border px-3 py-2.5 text-center text-xs font-extrabold leading-snug transition sm:px-4 ${
             activeMainTab === "topics"
               ? "bg-blue-600 text-white border-blue-600 shadow-sm"
               : "bg-white text-slate-600 border-slate-200 hover:bg-slate-50"
           }`}
         >
           <BookOpen className="w-4 h-4" />
-          <span>Danh mục chuyên đề ({totalTopicsCount})</span>
+          <span className="whitespace-normal">Quản lý chuyên đề ({totalTopicsCount})</span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setActiveMainTab("archived")}
+          className={`flex min-h-12 w-full min-w-0 cursor-pointer items-center justify-center gap-2 rounded-2xl border px-3 py-2.5 text-center text-xs font-extrabold leading-snug transition sm:px-4 ${
+            activeMainTab === "archived"
+              ? "bg-blue-600 text-white border-blue-600 shadow-sm"
+              : "bg-white text-slate-600 border-slate-200 hover:bg-slate-50"
+          }`}
+        >
+          <Archive className="w-4 h-4" />
+          <span className="whitespace-normal">Lưu trữ ({archivedTopicsCount})</span>
         </button>
 
         <button
           type="button"
           onClick={() => setActiveMainTab("questions")}
-          className={`px-4 py-2.5 rounded-2xl text-xs font-extrabold whitespace-nowrap transition cursor-pointer flex items-center gap-2 border ${
+          className={`flex min-h-12 w-full min-w-0 cursor-pointer items-center justify-center gap-2 rounded-2xl border px-3 py-2.5 text-center text-xs font-extrabold leading-snug transition sm:px-4 ${
             activeMainTab === "questions"
               ? "bg-blue-600 text-white border-blue-600 shadow-sm"
               : "bg-white text-slate-600 border-slate-200 hover:bg-slate-50"
           }`}
         >
           <HelpCircle className="w-4 h-4" />
-          <span>Ngân hàng câu hỏi trắc nghiệm ({totalQuestionsCount})</span>
+          <span className="whitespace-normal">Ngân hàng câu hỏi ({totalQuestionsCount})</span>
         </button>
 
         <button
           type="button"
           onClick={() => setActiveMainTab("traps_matrix")}
-          className={`px-4 py-2.5 rounded-2xl text-xs font-extrabold whitespace-nowrap transition cursor-pointer flex items-center gap-2 border ${
+          className={`flex min-h-12 w-full min-w-0 cursor-pointer items-center justify-center gap-2 rounded-2xl border px-3 py-2.5 text-center text-xs font-extrabold leading-snug transition sm:px-4 ${
             activeMainTab === "traps_matrix"
               ? "bg-blue-600 text-white border-blue-600 shadow-sm"
               : "bg-white text-slate-600 border-slate-200 hover:bg-slate-50"
           }`}
         >
           <AlertTriangle className="w-4 h-4 text-amber-500" />
-          <span>Phân tích bẫy đề &amp; Độ khó</span>
+          <span className="whitespace-normal">Phân tích bẫy đề &amp; Độ khó</span>
         </button>
 
         <button
           type="button"
           onClick={() => setActiveMainTab("curriculum")}
-          className={`px-4 py-2.5 rounded-2xl text-xs font-extrabold whitespace-nowrap transition cursor-pointer flex items-center gap-2 border ${
+          className={`flex min-h-12 w-full min-w-0 cursor-pointer items-center justify-center gap-2 rounded-2xl border px-3 py-2.5 text-center text-xs font-extrabold leading-snug transition sm:px-4 ${
             activeMainTab === "curriculum"
               ? "bg-blue-600 text-white border-blue-600 shadow-sm"
               : "bg-white text-slate-600 border-slate-200 hover:bg-slate-50"
           }`}
         >
           <Sliders className="w-4 h-4" />
-          <span>Cấu hình lộ trình &amp; Xuất bản</span>
+          <span className="whitespace-normal">Cấu hình lộ trình &amp; Xuất bản</span>
         </button>
-      </div>
+
+        <button
+          type="button"
+          onClick={() => setActiveMainTab("review")}
+          className={`flex min-h-12 w-full min-w-0 cursor-pointer items-center justify-center gap-2 rounded-2xl border px-3 py-2.5 text-center text-xs font-extrabold leading-snug transition sm:px-4 ${
+            activeMainTab === "review"
+              ? "bg-blue-600 text-white border-blue-600 shadow-sm"
+              : "bg-white text-slate-600 border-slate-200 hover:bg-slate-50"
+          }`}
+        >
+          <ClipboardCheck className="w-4 h-4" />
+          <span className="whitespace-normal">Rà soát nội dung</span>
+        </button>
+      </nav>
 
       {/* Filter Toolbar (Only when activeMainTab === "topics") */}
       {activeMainTab === "topics" && (
         <div className="p-4 rounded-3xl bg-white border border-slate-200/80 shadow-xs space-y-4">
-          <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+          <div className="grid gap-3 lg:grid-cols-[minmax(16rem,1fr)_minmax(0,2fr)] lg:items-center">
             {/* Search Box */}
-            <div className="relative w-full lg:w-72 xl:w-80">
+            <div className="relative w-full min-w-0">
               <Search className="w-4 h-4 absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400" />
               <input
                 type="text"
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
                 placeholder="Tìm kiếm công thức, tên chuyên đề, mã..."
-                className="w-full pl-10 pr-4 py-2 rounded-2xl border border-slate-200 text-xs font-medium text-slate-900 bg-slate-50 focus:bg-white focus:border-blue-500 outline-none transition"
+                className="min-h-11 w-full min-w-0 rounded-2xl border border-slate-200 bg-slate-50 py-2 pl-10 pr-4 text-sm font-medium text-slate-900 transition focus:border-blue-500 focus:bg-white focus:outline-none"
               />
             </div>
 
             {/* Filter Dropdowns & View Mode Switcher */}
-            <div className="flex items-center gap-2 shrink-0 flex-nowrap overflow-x-auto no-scrollbar w-full lg:w-auto">
+            <div className="grid w-full min-w-0 grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto]">
               <select
                 value={filterPart}
                 onChange={(e) => setFilterPart(e.target.value)}
-                className="shrink-0 px-3 py-2 rounded-2xl border border-slate-200 text-xs font-bold text-slate-700 bg-slate-50 focus:bg-white outline-none cursor-pointer"
+                className="min-h-11 w-full min-w-0 rounded-2xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-bold text-slate-700 outline-none focus:bg-white"
               >
                 <option value="ALL">Tất cả phần thi</option>
                 <option value="Part 5">Part 5 (Câu đơn)</option>
@@ -182,29 +205,20 @@ export const GrammarFilterBar: React.FC<GrammarFilterBarProps> = ({
                 <option value="Part 7">Part 7 (Đọc hiểu & Cấu trúc câu)</option>
               </select>
 
-              <select
-                value={filterScore}
-                onChange={(e) => setFilterScore(e.target.value)}
-                className="shrink-0 px-3 py-2 rounded-2xl border border-slate-200 text-xs font-bold text-slate-700 bg-slate-50 focus:bg-white outline-none cursor-pointer"
-              >
-                <option value="ALL">Tất cả mục tiêu điểm</option>
-                <option value="350-500">Mục tiêu 350 - 500</option>
-                <option value="500-750">Mục tiêu 500 - 750</option>
-                <option value="750+">Mục tiêu 750+</option>
-              </select>
 
               <select
                 value={filterStatus}
                 onChange={(e) => setFilterStatus(e.target.value)}
-                className="shrink-0 px-3 py-2 rounded-2xl border border-slate-200 text-xs font-bold text-slate-700 bg-slate-50 focus:bg-white outline-none cursor-pointer"
+                className="min-h-11 w-full min-w-0 rounded-2xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-bold text-slate-700 outline-none focus:bg-white"
               >
                 <option value="ALL">Tất cả trạng thái</option>
                 <option value="PUBLISHED">Đã phát hành</option>
+                <option value="IN_REVIEW">Chờ duyệt</option>
                 <option value="DRAFT">Bản nháp</option>
               </select>
 
               {/* View Switcher */}
-              <div className="shrink-0 flex items-center p-1 bg-slate-100 rounded-2xl border border-slate-200">
+              <div className="flex min-h-11 items-center justify-center rounded-2xl border border-slate-200 bg-slate-100 p-1 sm:justify-self-start lg:justify-self-end">
                 <button
                   type="button"
                   onClick={() => setViewMode("table")}

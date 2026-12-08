@@ -16,7 +16,7 @@ const geistMono = Geist_Mono({
 });
 
 export const metadata: Metadata = {
-  title: "TOEIC AI - Quản Trị Hệ Thống",
+  title: "TOEIC AI - Nền Tảng Học & Luyện Thi TOEIC Cá Nhân Hóa",
   description: "Hệ thống hỗ trợ học tập cá nhân hóa bằng AI cho TOEIC",
 };
 
@@ -26,7 +26,7 @@ export default function RootLayout({
   children: React.ReactNode;
 }) {
   return (
-    <html lang="vi" suppressHydrationWarning className={`${geistSans.variable} ${geistMono.variable} h-full antialiased font-sans`}>
+    <html lang="vi" suppressHydrationWarning className={`${geistSans.variable} ${geistMono.variable} h-full overflow-x-clip antialiased font-sans`}>
       <head>
         <link rel="preconnect" href="https://fonts.googleapis.com" />
         <link rel="preconnect" href="https://fonts.gstatic.com" crossOrigin="anonymous" />
@@ -35,7 +35,7 @@ export default function RootLayout({
           rel="stylesheet"
         />
       </head>
-      <body className="min-h-full bg-surface font-body-md text-on-surface">
+      <body className="min-h-full overflow-x-clip bg-surface font-body-md text-on-surface">
         <StudentPagesGuard>{children}</StudentPagesGuard>
       </body>
     </html>

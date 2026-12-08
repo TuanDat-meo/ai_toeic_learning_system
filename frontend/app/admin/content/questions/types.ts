@@ -5,9 +5,19 @@ export type QuestionPart =
   | "Part 4"
   | "Part 5"
   | "Part 6"
-  | "Part 7";
+  | "Part 7"
+  | "Grammar"
+  | "Vocabulary";
 
-export type QuestionDifficulty = "Easy" | "Medium" | "Hard";
+export type QuestionDifficulty = "450-550" | "550-650" | "650-750" | "750-850" | "850-900+";
+
+export const QUESTION_DIFFICULTY_BANDS: QuestionDifficulty[] = [
+  "450-550",
+  "550-650",
+  "650-750",
+  "750-850",
+  "850-900+",
+];
 
 export interface QuestionOption {
   id: string; // 'A' | 'B' | 'C' | 'D'
@@ -40,6 +50,7 @@ export interface QuestionItem {
   part: QuestionPart;
   questionText: string;
   passage?: string;
+  bilingualPassage?: string;
   imageUrl?: string;
   audioUrl?: string;
   options: QuestionOption[];
@@ -48,7 +59,25 @@ export interface QuestionItem {
   difficulty: QuestionDifficulty;
   explanation: string;
   status: "PUBLISHED" | "DRAFT";
+  approvalStatus?: "APPROVED" | "DRAFT" | "REJECTED" | string;
   createdAt?: string;
+  translation?: string;
+  questionTranslation?: string;
+  transcript?: string;
+  trapNote?: string;
   vocabList?: VocabItem[];
   steps?: ExplanationStep[];
+  sourceDifficulty?: string;
+  sourceAudioPath?: string;
+  sourceImagePath?: string;
+  optionTranslations?: Record<string, string>;
+  tags?: string[];
+  stimulusId?: string | null;
+  groupOrder?: number | null;
+  locked?: boolean;
+  lockReason?: string | null;
+  version?: number;
+  origin?: string | null;
+  sourceType?: string | null;
+  sourceId?: string | null;
 }

@@ -97,6 +97,7 @@ export type Transaction = {
   paidAt?: string | null;
   note?: string | null;
   createdAt: string;
+  paymentContent?: string | null;
 };
 
 export type TransactionInput = {
@@ -120,6 +121,9 @@ export type StudentSubscription = {
   autoRenew: boolean;
   status: "ACTIVE" | "SCHEDULED";
   paymentMethod: string | null;
+  planCategory?: LearningPlanCategory | null;
+  aiAccessMode?: AiAccessMode | null;
+  maxAiQueriesPerDay?: number;
 };
 
 export type StudentPaymentTransaction = {
@@ -133,6 +137,37 @@ export type StudentPaymentTransaction = {
   status: TransactionStatus;
   paidAt: string | null;
   createdAt: string;
+  paymentContent?: string | null;
+};
+
+export type StudentOrderCheckResponse = {
+  transaction: StudentPaymentTransaction;
+  currentSubscription: StudentSubscription | null;
+  apiSyncConfigured: boolean;
+  paymentConfirmed: boolean;
+  message: string;
+};
+
+export type SePaySyncResult = {
+  apiSyncConfigured: boolean;
+  webhookConfigured: boolean;
+  scanned: number;
+  matched: number;
+  message: string;
+  syncedAt: string;
+};
+
+export type SePayIntegrationStatus = {
+  apiSyncConfigured: boolean;
+  webhookConfigured: boolean;
+  webhookEndpointPath: string;
+  lastSyncAt: string | null;
+  lastSyncMessage: string;
+};
+
+export type AdminSePaySyncResponse = {
+  transactions: Transaction[];
+  sync: SePaySyncResult;
 };
 
 export type StudentBillingOverview = {
@@ -165,10 +200,17 @@ export function getLearningFeatures() {
   return apiRequest<LearningFeature[]>("/api/admin/billing/features");
 }
 
+import { executeConsumeLearningFeature } from "./billingEntitlementHelper";
+
+export function notifySubscriptionUpdated() {
+  if (typeof window !== "undefined") {
+    window.dispatchEvent(new Event("learning-quota-updated"));
+    window.dispatchEvent(new Event("toeic:subscription-updated"));
+  }
+}
+
 export async function consumeLearningFeature(featureKey: string, operationId = crypto.randomUUID()) {
-  const result = await writeAuthRequest<{ used: number }>("POST", "/api/billing/entitlements/use", { featureKey, operationId });
-  if (typeof window !== "undefined") window.dispatchEvent(new Event("learning-quota-updated"));
-  return result;
+  return executeConsumeLearningFeature(writeAuthRequest, featureKey, operationId);
 }
 
 export function getStudentFeatureUsage() {
@@ -213,6 +255,14 @@ export function refreshStudentPaymentQr(transactionId: string) {
   return writeAuthRequest<StudentCheckoutResponse>("POST", `/api/billing/orders/${transactionId}/qr`);
 }
 
+export async function checkStudentOrderStatus(transactionId: string) {
+  const response = await writeAuthRequest<StudentOrderCheckResponse>("POST", `/api/billing/orders/${transactionId}/check`);
+  if (response.paymentConfirmed) {
+    notifySubscriptionUpdated();
+  }
+  return response;
+}
+
 export function createSubscriptionPlan(plan: PlanInput) {
   return writeAuthRequest<SubscriptionPlan>("POST", "/api/admin/billing/plans", plan);
 }
@@ -249,12 +299,24 @@ export function getTransactions() {
   return apiRequest<Transaction[]>("/api/admin/billing/transactions");
 }
 
+export function getAdminSePayStatus() {
+  return apiRequest<SePayIntegrationStatus>("/api/admin/billing/transactions/sepay-status");
+}
+
+export function syncAdminTransactionsWithSePay() {
+  return writeAuthRequest<AdminSePaySyncResponse>("POST", "/api/admin/billing/transactions/sync-sepay");
+}
+
 export function createTransaction(transaction: TransactionInput) {
   return writeAuthRequest<Transaction>("POST", "/api/admin/billing/transactions", transaction);
 }
 
 export function confirmTransaction(id: string) {
   return writeAuthRequest<Transaction>("PATCH", `/api/admin/billing/transactions/${id}/confirm`);
+}
+
+export function failTransaction(id: string, reason?: string) {
+  return writeAuthRequest<Transaction>("PATCH", `/api/admin/billing/transactions/${id}/fail`, reason ? { reason } : {});
 }
 
 export function refundTransaction(id: string) {

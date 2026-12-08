@@ -1,394 +1,576 @@
 "use client";
 
-import React, { useState, useMemo, useRef } from "react";
-import { QuestionItem, QuestionPart, QuestionDifficulty } from "./types";
-import { INITIAL_QUESTIONS } from "./mockData";
-import { QuestionFilterBar } from "@/components/admin/content/questions/QuestionFilterBar";
-import { QuestionTableView } from "@/components/admin/content/questions/QuestionTableView";
-import { QuestionCardGridView } from "@/components/admin/content/questions/QuestionCardGridView";
-import { QuestionPreviewModal } from "@/components/admin/content/questions/QuestionPreviewModal";
-import { QuestionEditModal } from "@/components/admin/content/questions/QuestionEditModal";
+import React, { useCallback, useEffect, useMemo, useState } from "react";
+import Link from "next/link";
+import {
+  AlertTriangle,
+  CheckCircle2,
+  Database,
+  Download,
+  FileSpreadsheet,
+  Layers,
+  Plus,
+  ShieldAlert,
+  Sparkles,
+  Trash2,
+  Upload,
+} from "lucide-react";
+import type { QuestionDifficulty, QuestionItem, QuestionPart } from "./types";
+import { DEFAULT_SKILLS } from "./constants";
+import { QuestionEditModal, type QuestionEditFormPayload } from "@/components/admin/content/questions/QuestionEditModal";
 import { QuestionDeleteModal } from "@/components/admin/content/questions/QuestionDeleteModal";
+import { QuestionBankQuestionsTab } from "@/components/admin/content/questions/QuestionBankQuestionsTab";
+import { QuestionBankStimuliTab } from "@/components/admin/content/questions/QuestionBankStimuliTab";
+import { QuestionBankSourcesAndSyncTab } from "@/components/admin/content/questions/QuestionBankSourcesAndSyncTab";
+import { QuestionBankImportWorkflowPanel } from "@/components/admin/content/questions/QuestionBankImportWorkflowPanel";
+import {
+  QuestionBankDuplicatesTab,
+  QuestionBankTrashTab,
+} from "@/components/admin/content/questions/QuestionBankDuplicatesAndTrashTabs";
+import { QuestionBankConflictsTab } from "@/components/admin/content/questions/QuestionBankConflictsTab";
+import { QuestionBankVocabularyAiTab } from "@/components/admin/content/questions/QuestionBankVocabularyAiTab";
+import {
+  createQuestionBankQuestion,
+  deleteQuestionBankQuestion,
+  deleteQuestionBankQuestions,
+  getQuestionBankQuestions,
+  updateQuestionBankQuestion,
+  type QuestionBankWrite,
+} from "@/lib/api/questionBank";
+import {
+  getQuestionBankSummaryV2,
+  listQuestionBankConflicts,
+  listTrashQuestionsV2,
+  type AdminQuestionRowDto,
+  type QuestionBankSummaryDto,
+} from "@/lib/api/question-bank-admin";
 
+type WorkflowPillar = "warehouse" | "import-sync" | "quality" | "trash";
+type WarehouseSubView = "list" | "stimuli";
+type ImportSubView = "batch-import" | "sources-sync";
+type QualitySubView = "conflicts" | "duplicates" | "vocabulary-ai";
+
+function mapAdminRowToQuestionItem(row: AdminQuestionRowDto): QuestionItem {
+  return {
+    id: row.id,
+    code: row.code ?? undefined,
+    part: (row.part as QuestionPart) || "Part 5",
+    questionText: row.questionText,
+    passage: row.passage ?? undefined,
+    bilingualPassage: row.bilingualPassage ?? undefined,
+    imageUrl: row.imageUrl ?? undefined,
+    audioUrl: row.audioUrl ?? undefined,
+    options: row.options || [],
+    correctAnswer: row.correctAnswer,
+    skill: row.skill || DEFAULT_SKILLS[0],
+    difficulty: (row.difficulty as QuestionDifficulty) || "650-750",
+    explanation: row.explanation || "",
+    status: row.status === "PUBLISHED" ? "PUBLISHED" : "DRAFT",
+    createdAt: row.createdAt ?? undefined,
+    translation: row.translation ?? undefined,
+    questionTranslation: row.questionTranslation ?? undefined,
+    transcript: row.transcript ?? undefined,
+    optionTranslations: row.optionTranslations || {},
+    tags: row.tags || [],
+    stimulusId: row.stimulusId,
+    groupOrder: row.groupOrder,
+    locked: row.locked,
+    lockReason: row.lockReason,
+    version: row.version,
+  };
+}
 
 export default function QuestionsPage() {
-  const [questions, setQuestions] = useState<QuestionItem[]>(INITIAL_QUESTIONS);
+  const [pillar, setPillar] = useState<WorkflowPillar>("warehouse");
+  const [warehouseView, setWarehouseView] = useState<WarehouseSubView>("list");
+  const [importView, setImportView] = useState<ImportSubView>("batch-import");
+  const [qualityView, setQualityView] = useState<QualitySubView>("conflicts");
 
-  // Toast Notification
+  const [v2RefreshTrigger, setV2RefreshTrigger] = useState(0);
+  const [initialLinkedVocabularyId, setInitialLinkedVocabularyId] = useState("");
+  const [summary, setSummary] = useState<QuestionBankSummaryDto | null>(null);
+  const [openConflictCount, setOpenConflictCount] = useState(0);
+  const [trashCount, setTrashCount] = useState(0);
+
   const [toastMessage, setToastMessage] = useState<string | null>(null);
-  const showToast = (msg: string) => {
+  const showToast = useCallback((msg: string) => {
     setToastMessage(msg);
-    setTimeout(() => setToastMessage(null), 2800);
-  };
+    setTimeout(() => setToastMessage(null), 3200);
+  }, []);
 
-  // Web Audio SFX
-  const playSfx = (type?: "correct" | "wrong" | "click" | string) => {
-    try {
-      const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
-      if (!AudioCtx) return;
-      const ctx = new AudioCtx();
-      const osc = ctx.createOscillator();
-      const gain = ctx.createGain();
-      osc.connect(gain);
-      gain.connect(ctx.destination);
-      osc.frequency.setValueAtTime(type === "click" ? 440 : 520, ctx.currentTime);
-      gain.gain.setValueAtTime(0.08, ctx.currentTime);
-      gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.08);
-      osc.start(ctx.currentTime);
-      osc.stop(ctx.currentTime + 0.08);
-    } catch {}
-  };
-
-  // Audio Speech Synthesis
-  const playAudio = (text: string) => {
-    if (!text?.trim()) return;
-    if (text.startsWith("http://") || text.startsWith("https://")) {
-      const audio = new Audio(text);
-      audio.play().catch(() => {});
-      return;
-    }
-    if (typeof window !== "undefined" && "speechSynthesis" in window) {
-      window.speechSynthesis.cancel();
-      const utterance = new SpeechSynthesisUtterance(text);
-      utterance.lang = "en-US";
-      utterance.rate = 0.9;
-      window.speechSynthesis.speak(utterance);
-    }
-  };
-
-  const fileInputRef = useRef<HTMLInputElement>(null);
-
-  // Filters & Views
-  const [selectedPart, setSelectedPart] = useState<QuestionPart | "ALL">("ALL");
-  const [searchQuery, setSearchQuery] = useState("");
-  const [selectedSkill, setSelectedSkill] = useState<string>("");
-  const [selectedDifficulty, setSelectedDifficulty] = useState<string>("");
-  const [selectedStatus, setSelectedStatus] = useState<string>("");
-  const [viewMode, setViewMode] = useState<"table" | "cards">("table");
-  const [selectedIds, setSelectedIds] = useState<string[]>([]);
-
-  // Modals state
-  const [previewQuestion, setPreviewQuestion] = useState<QuestionItem | null>(null);
-  const [editingQuestion, setEditingQuestion] = useState<QuestionItem | null>(null);
+  // Editor & Delete Modal state
   const [editModalOpen, setEditModalOpen] = useState(false);
+  const [editingQuestion, setEditingQuestion] = useState<QuestionItem | null>(null);
+  const [isSaving, setIsSaving] = useState(false);
   const [deleteConfirmQuestion, setDeleteConfirmQuestion] = useState<QuestionItem | null>(null);
   const [bulkDeleteConfirm, setBulkDeleteConfirm] = useState(false);
-  const [aiGenerating, setAiGenerating] = useState(false);
 
-  // Computed Filtered List
-  const filteredQuestions = useMemo(() => {
-    return questions.filter((q) => {
-      if (selectedPart !== "ALL" && q.part !== selectedPart) return false;
-      if (selectedSkill && q.skill !== selectedSkill) return false;
-      if (selectedDifficulty && q.difficulty !== selectedDifficulty) return false;
-      if (selectedStatus && q.status !== selectedStatus) return false;
-      if (searchQuery.trim()) {
-        const query = searchQuery.toLowerCase();
-        const textMatch = q.questionText.toLowerCase().includes(query);
-        const codeMatch = q.code?.toLowerCase().includes(query);
-        const passageMatch = q.passage?.toLowerCase().includes(query);
-        if (!textMatch && !codeMatch && !passageMatch) return false;
+  useEffect(() => {
+    if (typeof window !== "undefined") {
+      const sp = new URLSearchParams(window.location.search);
+      const vocabId = sp.get("linkedVocabularyId") || "";
+      if (vocabId) {
+        setInitialLinkedVocabularyId(vocabId);
+        setPillar("warehouse");
+        setWarehouseView("list");
       }
-      return true;
-    });
-  }, [questions, selectedPart, selectedSkill, selectedDifficulty, selectedStatus, searchQuery]);
-
-  // Selection handlers
-  const handleSelectAll = (selectAll: boolean) => {
-    if (!selectAll) {
-      setSelectedIds([]);
-    } else {
-      setSelectedIds(filteredQuestions.map((q) => q.id));
     }
-  };
+  }, []);
 
-  const handleToggleSelect = (id: string) => {
-    setSelectedIds((prev) => (prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id]));
-  };
+  const refreshCounts = useCallback(async () => {
+    const [sumRes, confRes, trashRes] = await Promise.allSettled([
+      getQuestionBankSummaryV2(),
+      listQuestionBankConflicts({ status: "OPEN", page: 0, size: 1 }),
+      listTrashQuestionsV2({ page: 0, size: 1 }),
+    ]);
+    if (sumRes.status === "fulfilled") setSummary(sumRes.value);
+    if (confRes.status === "fulfilled") setOpenConflictCount(confRes.value.totalItems);
+    if (trashRes.status === "fulfilled") setTrashCount(trashRes.value.totalItems);
+  }, []);
 
-  // Modals Actions
-  const openAddModal = () => {
+  useEffect(() => {
+    void refreshCounts();
+  }, [refreshCounts, v2RefreshTrigger]);
+
+  const handleContentChanged = useCallback(() => {
+    setV2RefreshTrigger((n) => n + 1);
+  }, []);
+
+  const openCreateModal = () => {
     setEditingQuestion(null);
     setEditModalOpen(true);
   };
 
-  const openEditModal = (q: QuestionItem) => {
-    setEditingQuestion(q);
+  const openEditFromV2Row = (row: AdminQuestionRowDto) => {
+    setEditingQuestion(mapAdminRowToQuestionItem(row));
     setEditModalOpen(true);
   };
 
-  const openPreviewModal = (q: QuestionItem) => {
-    setPreviewQuestion(q);
-  };
+  const handleSaveModal = async (formData: QuestionEditFormPayload) => {
+    setIsSaving(true);
+    try {
+      const options = [
+        { id: "A", text: formData.optA, isCorrect: formData.correctAnswer === "A" },
+        { id: "B", text: formData.optB, isCorrect: formData.correctAnswer === "B" },
+        { id: "C", text: formData.optC, isCorrect: formData.correctAnswer === "C" },
+        ...(formData.part === "Part 2" && !formData.optD.trim()
+          ? []
+          : [{ id: "D", text: formData.optD, isCorrect: formData.correctAnswer === "D" }]),
+      ];
 
-  const handleSaveModal = (formData: {
-    part: QuestionPart;
-    skill: string;
-    difficulty: QuestionDifficulty;
-    questionText: string;
-    passage: string;
-    imageUrl: string;
-    audioUrl: string;
-    optA: string;
-    optB: string;
-    optC: string;
-    optD: string;
-    correctAnswer: string;
-    explanation: string;
-    status: "PUBLISHED" | "DRAFT";
-  }) => {
-    const newOptions = [
-      { id: "A", text: formData.optA, isCorrect: formData.correctAnswer === "A" },
-      { id: "B", text: formData.optB, isCorrect: formData.correctAnswer === "B" },
-      { id: "C", text: formData.optC, isCorrect: formData.correctAnswer === "C" },
-      { id: "D", text: formData.optD, isCorrect: formData.correctAnswer === "D" },
-    ].filter((o) => o.text.trim() !== "");
-
-    if (editingQuestion) {
-      setQuestions((prev) =>
-        prev.map((q) =>
-          q.id === editingQuestion.id
-            ? {
-                ...q,
-                part: formData.part,
-                skill: formData.skill,
-                difficulty: formData.difficulty,
-                questionText: formData.questionText,
-                passage: formData.passage || undefined,
-                imageUrl: formData.imageUrl || undefined,
-                audioUrl: formData.audioUrl || undefined,
-                options: newOptions,
-                correctAnswer: formData.correctAnswer,
-                explanation: formData.explanation,
-                status: formData.status,
-              }
-            : q
-        )
-      );
-    } else {
-      const newQuestion: QuestionItem = {
-        id: `q-${Date.now()}`,
-        code: `${formData.part.replace(" ", "")}-${Math.floor(100 + Math.random() * 900)}`,
+      const payload: QuestionBankWrite = {
         part: formData.part,
-        questionText: formData.questionText,
-        passage: formData.passage || undefined,
-        imageUrl: formData.imageUrl || undefined,
-        audioUrl: formData.audioUrl || undefined,
-        options: newOptions,
-        correctAnswer: formData.correctAnswer,
         skill: formData.skill,
         difficulty: formData.difficulty,
+        questionText: formData.questionText,
+        passage: formData.passage || undefined,
+        bilingualPassage: formData.bilingualPassage || undefined,
+        imageUrl: formData.imageUrl || undefined,
+        audioUrl: formData.audioUrl || undefined,
+        transcript: formData.transcript || undefined,
+        options,
+        correctAnswer: formData.correctAnswer,
         explanation: formData.explanation,
+        translation: formData.translation || undefined,
+        questionTranslation: formData.questionTranslation || undefined,
+        trapNote: formData.trapNote || undefined,
+        optionTranslations: formData.optionTranslations,
+        tags: formData.tags,
         status: formData.status,
       };
-      setQuestions((prev) => [newQuestion, ...prev]);
-    }
-    setEditModalOpen(false);
-  };
 
-  const confirmDeleteSingle = () => {
-    if (!deleteConfirmQuestion) return;
-    setQuestions((prev) => prev.filter((q) => q.id !== deleteConfirmQuestion.id));
-    setSelectedIds((prev) => prev.filter((id) => id !== deleteConfirmQuestion.id));
-    setDeleteConfirmQuestion(null);
-  };
-
-  const handleBulkDeleteConfirm = () => {
-    setQuestions((prev) => prev.filter((q) => !selectedIds.includes(q.id)));
-    setSelectedIds([]);
-    setBulkDeleteConfirm(false);
-  };
-
-  const handleGenerateAiHelp = () => {
-    setAiGenerating(true);
-    setTimeout(() => {
-      setAiGenerating(false);
-    }, 1000);
-  };
-
-  const handleExportCsv = () => {
-    const headers = ["Mã câu", "Phần thi", "Kỹ năng", "Độ khó", "Nội dung câu hỏi", "Đáp án đúng", "Trạng thái"];
-    const rows = questions.map((q) => [
-      `"${q.code || q.id}"`,
-      `"${q.part}"`,
-      `"${q.skill}"`,
-      `"${q.difficulty}"`,
-      `"${q.questionText.replace(/"/g, '""')}"`,
-      `"${q.correctAnswer}"`,
-      `"${q.status}"`,
-    ]);
-    const csvContent =
-      "data:text/csv;charset=utf-8,\uFEFF" +
-      [headers.join(","), ...rows.map((r) => r.join(","))].join("\n");
-    const encodedUri = encodeURI(csvContent);
-    const link = document.createElement("a");
-    link.setAttribute("href", encodedUri);
-    link.setAttribute("download", `toeic_question_bank_${new Date().toISOString().slice(0, 10)}.csv`);
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
-    showToast("Đã xuất danh sách câu hỏi ra tệp CSV thành công! 📊");
-  };
-
-  const handleImportCsvClick = () => {
-    fileInputRef.current?.click();
-  };
-
-  const handleCsvFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-    const reader = new FileReader();
-    reader.onload = (event) => {
-      try {
-        const text = event.target?.result as string;
-        if (!text) return;
-        const lines = text.split(/\r?\n/).filter((l) => l.trim().length > 0);
-        if (lines.length <= 1) {
-          showToast("File CSV không có dữ liệu!");
-          return;
-        }
-        let addedCount = 0;
-        const importedQuestions: QuestionItem[] = [];
-        for (let i = 1; i < lines.length; i++) {
-          const cols = lines[i].split(",").map((c) => c.replace(/^"|"$/g, "").trim());
-          if (cols.length >= 5) {
-            const code = cols[0] || `IMPORT-${Math.floor(100 + Math.random() * 900)}`;
-            const part = (cols[1] || "Part 5") as QuestionPart;
-            const skill = cols[2] || "Grammar";
-            const difficulty = (cols[3] || "Medium") as QuestionDifficulty;
-            const questionText = cols[4] || "";
-            const correctAnswer = cols[5] || "A";
-            const status = (cols[6] === "PUBLISHED" ? "PUBLISHED" : "DRAFT") as "PUBLISHED" | "DRAFT";
-
-            if (questionText) {
-              importedQuestions.push({
-                id: `q-csv-${Date.now()}-${i}`,
-                code,
-                part,
-                skill,
-                difficulty,
-                questionText,
-                options: [
-                  { id: "A", text: "Option A", isCorrect: correctAnswer === "A" },
-                  { id: "B", text: "Option B", isCorrect: correctAnswer === "B" },
-                  { id: "C", text: "Option C", isCorrect: correctAnswer === "C" },
-                  { id: "D", text: "Option D", isCorrect: correctAnswer === "D" },
-                ],
-                correctAnswer,
-                explanation: "Câu hỏi được nhập tự động từ tệp CSV.",
-                status,
-              });
-              addedCount++;
-            }
-          }
-        }
-        if (addedCount > 0) {
-          setQuestions((prev) => [...importedQuestions, ...prev]);
-          showToast(`Đã nhập thành công ${addedCount} câu hỏi từ CSV! 🎉`);
-        } else {
-          showToast("Không tìm thấy dòng dữ liệu hợp lệ trong file CSV!");
-        }
-      } catch {
-        showToast("Lỗi khi đọc file CSV, vui lòng kiểm tra định dạng!");
+      if (editingQuestion) {
+        await updateQuestionBankQuestion(editingQuestion.id, payload);
+        showToast(
+          editingQuestion.locked
+            ? "Đã tạo phiên bản mới cho câu hỏi đang khóa."
+            : "Đã cập nhật câu hỏi thành công.",
+        );
+      } else {
+        await createQuestionBankQuestion(payload);
+        showToast("Đã tạo câu hỏi mới (ở trạng thái Nháp).");
       }
-    };
-    reader.readAsText(file);
-    e.target.value = "";
+      setEditModalOpen(false);
+      handleContentChanged();
+    } catch (error) {
+      showToast(error instanceof Error ? error.message : "Không thể lưu câu hỏi.");
+    } finally {
+      setIsSaving(false);
+    }
   };
+
+  const confirmDeleteSingle = async () => {
+    if (!deleteConfirmQuestion) return;
+    try {
+      await deleteQuestionBankQuestion(deleteConfirmQuestion.id);
+      showToast("Đã chuyển câu hỏi vào thùng rác.");
+      setDeleteConfirmQuestion(null);
+      handleContentChanged();
+    } catch (error) {
+      showToast(error instanceof Error ? error.message : "Không thể xóa câu hỏi.");
+    }
+  };
+
+  const handleExportCsv = async () => {
+    try {
+      const rows = await getQuestionBankQuestions();
+      const headers = ["id", "code", "part", "skill", "difficulty", "questionText", "correctAnswer", "status"];
+      const csvLines = [
+        headers.join(","),
+        ...rows.map((r) =>
+          [
+            r.id,
+            r.code || "",
+            r.part,
+            r.skill,
+            r.difficulty,
+            r.questionText,
+            r.correctAnswer,
+            r.status,
+          ]
+            .map((v) => `"${String(v).replace(/"/g, '""')}"`)
+            .join(","),
+        ),
+      ];
+      const blob = new Blob(["\uFEFF" + csvLines.join("\n")], { type: "text/csv;charset=utf-8;" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = `question-bank-${new Date().toISOString().slice(0, 10)}.csv`;
+      a.click();
+      URL.revokeObjectURL(url);
+      showToast(`Đã xuất ${rows.length} câu hỏi ra CSV.`);
+    } catch (error) {
+      showToast(error instanceof Error ? error.message : "Không thể xuất CSV.");
+    }
+  };
+
+  const qualityBadgeCount = useMemo(
+    () => (openConflictCount || 0) + (summary?.duplicateGroupCount || 0),
+    [openConflictCount, summary?.duplicateGroupCount],
+  );
+
+  const navPillars: Array<{
+    key: WorkflowPillar;
+    label: string;
+    description: string;
+    icon: React.ReactNode;
+    badge?: number;
+    badgeTone?: string;
+  }> = [
+    {
+      key: "warehouse",
+      label: "Kho câu hỏi",
+      description: "Danh sách, lọc & stimulus",
+      icon: <Database className="h-4 w-4" />,
+      badge: summary?.totalActive,
+      badgeTone: "bg-indigo-100 text-indigo-800",
+    },
+    {
+      key: "import-sync",
+      label: "Nhập & đồng bộ",
+      description: "Dry-run, batch & nguồn",
+      icon: <Upload className="h-4 w-4" />,
+    },
+    {
+      key: "quality",
+      label: "Chất lượng",
+      description: "Xung đột, trùng & AI",
+      icon: <ShieldAlert className="h-4 w-4" />,
+      badge: qualityBadgeCount,
+      badgeTone: qualityBadgeCount > 0 ? "bg-amber-100 text-amber-800" : "bg-slate-100 text-slate-600",
+    },
+    {
+      key: "trash",
+      label: "Thùng rác",
+      description: "Khôi phục câu đã xóa",
+      icon: <Trash2 className="h-4 w-4" />,
+      badge: trashCount,
+      badgeTone: "bg-slate-100 text-slate-700",
+    },
+  ];
 
   return (
-    <div className="space-y-6">
-      {/* Toast thông báo */}
+    <div className="space-y-5">
+      {/* Toast */}
       {toastMessage && (
-        <div className="fixed top-5 right-5 z-50 bg-slate-900/95 text-white text-xs font-semibold px-4 py-2.5 rounded-2xl shadow-xl border border-slate-700 animate-in fade-in slide-in-from-top-3">
-          {toastMessage}
+        <div
+          role="status"
+          aria-live="polite"
+          className="fixed bottom-5 right-5 z-50 flex items-center gap-2 rounded-xl border border-slate-200 bg-slate-900 px-4 py-3 text-xs font-semibold text-white shadow-xl"
+        >
+          <CheckCircle2 className="h-4 w-4 text-emerald-400" />
+          <span>{toastMessage}</span>
         </div>
       )}
 
-      {/* Hidden file input for CSV Import */}
-      <input
-        type="file"
-        ref={fileInputRef}
-        onChange={handleCsvFileChange}
-        accept=".csv"
-        className="hidden"
-      />
+      {/* Header */}
+      <header className="flex flex-col gap-4 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm lg:flex-row lg:items-center lg:justify-between">
+        <div>
+          <p className="text-[11px] font-bold uppercase tracking-wider text-indigo-600">
+            Quản trị nội dung · Ngân hàng câu hỏi chuẩn hóa
+          </p>
+          <h1 className="mt-1 text-xl font-bold tracking-tight text-slate-900 sm:text-2xl">
+            Ngân hàng câu hỏi TOEIC
+          </h1>
+          <p className="mt-1 text-xs text-slate-600">
+            Quản lý tập trung câu hỏi Part 1–7, Grammar, Vocabulary theo lược đồ chuẩn, kiểm soát phiên bản, stimulus
+            và liên kết từ vựng.
+          </p>
+        </div>
 
-      {/* Header & Filter Bar */}
-      <QuestionFilterBar
-        selectedPartTab={selectedPart}
-        setSelectedPartTab={setSelectedPart}
-        keyword={searchQuery}
-        setKeyword={setSearchQuery}
-        selectedSkill={selectedSkill}
-        setSelectedSkill={setSelectedSkill}
-        selectedDifficulty={selectedDifficulty}
-        setSelectedDifficulty={setSelectedDifficulty}
-        selectedStatus={selectedStatus}
-        setSelectedStatus={setSelectedStatus}
-        viewMode={viewMode}
-        setViewMode={setViewMode}
-        selectedCount={selectedIds.length}
-        onBulkDelete={() => setBulkDeleteConfirm(true)}
-        onOpenCreateModal={openAddModal}
-        onExportCsv={handleExportCsv}
-        onImportCsvClick={handleImportCsvClick}
-        playSfx={playSfx}
-        showToast={showToast}
-      />
+        <div className="flex flex-wrap items-center gap-2">
+          <Link
+            href="/admin/data/import"
+            className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+          >
+            <FileSpreadsheet className="h-4 w-4 text-slate-500" />
+            Import tổng hợp
+          </Link>
+          <button
+            type="button"
+            onClick={() => void handleExportCsv()}
+            className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+          >
+            <Download className="h-4 w-4 text-slate-500" />
+            Xuất CSV
+          </button>
+          <button
+            type="button"
+            onClick={openCreateModal}
+            className="inline-flex items-center gap-1.5 rounded-xl bg-indigo-600 px-4 py-2 text-xs font-semibold text-white shadow-sm hover:bg-indigo-700 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-indigo-600"
+          >
+            <Plus className="h-4 w-4" />
+            Tạo câu hỏi mới
+          </button>
+        </div>
+      </header>
 
-      {/* Main Content View */}
-      {viewMode === "table" ? (
-        <QuestionTableView
-          questions={filteredQuestions}
-          selectedIds={selectedIds}
-          onToggleSelect={handleToggleSelect}
-          onSelectAll={handleSelectAll}
-          onPreview={openPreviewModal}
-          onEdit={openEditModal}
-          onDelete={(q) => setDeleteConfirmQuestion(q)}
-          playSfx={playSfx}
-        />
-      ) : (
-        <QuestionCardGridView
-          questions={filteredQuestions}
-          selectedIds={selectedIds}
-          onToggleSelect={handleToggleSelect}
-          onPreview={openPreviewModal}
-          onEdit={openEditModal}
-          onDelete={(q) => setDeleteConfirmQuestion(q)}
-          playSfx={playSfx}
+      {/* Workflow Navigation (4 clear pillars) */}
+      <nav aria-label="Điều hướng quy trình ngân hàng câu hỏi" className="grid gap-2.5 sm:grid-cols-2 lg:grid-cols-4">
+        {navPillars.map((item) => {
+          const active = pillar === item.key;
+          return (
+            <button
+              key={item.key}
+              type="button"
+              aria-current={active ? "page" : undefined}
+              onClick={() => setPillar(item.key)}
+              className={`flex items-center justify-between gap-3 rounded-2xl border px-4 py-3 text-left transition ${
+                active
+                  ? "border-indigo-500 bg-indigo-50/70 text-indigo-950 shadow-xs"
+                  : "border-slate-200 bg-white text-slate-700 hover:border-slate-300 hover:bg-slate-50"
+              }`}
+            >
+              <div className="flex items-center gap-3">
+                <div
+                  className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-xl ${
+                    active ? "bg-indigo-600 text-white" : "bg-slate-100 text-slate-600"
+                  }`}
+                >
+                  {item.icon}
+                </div>
+                <div>
+                  <div className="text-sm font-bold">{item.label}</div>
+                  <div className="text-[11px] text-slate-500">{item.description}</div>
+                </div>
+              </div>
+              {typeof item.badge === "number" && (
+                <span className={`rounded-full px-2.5 py-0.5 text-xs font-bold ${item.badgeTone}`}>
+                  {item.badge}
+                </span>
+              )}
+            </button>
+          );
+        })}
+      </nav>
+
+      {/* Pillar 1: Warehouse (Questions + Stimuli) */}
+      {pillar === "warehouse" && (
+        <div className="space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="inline-flex rounded-xl border border-slate-200 bg-white p-1 text-xs shadow-xs">
+              <button
+                type="button"
+                onClick={() => setWarehouseView("list")}
+                className={`inline-flex items-center gap-1.5 rounded-lg px-3.5 py-1.5 font-semibold transition ${
+                  warehouseView === "list" ? "bg-indigo-600 text-white" : "text-slate-600 hover:bg-slate-50"
+                }`}
+              >
+                <Database className="h-3.5 w-3.5" />
+                Danh sách câu hỏi
+              </button>
+              <button
+                type="button"
+                onClick={() => setWarehouseView("stimuli")}
+                className={`inline-flex items-center gap-1.5 rounded-lg px-3.5 py-1.5 font-semibold transition ${
+                  warehouseView === "stimuli" ? "bg-indigo-600 text-white" : "text-slate-600 hover:bg-slate-50"
+                }`}
+              >
+                <Layers className="h-3.5 w-3.5" />
+                Nhóm stimulus dùng chung
+              </button>
+            </div>
+
+            {summary && summary.draftPendingCount > 0 && (
+              <div className="flex items-center gap-2 rounded-xl border border-amber-200 bg-amber-50 px-3 py-1.5 text-xs text-amber-800">
+                <AlertTriangle className="h-3.5 w-3.5 text-amber-600" />
+                <span>
+                  Có <strong>{summary.draftPendingCount}</strong> câu đang chờ duyệt (DRAFT).
+                </span>
+              </div>
+            )}
+          </div>
+
+          {warehouseView === "list" ? (
+            <QuestionBankQuestionsTab
+              refreshTrigger={v2RefreshTrigger}
+              initialLinkedVocabularyId={initialLinkedVocabularyId}
+              onNotify={showToast}
+              onContentChanged={handleContentChanged}
+              onEditQuestion={openEditFromV2Row}
+            />
+          ) : (
+            <QuestionBankStimuliTab
+              refreshTrigger={v2RefreshTrigger}
+              onNotify={showToast}
+              onContentChanged={handleContentChanged}
+            />
+          )}
+        </div>
+      )}
+
+      {/* Pillar 2: Import & Sync */}
+      {pillar === "import-sync" && (
+        <div className="space-y-4">
+          <div className="inline-flex rounded-xl border border-slate-200 bg-white p-1 text-xs shadow-xs">
+            <button
+              type="button"
+              onClick={() => setImportView("batch-import")}
+              className={`inline-flex items-center gap-1.5 rounded-lg px-3.5 py-1.5 font-semibold transition ${
+                importView === "batch-import" ? "bg-indigo-600 text-white" : "text-slate-600 hover:bg-slate-50"
+              }`}
+            >
+              <Upload className="h-3.5 w-3.5" />
+              Import hàng loạt (Dry-run & Rollback)
+            </button>
+            <button
+              type="button"
+              onClick={() => setImportView("sources-sync")}
+              className={`inline-flex items-center gap-1.5 rounded-lg px-3.5 py-1.5 font-semibold transition ${
+                importView === "sources-sync" ? "bg-indigo-600 text-white" : "text-slate-600 hover:bg-slate-50"
+              }`}
+            >
+              <Database className="h-3.5 w-3.5" />
+              Nguồn, Đồng bộ & Backfill
+            </button>
+          </div>
+
+          {importView === "batch-import" ? (
+            <QuestionBankImportWorkflowPanel
+              refreshTrigger={v2RefreshTrigger}
+              onNotify={showToast}
+              onContentChanged={handleContentChanged}
+            />
+          ) : (
+            <QuestionBankSourcesAndSyncTab
+              refreshTrigger={v2RefreshTrigger}
+              onNotify={showToast}
+              onContentChanged={handleContentChanged}
+            />
+          )}
+        </div>
+      )}
+
+      {/* Pillar 3: Quality (Conflicts, Duplicates, Vocabulary AI) */}
+      {pillar === "quality" && (
+        <div className="space-y-4">
+          <div className="inline-flex flex-wrap rounded-xl border border-slate-200 bg-white p-1 text-xs shadow-xs">
+            <button
+              type="button"
+              onClick={() => setQualityView("conflicts")}
+              className={`inline-flex items-center gap-1.5 rounded-lg px-3.5 py-1.5 font-semibold transition ${
+                qualityView === "conflicts" ? "bg-indigo-600 text-white" : "text-slate-600 hover:bg-slate-50"
+              }`}
+            >
+              <ShieldAlert className="h-3.5 w-3.5" />
+              Xung đột ({openConflictCount})
+            </button>
+            <button
+              type="button"
+              onClick={() => setQualityView("duplicates")}
+              className={`inline-flex items-center gap-1.5 rounded-lg px-3.5 py-1.5 font-semibold transition ${
+                qualityView === "duplicates" ? "bg-indigo-600 text-white" : "text-slate-600 hover:bg-slate-50"
+              }`}
+            >
+              Trùng lặp ({summary?.duplicateGroupCount ?? 0})
+            </button>
+            <button
+              type="button"
+              onClick={() => setQualityView("vocabulary-ai")}
+              className={`inline-flex items-center gap-1.5 rounded-lg px-3.5 py-1.5 font-semibold transition ${
+                qualityView === "vocabulary-ai" ? "bg-indigo-600 text-white" : "text-slate-600 hover:bg-slate-50"
+              }`}
+            >
+              <Sparkles className="h-3.5 w-3.5" />
+              AI sinh câu từ vựng
+            </button>
+          </div>
+
+          {qualityView === "conflicts" && (
+            <QuestionBankConflictsTab
+              refreshTrigger={v2RefreshTrigger}
+              onNotify={showToast}
+              onContentChanged={handleContentChanged}
+            />
+          )}
+          {qualityView === "duplicates" && (
+            <QuestionBankDuplicatesTab
+              refreshTrigger={v2RefreshTrigger}
+              onNotify={showToast}
+              onContentChanged={handleContentChanged}
+            />
+          )}
+          {qualityView === "vocabulary-ai" && (
+            <QuestionBankVocabularyAiTab
+              onNotify={showToast}
+              onContentChanged={handleContentChanged}
+            />
+          )}
+        </div>
+      )}
+
+      {/* Pillar 4: Trash */}
+      {pillar === "trash" && (
+        <QuestionBankTrashTab
+          refreshTrigger={v2RefreshTrigger}
+          onNotify={showToast}
+          onContentChanged={handleContentChanged}
         />
       )}
 
-      {/* Preview Fullscreen Quiz Modal */}
-      <QuestionPreviewModal
-        question={previewQuestion}
-        onClose={() => setPreviewQuestion(null)}
-        playSfx={playSfx}
-        playAudio={playAudio}
-        showToast={showToast}
-      />
-
-      {/* Add / Edit Question Modal */}
+      {/* Canonical Part-aware Create/Edit Modal */}
       <QuestionEditModal
         isOpen={editModalOpen}
         editingQuestion={editingQuestion}
         onClose={() => setEditModalOpen(false)}
         onSave={handleSaveModal}
-        aiGenerating={aiGenerating}
-        onGenerateAiHelp={handleGenerateAiHelp}
+        isSaving={isSaving}
+        availableSkills={DEFAULT_SKILLS}
       />
 
-      {/* Delete Single & Bulk Confirmation Modals */}
+      {/* Delete Confirmation Modal */}
       <QuestionDeleteModal
         deleteConfirmQuestion={deleteConfirmQuestion}
         bulkDeleteConfirm={bulkDeleteConfirm}
-        selectedCount={selectedIds.length}
+        selectedCount={0}
         onCloseSingle={() => setDeleteConfirmQuestion(null)}
         onConfirmSingle={confirmDeleteSingle}
         onCloseBulk={() => setBulkDeleteConfirm(false)}
-        onConfirmBulk={handleBulkDeleteConfirm}
+        onConfirmBulk={async () => {
+          await deleteQuestionBankQuestions([]);
+          setBulkDeleteConfirm(false);
+        }}
       />
     </div>
   );

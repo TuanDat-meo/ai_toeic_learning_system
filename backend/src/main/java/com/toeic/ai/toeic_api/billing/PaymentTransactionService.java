@@ -27,9 +27,14 @@ public class PaymentTransactionService {
     private static final Set<String> STATUSES = Set.of(
             "SUCCESS", "PENDING", "FAILED", "REFUNDED", "EXPIRED", "REVIEW_REQUIRED");
     private static final String SELECT_COLUMNS = """
-            SELECT id, transaction_code, order_code, user_id, user_name, user_email,
-                   plan_id, plan_name, amount, payment_method, status, paid_at, note, created_at
-            FROM payment_transactions
+            SELECT t.id, t.transaction_code, t.order_code, t.user_id, t.user_name, t.user_email,
+                   t.plan_id, t.plan_name, t.amount, t.payment_method, t.status, t.paid_at, t.note, t.created_at,
+                   (SELECT q.qr_reference
+                    FROM payment_qr_sessions q
+                    WHERE q.transaction_id = t.id
+                    ORDER BY q.created_at DESC
+                    LIMIT 1) AS payment_content
+            FROM payment_transactions t
             """;
 
     private final JdbcTemplate jdbc;
@@ -47,31 +52,58 @@ public class PaymentTransactionService {
 
     public List<PaymentTransaction> listTransactions() {
         expireUnpaidStudentOrders();
-        return jdbc.query(SELECT_COLUMNS + " ORDER BY created_at DESC, id DESC", this::mapTransaction);
+        return jdbc.query(SELECT_COLUMNS + " ORDER BY t.created_at DESC, t.id DESC", this::mapTransaction);
     }
 
     public List<StudentPaymentTransaction> listTransactionsForUser(UUID userId) {
         expireUnpaidStudentOrders();
         return jdbc.query("""
-                SELECT id, plan_id, transaction_code, order_code, plan_name, amount, payment_method,
-                       status, paid_at, created_at
-                FROM payment_transactions
-                WHERE user_id = ?
-                ORDER BY created_at DESC, id DESC
-                """, (rs, row) -> {
-            Timestamp paidAt = rs.getTimestamp("paid_at");
-            return new StudentPaymentTransaction(
-                    rs.getObject("id", UUID.class),
-                    rs.getObject("plan_id", UUID.class),
-                    rs.getString("transaction_code"),
-                    rs.getString("order_code"),
-                    rs.getString("plan_name"),
-                    rs.getLong("amount"),
-                    rs.getString("payment_method"),
-                    rs.getString("status"),
-                    paidAt == null ? null : paidAt.toInstant(),
-                    rs.getTimestamp("created_at").toInstant());
-        }, userId);
+                SELECT t.id, t.plan_id, t.transaction_code, t.order_code, t.plan_name, t.amount, t.payment_method,
+                       t.status, t.paid_at, t.created_at,
+                       (SELECT q.qr_reference
+                        FROM payment_qr_sessions q
+                        WHERE q.transaction_id = t.id
+                        ORDER BY q.created_at DESC
+                        LIMIT 1) AS payment_content
+                FROM payment_transactions t
+                WHERE t.user_id = ?
+                ORDER BY t.created_at DESC, t.id DESC
+                """, (rs, row) -> mapStudentTransaction(rs), userId);
+    }
+
+    public StudentPaymentTransaction findStudentTransaction(UUID transactionId, UUID userId) {
+        expireUnpaidStudentOrders();
+        List<StudentPaymentTransaction> rows = jdbc.query("""
+                SELECT t.id, t.plan_id, t.transaction_code, t.order_code, t.plan_name, t.amount, t.payment_method,
+                       t.status, t.paid_at, t.created_at,
+                       (SELECT q.qr_reference
+                        FROM payment_qr_sessions q
+                        WHERE q.transaction_id = t.id
+                        ORDER BY q.created_at DESC
+                        LIMIT 1) AS payment_content
+                FROM payment_transactions t
+                WHERE t.id = ? AND t.user_id = ?
+                """, (rs, row) -> mapStudentTransaction(rs), transactionId, userId);
+        if (rows.isEmpty()) {
+            throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Không tìm thấy giao dịch.");
+        }
+        return rows.getFirst();
+    }
+
+    private StudentPaymentTransaction mapStudentTransaction(ResultSet rs) throws SQLException {
+        Timestamp paidAt = rs.getTimestamp("paid_at");
+        return new StudentPaymentTransaction(
+                rs.getObject("id", UUID.class),
+                rs.getObject("plan_id", UUID.class),
+                rs.getString("transaction_code"),
+                rs.getString("order_code"),
+                rs.getString("plan_name"),
+                rs.getLong("amount"),
+                rs.getString("payment_method"),
+                rs.getString("status"),
+                paidAt == null ? null : paidAt.toInstant(),
+                rs.getTimestamp("created_at").toInstant(),
+                rs.getString("payment_content"));
     }
 
     @Transactional
@@ -178,7 +210,7 @@ public class PaymentTransactionService {
 
     public PaymentTransaction findPendingStudentOrder(UUID transactionId, UUID userId) {
         List<PaymentTransaction> matches = jdbc.query(
-                SELECT_COLUMNS + " WHERE id = ? AND user_id = ? AND status = 'PENDING'",
+                SELECT_COLUMNS + " WHERE t.id = ? AND t.user_id = ? AND t.status = 'PENDING'",
                 this::mapTransaction, transactionId, userId);
         if (matches.isEmpty()) {
             throw new ResponseStatusException(HttpStatus.CONFLICT,
@@ -196,8 +228,15 @@ public class PaymentTransactionService {
     public PaymentTransaction confirm(UUID id, Instant paidAt) {
         int updated = jdbc.update("""
                 UPDATE payment_transactions
-                SET status = 'SUCCESS', paid_at = COALESCE(paid_at, ?), updated_at = now()
-                WHERE id = ? AND status IN ('PENDING', 'REVIEW_REQUIRED')
+                SET status = 'SUCCESS',
+                    paid_at = COALESCE(paid_at, ?),
+                    note = CASE
+                        WHEN status IN ('EXPIRED', 'REVIEW_REQUIRED')
+                            THEN CONCAT_WS(E'\\n', NULLIF(note, ''), 'Admin đã đối soát và xác nhận thanh toán thành công.')
+                        ELSE note
+                    END,
+                    updated_at = now()
+                WHERE id = ? AND status IN ('PENDING', 'REVIEW_REQUIRED', 'EXPIRED')
                 """, timestamp(paidAt), id);
         if (updated == 0) {
             throw new ResponseStatusException(HttpStatus.CONFLICT,
@@ -208,12 +247,50 @@ public class PaymentTransactionService {
     }
 
     @Transactional
+    public PaymentTransaction fail(UUID id, String reason) {
+        String noteText = (reason == null || reason.isBlank())
+                ? "Admin đánh dấu giao dịch thanh toán thất bại."
+                : reason.trim();
+        int updated = jdbc.update("""
+                UPDATE payment_transactions
+                SET status = 'FAILED',
+                    note = CONCAT_WS(E'\\n', NULLIF(note, ''), ?),
+                    updated_at = now()
+                WHERE id = ? AND status IN ('PENDING', 'REVIEW_REQUIRED', 'EXPIRED')
+                """, noteText, id);
+        if (updated == 0) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT,
+                    "Giao dịch không tồn tại hoặc không thể chuyển sang thất bại ở trạng thái hiện tại.");
+        }
+        return findById(id);
+    }
+
+    @Transactional
     public boolean confirmSePayPayment(String description, long transferAmount, Instant transferAt) {
         List<SePayPaymentMatch> matches = jdbc.query("""
+                WITH input AS (
+                    SELECT ?::text AS raw_desc
+                )
                 SELECT t.id, t.amount, t.status, t.created_at
-                FROM payment_qr_sessions q
-                JOIN payment_transactions t ON t.id = q.transaction_id
-                WHERE UPPER(?) ~ ('(^|[^A-Z0-9])' || UPPER(q.qr_reference) || '([^A-Z0-9]|$)')
+                FROM input i
+                JOIN payment_transactions t ON t.payment_method = 'BANK_TRANSFER'
+                WHERE (
+                    EXISTS (
+                        SELECT 1
+                        FROM payment_qr_sessions q
+                        WHERE q.transaction_id = t.id
+                          AND (
+                              UPPER(i.raw_desc) ~ ('(^|[^A-Z0-9])' || UPPER(q.qr_reference) || '([^A-Z0-9]|$)')
+                              OR regexp_replace(UPPER(i.raw_desc), '[^A-Z0-9]', '', 'g') LIKE '%' || UPPER(q.qr_reference) || '%'
+                          )
+                    )
+                    OR (
+                        t.order_code IS NOT NULL
+                        AND LENGTH(regexp_replace(UPPER(t.order_code), '[^A-Z0-9]', '', 'g')) >= 10
+                        AND regexp_replace(UPPER(i.raw_desc), '[^A-Z0-9]', '', 'g')
+                            LIKE '%' || regexp_replace(UPPER(t.order_code), '[^A-Z0-9]', '', 'g') || '%'
+                    )
+                )
                 FOR UPDATE OF t
                 """, (rs, row) -> new SePayPaymentMatch(
                 rs.getObject("id", UUID.class), rs.getLong("amount"), rs.getString("status"),
@@ -308,11 +385,11 @@ public class PaymentTransactionService {
     }
 
     private PaymentTransaction findById(UUID id) {
-        return jdbc.queryForObject(SELECT_COLUMNS + " WHERE id = ?", this::mapTransaction, id);
+        return jdbc.queryForObject(SELECT_COLUMNS + " WHERE t.id = ?", this::mapTransaction, id);
     }
 
     private PaymentTransaction findByCode(String transactionCode) {
-        return jdbc.queryForObject(SELECT_COLUMNS + " WHERE transaction_code = ?", this::mapTransaction, transactionCode);
+        return jdbc.queryForObject(SELECT_COLUMNS + " WHERE t.transaction_code = ?", this::mapTransaction, transactionCode);
     }
 
     private PaymentTransaction mapTransaction(ResultSet rs, int rowNum) throws SQLException {
@@ -331,7 +408,8 @@ public class PaymentTransactionService {
                 rs.getString("status"),
                 paidAt == null ? null : paidAt.toInstant(),
                 rs.getString("note"),
-                rs.getTimestamp("created_at").toInstant());
+                rs.getTimestamp("created_at").toInstant(),
+                rs.getString("payment_content"));
     }
 
     private static Timestamp timestamp(Instant instant) {
@@ -362,7 +440,8 @@ public class PaymentTransactionService {
     private static boolean isVerifiedOnTime(SePayPaymentMatch match, Instant transferAt, Instant receivedAt) {
         Instant expiresAt = match.createdAt().plus(PAYMENT_LIFETIME);
         if (transferAt == null) return receivedAt.isBefore(expiresAt);
-        return !transferAt.isBefore(match.createdAt()) && !transferAt.isAfter(expiresAt);
+        // Allow up to 5s clock/second-truncation tolerance when SePay timestamps omit milliseconds
+        return !transferAt.isBefore(match.createdAt().minusSeconds(5)) && !transferAt.isAfter(expiresAt);
     }
 
     record SePayPaymentMatch(UUID id, long amount, String status, Instant createdAt) { }

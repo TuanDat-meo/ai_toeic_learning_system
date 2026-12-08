@@ -68,7 +68,19 @@ public class SecurityConfig {
                         request -> request.getServletPath().startsWith("/api/")))
                 .authorizeHttpRequests(authorize -> authorize
                         .requestMatchers(HttpMethod.OPTIONS, "/**").permitAll()
+                        .requestMatchers(HttpMethod.GET, "/api/settings/public").permitAll()
+                        .requestMatchers(HttpMethod.GET, "/api/media-assets/**").permitAll()
+                        .requestMatchers(HttpMethod.GET, "/api/community/**").permitAll()
+                        .requestMatchers(HttpMethod.POST, "/api/mock-tests/submit").hasRole("STUDENT")
+                        .requestMatchers(HttpMethod.POST, "/api/grammar/progress").authenticated()
+                        .requestMatchers("/api/admin/grammar/**").hasAnyRole("ADMIN", "TEACHER", "AUTHOR", "REVIEWER")
+                        .requestMatchers(HttpMethod.POST,
+                            "/api/listening/progress",
+                            "/api/listening/units/progress",
+                            "/api/listening/attempts")
+                            .authenticated()
                         .requestMatchers("/api/auth/csrf", "/api/auth/login", "/api/auth/register",
+                            "/api/auth/logout",
                             "/api/auth/google/**",
                             "/api/auth/password/forgot", "/api/auth/password/reset",
                             "/api/listening/**",
@@ -78,16 +90,55 @@ public class SecurityConfig {
                             "/api/mock-tests/**",
                             "/oauth2/**", "/login/oauth2/**").permitAll()
                         .requestMatchers("/api/billing/**").hasRole("STUDENT")
-                        .requestMatchers("/api/learning-profile/**").hasRole("STUDENT")
+                        .requestMatchers("/api/learning-profile/**", "/api/study-plan/**").hasRole("STUDENT")
                         .requestMatchers(HttpMethod.GET, "/api/chat/discussion").permitAll()
+                        .requestMatchers("/api/chat/ai").permitAll()
                         .requestMatchers("/api/chat/**").authenticated()
                         .requestMatchers("/api/support-reports/**").authenticated()
+                        .requestMatchers("/api/notifications/**").authenticated()
                         .requestMatchers("/api/community/**").authenticated()
-                        .requestMatchers("/api/announcements/**").hasRole("STUDENT")
+                        .requestMatchers("/api/announcements/**").authenticated()
                         .requestMatchers("/api/question-corrections/**").authenticated()
-                        .requestMatchers("/api/admin/support/**", "/api/admin/chat/support",
+                        .requestMatchers("/api/admin/mock-tests/compose/**",
+                                "/api/admin/question-bank/v2/**",
+                                "/api/admin/question-bank/aggregation/**",
+                                "/api/admin/question-bank/vocabulary-links/**",
+                                "/api/admin/question-bank/questions/*/new-version",
+                                "/api/admin/question-bank/questions/*/approve",
+                                "/api/admin/question-bank/questions/*/reject",
+                                "/api/admin/question-bank/questions/approve",
+                                "/api/admin/question-bank/questions/reject",
+                                "/api/admin/question-bank/questions/approve-by-source",
+                                "/api/admin/question-bank/questions/hash-backfill",
+                                "/api/admin/question-bank/questions/groups/backfill-preview",
+                                "/api/admin/question-bank/questions/stimuli/*").hasRole("ADMIN")
+                        .requestMatchers(HttpMethod.GET, "/api/admin/question-bank/questions")
+                            .hasAnyRole("ADMIN", "TEACHER")
+                        .requestMatchers(HttpMethod.POST, "/api/admin/question-bank/questions",
+                                "/api/admin/question-bank/questions/media")
+                            .hasAnyRole("ADMIN", "TEACHER")
+                        .requestMatchers(HttpMethod.PUT, "/api/admin/question-bank/questions/*")
+                            .hasAnyRole("ADMIN", "TEACHER")
+                        .requestMatchers(HttpMethod.DELETE, "/api/admin/question-bank/questions",
+                                "/api/admin/question-bank/questions/*")
+                            .hasAnyRole("ADMIN", "TEACHER")
+                        .requestMatchers("/api/admin/question-bank/**").hasRole("ADMIN")
+                        .requestMatchers("/api/admin/dashboard", "/api/admin/support/**", "/api/admin/chat/support",
                             "/api/admin/announcements", "/api/admin/announcements/**",
-                            "/api/admin/settings", "/api/admin/settings/**")
+                            "/api/admin/settings", "/api/admin/settings/**",
+                            "/api/admin/mock-tests/**", "/api/admin/reading/**",
+                            "/api/admin/ai-review/**")
+                            .hasAnyRole("ADMIN", "TEACHER")
+                        .requestMatchers(HttpMethod.POST, "/api/admin/data/import/preview")
+                            .hasAnyRole("ADMIN", "TEACHER")
+                        .requestMatchers(HttpMethod.POST, "/api/admin/data/import/batches/*/items")
+                            .hasAnyRole("ADMIN", "TEACHER")
+                        .requestMatchers(HttpMethod.GET, "/api/admin/data/import/batches",
+                            "/api/admin/data/import/batches/**")
+                            .hasAnyRole("ADMIN", "TEACHER")
+                        .requestMatchers(HttpMethod.PUT, "/api/admin/data/import/batches/*/items/*")
+                            .hasAnyRole("ADMIN", "TEACHER")
+                        .requestMatchers(HttpMethod.DELETE, "/api/admin/data/import/batches/*/items/*")
                             .hasAnyRole("ADMIN", "TEACHER")
                         .requestMatchers("/api/admin/**").hasRole("ADMIN")
                         .requestMatchers("/api/auth/**").authenticated()

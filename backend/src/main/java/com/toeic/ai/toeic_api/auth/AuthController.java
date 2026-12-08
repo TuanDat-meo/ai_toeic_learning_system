@@ -33,8 +33,11 @@ import org.springframework.web.server.ResponseStatusException;
 
 import com.toeic.ai.toeic_api.audit.AuditLogService;
 import com.toeic.ai.toeic_api.audit.AuditLogService.AuditLogEntry;
+import com.toeic.ai.toeic_api.notification.NotificationService;
+import com.toeic.ai.toeic_api.settings.SystemSettingsService;
 import com.toeic.ai.toeic_api.user.ManagedUser;
 import com.toeic.ai.toeic_api.user.UserAccountService;
+import org.springframework.beans.factory.annotation.Autowired;
 
 @RestController
 @RequestMapping("/api/auth")
@@ -45,6 +48,13 @@ public class AuthController {
     private final PasswordResetService passwordResetService;
     private final AuditLogService auditLogService;
 
+    @Autowired(required = false)
+    private NotificationService notificationService;
+
+    @Autowired(required = false)
+    private SystemSettingsService systemSettingsService;
+
+    @Autowired
     public AuthController(AuthenticationManager authenticationManager, SecurityContextRepository contextRepository,
             UserAccountService userAccountService, PasswordResetService passwordResetService,
             AuditLogService auditLogService) {
@@ -86,6 +96,20 @@ public class AuthController {
     @PostMapping("/register")
     RegisterResponse register(@Valid @RequestBody RegisterRequest request) {
         userAccountService.registerStudent(request.fullName(), request.email(), request.password());
+        try {
+            if (notificationService != null && systemSettingsService != null
+                    && systemSettingsService.getSettings().notifications().newRegistrations()) {
+                notificationService.notifyAdminsAndTeachers(
+                        "USER_REGISTERED",
+                        "Học viên mới đăng ký",
+                        request.fullName().trim() + " (" + request.email().trim() + ") vừa tạo tài khoản.",
+                        "/admin/users",
+                        request.email().trim()
+                );
+            }
+        } catch (Exception ignored) {
+            // Registration must succeed even if admin notification fails
+        }
         return new RegisterResponse("Tài khoản học viên đã được tạo. Bạn có thể đăng nhập.");
     }
 
@@ -158,10 +182,19 @@ public class AuthController {
 
     @PostMapping("/logout")
     void logout(HttpServletRequest request, HttpServletResponse response, Authentication authentication) {
-        ManagedUser current = userAccountService.findManagedUser(authentication.getName());
-        auditLogService.record(current.id(), "LOGOUT", "SESSION", null,
-            "Đăng xuất khỏi thiết bị này.", request.getRemoteAddr());
-        new SecurityContextLogoutHandler().logout(request, response, authentication);
+        if (authentication != null && authentication.isAuthenticated()) {
+            try {
+                ManagedUser current = userAccountService.findManagedUser(authentication.getName());
+                if (current != null) {
+                    auditLogService.record(current.id(), "LOGOUT", "SESSION", null,
+                        "Đăng xuất khỏi thiết bị này.", request.getRemoteAddr());
+                }
+            } catch (Exception ignored) {
+            }
+            new SecurityContextLogoutHandler().logout(request, response, authentication);
+        } else {
+            new SecurityContextLogoutHandler().logout(request, response, null);
+        }
     }
 
     private AuthUser toAuthUser(ManagedUser user) {

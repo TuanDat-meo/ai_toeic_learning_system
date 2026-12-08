@@ -4,5 +4,8 @@ import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotEmpty;
 import jakarta.validation.constraints.Size;
 import java.util.List;
+import java.util.UUID;
 
-public record AiChatRequest(@NotEmpty @Size(max = 12) List<@Valid AiChatTurn> messages) { }
+public record AiChatRequest(
+        UUID sessionId,
+        @NotEmpty @Size(max = 30) List<@Valid AiChatTurn> messages) { }
