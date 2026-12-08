@@ -3,6 +3,7 @@ package com.toeic.ai.toeic_api.learning;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import java.time.LocalDate;
+import java.time.ZoneId;
 import java.util.List;
 import java.util.UUID;
 
@@ -57,7 +58,7 @@ class LearningOnboardingServiceIntegrationTest {
     void completesOnboardingAndCreatesPersonalizedPlan() {
         UUID userId = createUser();
         var request = new LearningOnboardingRequest(
-                800, LocalDate.now().plusDays(60), "CAREER", "INTERMEDIATE", 650, 45,
+                800, LocalDate.now(ZoneId.of("Asia/Ho_Chi_Minh")).plusDays(60), "CAREER", "INTERMEDIATE", 650, 45,
                 List.of(2, 4, 6), List.of("READING", "VOCABULARY"));
 
         onboarding.completeOnboarding(userId, request);
