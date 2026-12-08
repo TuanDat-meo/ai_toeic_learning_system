@@ -43,9 +43,9 @@ export function canApplyVocabReconcile(
 }
 
 export function collectGroupQuestionIds(
-  questions: ReadonlyArray<{ id: string }>,
+  questions: ReadonlyArray<{ id: string | number }>,
 ): string[] {
-  return Array.from(new Set(questions.map((q) => q.id.trim()).filter(Boolean)));
+  return Array.from(new Set(questions.map((q) => String(q.id).trim()).filter(Boolean)));
 }
 
 export function isQuestionLockConflictError(

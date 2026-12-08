@@ -203,6 +203,26 @@ public class QuestionBankAdminController {
         return conflictService.list(status, page, size);
     }
 
+    @GetMapping("/conflicts/clusters")
+    public QuestionBankConflictService.ConflictClusterPage listConflictClusters(
+            @RequestParam(defaultValue = "0") int page,
+            @RequestParam(defaultValue = "20") int size) {
+        return conflictService.listOpenClusters(page, size);
+    }
+
+    @GetMapping("/conflicts/clusters/{id}")
+    public QuestionBankConflictService.ConflictClusterDetail getConflictCluster(@PathVariable long id) {
+        return conflictService.clusterDetail(id);
+    }
+
+    @PostMapping("/conflicts/clusters/{id}/resolve")
+    public QuestionBankConflictService.ClusterResolutionResult resolveConflictCluster(
+            @PathVariable long id,
+            @RequestBody QuestionBankConflictService.ClusterResolutionRequest request,
+            Authentication authentication) {
+        return conflictService.resolveCluster(id, request, resolveAdminId(authentication));
+    }
+
     @GetMapping("/conflicts/{id}")
     public QuestionBankConflictService.ConflictDetail getConflict(@PathVariable long id) {
         return conflictService.detail(id);

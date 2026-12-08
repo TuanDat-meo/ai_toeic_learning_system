@@ -1,16 +1,17 @@
 "use client";
 
 import React, { useCallback, useEffect, useState } from "react";
-import { AlertTriangle, Check, ChevronLeft, ChevronRight, Eye, Lock, Merge } from "lucide-react";
+import { AlertTriangle, ChevronLeft, ChevronRight, Eye, Lock } from "lucide-react";
 import {
-  getQuestionBankConflict,
-  listQuestionBankConflicts,
+  getQuestionBankConflictCluster,
+  listQuestionBankConflictClusters,
   reevaluateQuestionBankConflicts,
-  resolveQuestionBankConflict,
+  resolveQuestionBankConflictCluster,
   rollbackConflictReevaluation,
+  type QuestionBankConflictClusterDetailDto,
+  type QuestionBankConflictClusterDto,
   type ConflictReevaluationResultDto,
-  type QuestionBankConflictDetailDto,
-  type QuestionBankConflictItemDto,
+  type QuestionBankConflictQuestionDto,
 } from "@/lib/api/question-bank-admin";
 import { normalizeAdminApiError } from "@/lib/api/vocabulary-admin";
 
@@ -36,11 +37,14 @@ export const QuestionBankConflictsTab: React.FC<Props> = ({
   onNotify,
   onContentChanged,
 }) => {
-  const [items, setItems] = useState<QuestionBankConflictItemDto[]>([]);
-  const [detail, setDetail] = useState<QuestionBankConflictDetailDto | null>(null);
+  const [items, setItems] = useState<QuestionBankConflictClusterDto[]>([]);
+  const [detail, setDetail] = useState<QuestionBankConflictClusterDetailDto | null>(null);
   const [page, setPage] = useState(0);
   const [totalPages, setTotalPages] = useState(0);
   const [selectedCanonical, setSelectedCanonical] = useState<number | null>(null);
+  const [memberActions, setMemberActions] = useState<Record<number, "MERGE" | "KEEP_SEPARATE" | "ARCHIVE" | "REJECT">>({});
+  const [confirmedCorrectAnswer, setConfirmedCorrectAnswer] = useState("");
+  const [resolutionNote, setResolutionNote] = useState("");
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
   const [reevalPreview, setReevalPreview] = useState<ConflictReevaluationResultDto | null>(null);
@@ -49,7 +53,7 @@ export const QuestionBankConflictsTab: React.FC<Props> = ({
   const load = useCallback(async () => {
     try {
       setLoading(true);
-      const result = await listQuestionBankConflicts({ status: "OPEN", page, size: 10 });
+      const result = await listQuestionBankConflictClusters({ page, size: 10 });
       setItems(result.items);
       setTotalPages(result.totalPages);
       if (detail && !result.items.some((item) => item.id === detail.id)) setDetail(null);
@@ -73,35 +77,62 @@ export const QuestionBankConflictsTab: React.FC<Props> = ({
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [detail, busy]);
 
-  const openDetail = async (item: QuestionBankConflictItemDto) => {
+  const openDetail = async (item: QuestionBankConflictClusterDto) => {
     try {
-      setDetail(await getQuestionBankConflict(item.id));
-      setSelectedCanonical(item.questionIdA);
+      const result = await getQuestionBankConflictCluster(item.id);
+      setDetail(result);
+      const canonical = result.suggestedCanonicalQuestionId ?? result.questions[0]?.id ?? null;
+      setSelectedCanonical(canonical);
+      setMemberActions(Object.fromEntries(
+        result.questions.filter((question) => question.id !== canonical)
+          .map((question) => [question.id, "KEEP_SEPARATE" as const]),
+      ));
+      setConfirmedCorrectAnswer("");
+      setResolutionNote("");
     } catch (error) {
       onNotify(normalizeAdminApiError(error).message);
     }
   };
 
-  const resolve = async (action: "MERGE" | "KEEP_BOTH" | "IGNORE") => {
-    if (!detail) return;
-    if (action === "MERGE" && (detail.questionA.locked || detail.questionB.locked)) {
-      onNotify("Không thể gộp vì một trong hai câu đang bị khóa.");
+  const resolve = async () => {
+    if (!detail || selectedCanonical === null) return;
+    const decisions = detail.questions
+      .filter((question) => question.id !== selectedCanonical)
+      .map((question) => ({
+        questionId: question.id,
+        action: memberActions[question.id] ?? "KEEP_SEPARATE",
+      }));
+    const hasAnswerMismatch = new Set(detail.questions.map((question) => question.correctAnswer)).size > 1;
+    const needsAnswerConfirmation = hasAnswerMismatch
+      && decisions.some((decision) => decision.action === "MERGE");
+    if (!resolutionNote.trim()) {
+      onNotify("Hãy ghi lý do xử lý cluster để lưu audit.");
       return;
     }
-    const confirmation = action === "MERGE"
-      ? `Gộp hai câu vào câu #${selectedCanonical}? Các nguồn và liên kết từ vựng sẽ chuyển sang câu canonical.`
-      : action === "KEEP_BOTH"
-        ? "Giữ cả hai câu và đóng conflict này?"
-        : "Bỏ qua conflict này?";
+    if (needsAnswerConfirmation && (!confirmedCorrectAnswer || !resolutionNote.trim())) {
+      onNotify("Cluster khác đáp án: cần xác nhận đáp án đúng và ghi lý do.");
+      return;
+    }
+    const confirmation = [
+      `Xử lý toàn bộ cluster #${detail.id}?`,
+      `Canonical: #${selectedCanonical}.`,
+      `Gộp: ${decisions.filter((decision) => decision.action === "MERGE").length};`,
+      `lưu trữ: ${decisions.filter((decision) => decision.action === "ARCHIVE").length};`,
+      `từ chối: ${decisions.filter((decision) => decision.action === "REJECT").length};`,
+      `giữ riêng: ${decisions.filter((decision) => decision.action === "KEEP_SEPARATE").length}.`,
+      "Lịch sử làm bài không bị chuyển hoặc xóa.",
+    ].join(" ");
     if (!window.confirm(confirmation)) return;
     try {
       setBusy(true);
-      await resolveQuestionBankConflict(detail.id, {
-        action,
-        ...(action === "MERGE" ? { canonicalQuestionId: selectedCanonical ?? detail.questionA.id } : {}),
+      const result = await resolveQuestionBankConflictCluster(detail.id, {
+        canonicalQuestionId: selectedCanonical,
+        decisions,
+        note: resolutionNote.trim() || undefined,
+        confirmedCorrectAnswer: confirmedCorrectAnswer || undefined,
       });
       setDetail(null);
-      onNotify(action === "MERGE" ? "Đã gộp conflict." : "Đã lưu quyết định conflict.");
+      onNotify(`${result.message} Đã gộp ${result.mergedCount}, lưu trữ ${result.archivedCount}, từ chối ${result.rejectedCount}, giữ riêng ${result.keptSeparateCount}.`);
       onContentChanged();
       await load();
     } catch (error) {
@@ -111,32 +142,71 @@ export const QuestionBankConflictsTab: React.FC<Props> = ({
     }
   };
 
-  const compareQuestion = (question: QuestionBankConflictDetailDto["questionA"]) => (
+  const compareQuestion = (question: QuestionBankConflictQuestionDto) => (
     <article className="min-w-0 rounded-xl border border-slate-200 bg-white p-4">
       <label className="mb-3 flex cursor-pointer items-center gap-2 font-semibold text-slate-900">
         <input
           type="radio"
-          name="conflict-canonical"
+          name={`cluster-${detail?.id}-canonical`}
           checked={selectedCanonical === question.id}
-          onChange={() => setSelectedCanonical(question.id)}
+          onChange={() => {
+            setSelectedCanonical(question.id);
+            setConfirmedCorrectAnswer("");
+            setMemberActions((current) => ({
+              ...current,
+              [selectedCanonical ?? question.id]: current[selectedCanonical ?? question.id] ?? "KEEP_SEPARATE",
+            }));
+          }}
         />
         Canonical #{question.id}
       </label>
       <div className="mb-2 flex flex-wrap items-center gap-2 text-[11px]">
         <span className="rounded bg-slate-100 px-2 py-1 font-semibold">{question.part}</span>
-        <span>{question.origin ?? "—"} · {question.approvalStatus}</span>
+        <span>{question.origin ?? "—"} · {question.status} · {question.approvalStatus}</span>
         {question.locked && <span className="inline-flex items-center gap-1 text-rose-700"><Lock className="h-3 w-3" /> Đang khóa</span>}
       </div>
-      <p className="mb-3 font-medium text-slate-900">{question.questionText}</p>
+      <p className={`mb-3 rounded px-1 font-medium text-slate-900 ${
+        detail?.questions.some((other) => other.id !== question.id && other.questionText !== question.questionText)
+          ? "bg-amber-50"
+          : ""
+      }`}>{question.questionText}</p>
       <ul className="space-y-1 text-xs text-slate-700">
-        {optionsOf(question.optionsJson).map(([key, value]) => (
-          <li key={key} className={question.correctAnswer === key ? "font-bold text-emerald-700" : ""}>
+        {optionsOf(question.optionsJson).map(([key, value]) => {
+          const optionDiffers = detail?.questions.some((other) => other.id !== question.id
+            && optionsOf(other.optionsJson).find(([otherKey]) => otherKey === key)?.[1] !== value);
+          return (
+          <li key={key} className={`${question.correctAnswer === key ? "font-bold text-emerald-700" : ""} ${optionDiffers ? "rounded bg-amber-50 px-1" : ""}`}>
             {key}. {value}{question.correctAnswer === key ? " ✓" : ""}
           </li>
-        ))}
+          );
+        })}
       </ul>
-      <p className="mt-3 text-xs text-slate-600">Đáp án: <strong>{question.correctAnswer}</strong></p>
+      <p className={`mt-3 text-xs ${detail?.questions.some((other) => other.id !== question.id && other.correctAnswer !== question.correctAnswer) ? "rounded bg-rose-50 px-1 text-rose-800" : "text-slate-600"}`}>
+        Đáp án: <strong>{question.correctAnswer}</strong>
+      </p>
+      <p className="mt-1 text-[11px] text-slate-500">
+        Đề liên quan: {question.usedInTestsCount} · Lượt làm: {question.attemptCount}
+        {question.mergedIntoId !== null && ` · Đã gộp vào #${question.mergedIntoId}`}
+      </p>
       {question.explanation && <p className="mt-2 text-xs text-slate-500">{question.explanation}</p>}
+      {selectedCanonical !== question.id && (
+        <label className="mt-3 block text-[11px] font-semibold text-slate-700">
+          Hành động với câu #{question.id}
+          <select
+            value={memberActions[question.id] ?? "KEEP_SEPARATE"}
+            onChange={(event) => setMemberActions((current) => ({
+              ...current,
+              [question.id]: event.target.value as "MERGE" | "KEEP_SEPARATE" | "ARCHIVE" | "REJECT",
+            }))}
+            className="mt-1 block w-full rounded-lg border border-slate-300 bg-white px-2 py-1.5"
+          >
+            <option value="KEEP_SEPARATE">Giữ riêng</option>
+            <option value="MERGE" disabled={question.locked}>Gộp vào canonical{question.locked ? " (đang khóa)" : ""}</option>
+            <option value="ARCHIVE">Lưu trữ, giữ nguyên liên kết</option>
+            <option value="REJECT">Từ chối, giữ nguyên liên kết</option>
+          </select>
+        </label>
+      )}
       <div className="mt-3 border-t border-slate-100 pt-2">
         <p className="mb-1 font-semibold text-slate-600">Nguồn</p>
         {question.sources.map((source) => (
@@ -274,11 +344,12 @@ export const QuestionBankConflictsTab: React.FC<Props> = ({
                 className={`w-full rounded-xl border p-3 text-left hover:border-amber-400 ${detail?.id === item.id ? "border-amber-400 bg-amber-50" : "border-slate-200 bg-white"}`}
               >
                 <span className="flex items-center justify-between gap-2 font-semibold text-slate-900">
-                  <span>{item.part} · #{item.questionIdA} / #{item.questionIdB}</span>
+                  <span>Cluster #{item.id} · {item.questionCount} câu</span>
                   <Eye className="h-3.5 w-3.5" />
                 </span>
+                <span className="mt-1 block text-slate-600">{item.part} · {item.conflictCount} cặp · {item.answerVariantCount} đáp án</span>
                 <span className="mt-1 block line-clamp-2 text-slate-600">{item.stem}</span>
-                {(item.questionALocked || item.questionBLocked) && <span className="mt-1 inline-flex items-center gap-1 text-rose-700"><Lock className="h-3 w-3" /> Có câu bị khóa</span>}
+                {item.lockedQuestionCount > 0 && <span className="mt-1 inline-flex items-center gap-1 text-rose-700"><Lock className="h-3 w-3" /> {item.lockedQuestionCount} câu đang khóa</span>}
               </button>
             ))}
             <div className="flex items-center justify-between rounded-xl border border-slate-200 bg-white p-2">
@@ -289,24 +360,65 @@ export const QuestionBankConflictsTab: React.FC<Props> = ({
           </div>
           {detail ? (
             <section className="space-y-3">
-              <div className="grid gap-3 md:grid-cols-2">
-                {compareQuestion(detail.questionA)}
-                {compareQuestion(detail.questionB)}
+              <div className="rounded-xl border border-indigo-200 bg-indigo-50 p-3 text-indigo-950">
+                <p className="font-semibold">Cluster #{detail.id}: {detail.questions.length} câu · {detail.conflicts.length} conflict pairwise</p>
+                <p className="mt-1">{detail.canonicalSuggestionReason}</p>
+                <div className="mt-2 flex flex-wrap gap-2 text-[11px]">
+                  {detail.conflicts.map((conflict) => (
+                    <span key={conflict.id} className="rounded bg-white px-2 py-1">
+                      #{conflict.questionIdA} ↔ #{conflict.questionIdB}
+                    </span>
+                  ))}
+                </div>
               </div>
-              <div className="flex flex-wrap justify-end gap-2 rounded-xl border border-slate-200 bg-white p-3">
-                <button type="button" disabled={busy || detail.questionA.locked || detail.questionB.locked} onClick={() => void resolve("MERGE")} className="inline-flex items-center gap-1 rounded-lg bg-indigo-600 px-3 py-2 font-semibold text-white disabled:opacity-40">
-                  <Merge className="h-3.5 w-3.5" /> Gộp vào câu đã chọn
-                </button>
-                <button type="button" disabled={busy} onClick={() => void resolve("KEEP_BOTH")} className="inline-flex items-center gap-1 rounded-lg border border-slate-300 px-3 py-2 font-semibold text-slate-700 disabled:opacity-40">
-                  <Check className="h-3.5 w-3.5" /> Giữ cả hai
-                </button>
-                <button type="button" disabled={busy} onClick={() => void resolve("IGNORE")} className="rounded-lg border border-slate-300 px-3 py-2 font-semibold text-slate-700 disabled:opacity-40">
-                  Bỏ qua
+              <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
+                {detail.questions.map((question) => (
+                  <React.Fragment key={question.id}>{compareQuestion(question)}</React.Fragment>
+                ))}
+              </div>
+              {new Set(detail.questions.map((question) => question.correctAnswer)).size > 1 && (
+                <div className="space-y-2 rounded-xl border border-rose-300 bg-rose-50 p-3 text-rose-950">
+                  <p className="font-semibold">Cảnh báo: các câu có đáp án khác nhau. Không merge cho đến khi quản trị viên xác nhận đáp án đúng.</p>
+                  <label className="block">
+                    Đáp án đúng đã xác nhận
+                    <select
+                      value={confirmedCorrectAnswer}
+                      onChange={(event) => setConfirmedCorrectAnswer(event.target.value)}
+                      className="mt-1 block w-full rounded-lg border border-rose-300 bg-white px-2 py-1.5"
+                    >
+                      <option value="">Chọn đáp án</option>
+                      {optionsOf(detail.questions.find((question) => question.id === selectedCanonical)?.optionsJson ?? "")
+                        .map(([key, value]) => <option key={key} value={key}>{key}. {value}</option>)}
+                    </select>
+                  </label>
+                </div>
+              )}
+              <label className="block rounded-xl border border-slate-200 bg-white p-3 font-semibold text-slate-700">
+                Lý do / căn cứ xử lý (bắt buộc)
+                <textarea
+                  value={resolutionNote}
+                  onChange={(event) => setResolutionNote(event.target.value)}
+                  rows={2}
+                  className="mt-1 block w-full rounded-lg border border-slate-300 px-2 py-1.5 font-normal"
+                  placeholder="Ghi căn cứ xác định đáp án hoặc lý do xử lý cluster"
+                />
+              </label>
+              <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 bg-white p-3">
+                <p className="max-w-2xl text-[11px] text-slate-600">
+                  Gộp chỉ chuyển liên kết hợp lệ; archive/reject giữ nguyên liên kết và lịch sử. Toàn bộ quyết định của cluster được áp dụng trong một transaction.
+                </p>
+                <button
+                  type="button"
+                  disabled={busy || selectedCanonical === null}
+                  onClick={() => void resolve()}
+                  className="rounded-lg bg-indigo-600 px-3 py-2 font-semibold text-white disabled:opacity-40"
+                >
+                  {busy ? "Đang xử lý..." : "Xác nhận xử lý cluster"}
                 </button>
               </div>
             </section>
           ) : (
-            <div className="rounded-xl border border-dashed border-slate-300 bg-white p-8 text-center text-slate-500">Chọn conflict để so sánh hai câu.</div>
+            <div className="rounded-xl border border-dashed border-slate-300 bg-white p-8 text-center text-slate-500">Chọn cluster để so sánh các câu liên quan.</div>
           )}
         </div>
       )}

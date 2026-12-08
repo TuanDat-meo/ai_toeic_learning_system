@@ -31,6 +31,10 @@ test("chunkIdsForBulk splits >500 IDs into 500-item batches and deduplicates", (
   assert.equal(batches[2].length, 205);
 });
 
+test("chunkIdsForBulk normalizes numeric IDs from API responses", () => {
+  assert.deepEqual(chunkIdsForBulk([101, " 102 ", 101, ""]), [["101", "102"]]);
+});
+
 test("mergeBulkOutcomes aggregates counts and item outcomes across batches", () => {
   const merged = mergeBulkOutcomes([
     {
@@ -77,6 +81,10 @@ test("collectGroupQuestionIds deduplicates and trims group question IDs", () => 
     { id: "" },
   ]);
   assert.deepEqual(ids, ["101", "102"]);
+});
+
+test("collectGroupQuestionIds normalizes numeric question IDs", () => {
+  assert.deepEqual(collectGroupQuestionIds([{ id: 101 }, { id: " 102 " }]), ["101", "102"]);
 });
 
 test("isQuestionLockConflictError detects HTTP 409 and lock conflict messages", () => {

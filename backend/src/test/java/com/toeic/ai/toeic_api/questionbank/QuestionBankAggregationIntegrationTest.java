@@ -689,6 +689,99 @@ class QuestionBankAggregationIntegrationTest {
     }
 
     @Test
+    void duplicateListeningQuestionKeepsAndRepairsTheQuestionBankLink() {
+        String suffix = UUID.randomUUID().toString().substring(0, 8);
+        String firstCardId = "dup-ls-a-" + suffix;
+        String secondCardId = "dup-ls-b-" + suffix;
+        String questionText = "Where is the office " + suffix + "?";
+        String options = "{\"A\":\"Downtown\",\"B\":\"At home\",\"C\":\"At the station\",\"D\":\"At the hotel\"}";
+
+        for (String cardId : List.of(firstCardId, secondCardId)) {
+            jdbc.update("""
+                    INSERT INTO listening_dictation_cards
+                        (id, title, test_number, part, year, total_questions, status, publication_status)
+                    VALUES (?, ?, 1, 'PART_3', '2026', 1, 'NOT_STARTED', 'PUBLISHED')
+                    """, cardId, "Duplicate listening " + suffix);
+            jdbc.update("""
+                    INSERT INTO listening_dictation_questions
+                        (card_id, question_index, part, question_text, audio_url, full_transcript, options, correct_answer)
+                    VALUES (?, 0, 'PART_3', ?, '/shared-audio.mp3', 'The office is downtown.',
+                            ?::jsonb, 'A')
+                    """, cardId, questionText, options);
+        }
+
+        var firstQuestions = aggregationService.extractListeningQuestions(firstCardId);
+        var firstOutcome = aggregationService.sync(
+                QuestionBankAggregationService.SOURCE_LISTENING_DICTATION_CARD,
+                firstCardId, "Duplicate listening " + suffix, firstQuestions);
+        assertThat(firstOutcome.createdCount()).isEqualTo(1);
+        Long canonicalQuestionId = jdbc.queryForObject(
+                "SELECT bank_question_id FROM listening_dictation_questions WHERE card_id = ?",
+                Long.class, firstCardId);
+
+        var secondQuestions = aggregationService.extractListeningQuestions(secondCardId);
+        var duplicateOutcome = aggregationService.sync(
+                QuestionBankAggregationService.SOURCE_LISTENING_DICTATION_CARD,
+                secondCardId, "Duplicate listening " + suffix, secondQuestions);
+        assertThat(duplicateOutcome.skippedByReason()).containsEntry("LINKED_EXISTING_CONTENT", 1);
+        assertThat(jdbc.queryForObject(
+                "SELECT bank_question_id FROM listening_dictation_questions WHERE card_id = ?",
+                Long.class, secondCardId)).isEqualTo(canonicalQuestionId);
+
+        Long secondListeningQuestionId = jdbc.queryForObject(
+                "SELECT id FROM listening_dictation_questions WHERE card_id = ?",
+                Long.class, secondCardId);
+        jdbc.update("UPDATE listening_dictation_questions SET bank_question_id = NULL WHERE id = ?",
+                secondListeningQuestionId);
+        secondQuestions = aggregationService.extractListeningQuestions(secondCardId);
+        assertThat(aggregationService.areSourceQuestionsUnchanged(
+                QuestionBankAggregationService.SOURCE_LISTENING_DICTATION_CARD, secondCardId, secondQuestions))
+                .isFalse();
+
+        aggregationService.sync(
+                QuestionBankAggregationService.SOURCE_LISTENING_DICTATION_CARD,
+                secondCardId, "Duplicate listening " + suffix, secondQuestions);
+        assertThat(jdbc.queryForObject(
+                "SELECT bank_question_id FROM listening_dictation_questions WHERE id = ?",
+                Long.class, secondListeningQuestionId)).isEqualTo(canonicalQuestionId);
+    }
+
+    @Test
+    void partSevenPassageMarkersAreStoredAsSeparateStimulusPassages() {
+        String suffix = UUID.randomUUID().toString().substring(0, 8);
+        String cardId = "p7-multi-" + suffix;
+        String firstParagraph = "The office will close for maintenance.";
+        String secondParagraph = "Employees may work from home on Friday.";
+        String passage = "=== Văn bản 1 ===\n" + firstParagraph
+                + "\n\n=== Văn bản 2 ===\n" + secondParagraph;
+        jdbc.update("""
+                INSERT INTO reading_exercise_cards (
+                    id, title, category, sub_category, status, total_questions, passage_text,
+                    passages, theory, sample_questions, order_index
+                ) VALUES (?, 'Part 7 multi passage', 'part7', 'Double passage', 'published', 1, ?,
+                          '[]'::jsonb, '{}'::jsonb, ?::jsonb, 0)
+                """, cardId, passage, """
+                [{"id":"q-%s","question":"When will the office close?","options":["Monday","Thursday","Friday","Sunday"],"correctIndex":2}]
+                """.formatted(suffix));
+
+        var questions = aggregationService.extractReadingQuestionsFromCard(cardId);
+        assertThat(questions).hasSize(1);
+        assertThat(questions.getFirst().passages())
+                .extracting(item -> item.get("content"))
+                .containsExactly(firstParagraph, secondParagraph);
+
+        var outcome = aggregationService.sync(
+                QuestionBankAggregationService.SOURCE_READING_CARD, cardId, "Part 7 multi passage", questions);
+        Long stimulusId = jdbc.queryForObject(
+                "SELECT stimulus_id FROM toeic_question_bank WHERE id = ?",
+                Long.class, outcome.syncedQuestionIds().getFirst());
+        String storedPassages = jdbc.queryForObject(
+                "SELECT passages::text FROM question_bank_stimuli WHERE id = ?",
+                String.class, stimulusId);
+        assertThat(storedPassages).contains(firstParagraph, secondParagraph);
+    }
+
+    @Test
     void parallelSyncSameSourceDoesNotDuplicate() throws Exception {
         String srcId = "par-" + UUID.randomUUID().toString().substring(0, 8);
         var q = new QuestionBankAggregationService.SourceQuestion(

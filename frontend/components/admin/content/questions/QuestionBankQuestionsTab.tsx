@@ -171,7 +171,7 @@ export const QuestionBankQuestionsTab: React.FC<QuestionBankQuestionsTabProps> =
   ]);
 
   const toggleSelectPage = () => {
-    const pageIds = items.map((i) => i.id);
+    const pageIds = items.map((item) => String(item.id));
     const allSelected = pageIds.length > 0 && pageIds.every((id) => selectedIds.includes(id));
     setSelectionMode("CUSTOM");
     setSelectionNotice(null);
@@ -186,7 +186,7 @@ export const QuestionBankQuestionsTab: React.FC<QuestionBankQuestionsTabProps> =
     try {
       setBulkBusy(true);
       const res = await listFilteredQuestionIdsV2(buildFilterObj());
-      setSelectedIds(res.ids);
+      setSelectedIds(res.ids.map((id) => String(id)));
       setSelectionMode("FILTERED");
       setSelectionNotice(
         res.truncated
@@ -547,14 +547,14 @@ export const QuestionBankQuestionsTab: React.FC<QuestionBankQuestionsTabProps> =
       )}
 
       {/* Table */}
-      <div className="rounded-2xl border border-slate-200 bg-white overflow-x-auto">
+      <div className="h-[min(70vh,640px)] min-h-[320px] overflow-auto rounded-2xl border border-slate-200 bg-white">
         <table className="w-full text-left text-xs">
-          <thead className="bg-slate-50 border-b border-slate-200 text-slate-600 font-semibold">
+          <thead className="sticky top-0 z-10 bg-slate-50 border-b border-slate-200 text-slate-600 font-semibold">
             <tr>
               <th className="p-3 w-8">
                 <input
                   type="checkbox"
-                  checked={items.length > 0 && items.every((i) => selectedIds.includes(i.id))}
+                  checked={items.length > 0 && items.every((item) => selectedIds.includes(String(item.id)))}
                   onChange={toggleSelectPage}
                 />
               </th>
@@ -588,14 +588,14 @@ export const QuestionBankQuestionsTab: React.FC<QuestionBankQuestionsTabProps> =
                     <td className="p-3">
                       <input
                         type="checkbox"
-                        checked={selectedIds.includes(q.id)}
+                        checked={selectedIds.includes(String(q.id))}
                         onChange={() => {
                           setSelectionMode("CUSTOM");
                           setSelectionNotice(null);
                           setSelectedIds((prev) =>
-                            prev.includes(q.id)
-                              ? prev.filter((id) => id !== q.id)
-                              : [...prev, q.id],
+                            prev.includes(String(q.id))
+                              ? prev.filter((id) => id !== String(q.id))
+                              : [...prev, String(q.id)],
                           );
                         }}
                       />

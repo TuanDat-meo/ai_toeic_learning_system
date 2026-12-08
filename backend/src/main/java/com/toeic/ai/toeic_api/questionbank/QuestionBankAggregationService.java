@@ -11,6 +11,8 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.JsonNode;
@@ -32,6 +34,8 @@ import org.springframework.web.server.ResponseStatusException;
 @Service
 public class QuestionBankAggregationService {
     private static final Logger log = LoggerFactory.getLogger(QuestionBankAggregationService.class);
+    private static final Pattern PASSAGE_HEADING =
+            Pattern.compile("(?m)^\\s*===\\s*(.*?)\\s*===\\s*$");
 
     public static final String SOURCE_READING_CARD = "READING_CARD";
     public static final String SOURCE_LISTENING_DICTATION_CARD = "LISTENING_DICTATION_CARD";
@@ -84,6 +88,7 @@ public class QuestionBankAggregationService {
                         SELECT 1
                         FROM question_bank_sources s
                         JOIN toeic_question_bank q ON q.id = s.question_id
+                        LEFT JOIN question_bank_stimuli st ON st.id = q.stimulus_id
                         WHERE s.source_type = ? AND s.source_id = ?
                           AND s.source_question_key = ? AND s.source_status = 'ACTIVE'
                           AND s.deleted_at IS NULL AND q.deleted_at IS NULL
@@ -110,6 +115,7 @@ public class QuestionBankAggregationService {
                                   AND q.trap_note IS NOT DISTINCT FROM ?
                                   AND q.vocab_list = ?::jsonb
                                   AND COALESCE(q.tags, '[]'::jsonb) = ?::jsonb
+                                  AND COALESCE(st.passages, '[]'::jsonb) = ?::jsonb
                                   AND (q.difficulty_source = 'MANUAL' OR q.difficulty = ?)
                                   AND q.skill IS NOT DISTINCT FROM ?
                               )
@@ -127,10 +133,32 @@ public class QuestionBankAggregationService {
                     blankToNull(question.trapNote()),
                     writeJson(question.vocabList() == null ? List.of() : question.vocabList()),
                     writeJson(question.tags() == null ? List.of() : question.tags()),
+                    writeJson(question.passages() == null ? List.of() : question.passages()),
                     difficulty, blankToNull(skill));
             if (!Boolean.TRUE.equals(unchanged)) return false;
+            if (SOURCE_LISTENING_DICTATION_CARD.equalsIgnoreCase(sourceType)
+                    && question.listeningDictationQuestionId() != null
+                    && !isListeningQuestionLinkCurrent(
+                            sourceId, question.sourceItemKey(), question.listeningDictationQuestionId())) {
+                return false;
+            }
         }
         return true;
+    }
+
+    private boolean isListeningQuestionLinkCurrent(String sourceId, String sourceQuestionKey, long listeningQuestionId) {
+        Boolean linked = jdbc.queryForObject("""
+                SELECT EXISTS (
+                    SELECT 1
+                    FROM listening_dictation_questions lq
+                    JOIN question_bank_sources s
+                      ON s.source_type = ? AND s.source_id = ? AND s.source_question_key = ?
+                     AND s.question_id = lq.bank_question_id
+                     AND s.source_status = 'ACTIVE' AND s.deleted_at IS NULL
+                    WHERE lq.id = ?
+                )
+                """, Boolean.class, SOURCE_LISTENING_DICTATION_CARD, sourceId, sourceQuestionKey, listeningQuestionId);
+        return Boolean.TRUE.equals(linked);
     }
 
     private boolean isExistingQuestionUnchanged(long existingId, SourceQuestion sourceQuestion) {
@@ -147,6 +175,7 @@ public class QuestionBankAggregationService {
                 SELECT EXISTS (
                     SELECT 1
                     FROM toeic_question_bank q
+                    LEFT JOIN question_bank_stimuli st ON st.id = q.stimulus_id
                     WHERE q.id = ?
                       AND q.deleted_at IS NULL
                       AND q.part = ?
@@ -165,6 +194,7 @@ public class QuestionBankAggregationService {
                       AND q.trap_note IS NOT DISTINCT FROM ?
                       AND q.vocab_list = ?::jsonb
                       AND COALESCE(q.tags, '[]'::jsonb) = ?::jsonb
+                      AND COALESCE(st.passages, '[]'::jsonb) = ?::jsonb
                       AND (q.difficulty_source = 'MANUAL' OR q.difficulty = ?)
                       AND q.skill IS NOT DISTINCT FROM ?
                 )
@@ -179,6 +209,7 @@ public class QuestionBankAggregationService {
                 blankToNull(sourceQuestion.trapNote()),
                 writeJson(sourceQuestion.vocabList() == null ? List.of() : sourceQuestion.vocabList()),
                 writeJson(sourceQuestion.tags() == null ? List.of() : sourceQuestion.tags()),
+                writeJson(sourceQuestion.passages() == null ? List.of() : sourceQuestion.passages()),
                 difficulty, blankToNull(skill));
         return Boolean.TRUE.equals(unchanged);
     }
@@ -207,8 +238,24 @@ public class QuestionBankAggregationService {
             String statusReason,
             Map<String, Object> metadata,
             String questionTranslation,
-            List<String> tags
+            List<String> tags,
+            List<Map<String, Object>> passages
     ) {
+        public SourceQuestion(
+                String sourceItemKey, String part, String questionText, String passage,
+                String bilingualPassage, String audioUrl, String imageUrl,
+                Map<String, String> options, Map<String, String> optionTranslations,
+                String correctAnswer, String explanation, String transcript, String translation,
+                String trapNote, List<Map<String, Object>> vocabList, String difficulty,
+                String skill, Long bankQuestionId, Long listeningDictationQuestionId,
+                Boolean sourcePublished, String statusReason, Map<String, Object> metadata,
+                String questionTranslation, List<String> tags) {
+            this(sourceItemKey, part, questionText, passage, bilingualPassage, audioUrl, imageUrl,
+                    options, optionTranslations, correctAnswer, explanation, transcript, translation,
+                    trapNote, vocabList, difficulty, skill, bankQuestionId, listeningDictationQuestionId,
+                    sourcePublished, statusReason, metadata, questionTranslation, tags, List.of());
+        }
+
         public SourceQuestion(
                 String sourceItemKey, String part, String questionText, String passage,
                 String bilingualPassage, String audioUrl, String imageUrl,
@@ -219,7 +266,7 @@ public class QuestionBankAggregationService {
             this(sourceItemKey, part, questionText, passage, bilingualPassage, audioUrl, imageUrl,
                     options, optionTranslations, correctAnswer, explanation, transcript, translation,
                     trapNote, vocabList, difficulty, skill, bankQuestionId, listeningDictationQuestionId,
-                    Boolean.TRUE, null, Map.of(), null, List.of());
+                    Boolean.TRUE, null, Map.of(), null, List.of(), List.of());
         }
 
         public SourceQuestion(
@@ -233,7 +280,7 @@ public class QuestionBankAggregationService {
             this(sourceItemKey, part, questionText, passage, bilingualPassage, audioUrl, imageUrl,
                     options, optionTranslations, correctAnswer, explanation, transcript, translation,
                     trapNote, vocabList, difficulty, skill, bankQuestionId, listeningDictationQuestionId,
-                    sourcePublished, statusReason, Map.of(), null, List.of());
+                    sourcePublished, statusReason, Map.of(), null, List.of(), List.of());
         }
 
         public SourceQuestion(
@@ -247,7 +294,7 @@ public class QuestionBankAggregationService {
             this(sourceItemKey, part, questionText, passage, bilingualPassage, audioUrl, imageUrl,
                     options, optionTranslations, correctAnswer, explanation, transcript, translation,
                     trapNote, vocabList, difficulty, skill, bankQuestionId, listeningDictationQuestionId,
-                    sourcePublished, statusReason, metadata, null, List.of());
+                    sourcePublished, statusReason, metadata, null, List.of(), List.of());
         }
     }
 
@@ -423,7 +470,8 @@ public class QuestionBankAggregationService {
             // Stimulus grouping: Listening PART_3/4 by audio hash (consecutive); Reading PART_6/7 by passage hash
             Long stimulusId = null;
             int itemGroupOrder = 0;
-            String groupKey = computeGroupKey(normSourceType, dbPart, sq.audioUrl(), sq.passage());
+            String passagesJson = writeJson(sq.passages() == null ? List.of() : sq.passages());
+            String groupKey = computeGroupKey(normSourceType, dbPart, sq.audioUrl(), sq.passage(), passagesJson);
             if (groupKey != null) {
                 if (dbPart.equals(prevGroupPart) && groupKey.equals(prevGroupKey) && prevStimulusId != null) {
                     stimulusId = prevStimulusId;
@@ -431,7 +479,7 @@ public class QuestionBankAggregationService {
                     itemGroupOrder = groupOrder;
                 } else {
                     stimulusId = questionBankService.findOrCreateStimulus(
-                            dbPart, sq.passage(), sq.bilingualPassage(), "[]",
+                            dbPart, sq.passage(), sq.bilingualPassage(), passagesJson,
                             sq.audioUrl(), sq.imageUrl(), sq.transcript(), sq.translation());
                     if (stimulusId != null) {
                         groupOrder = 1;
@@ -482,6 +530,7 @@ public class QuestionBankAggregationService {
                             "SELECT content_hash FROM toeic_question_bank WHERE id = ? AND deleted_at IS NULL",
                             String.class, canonicalId);
                     if (Objects.equals(canonicalHash, contentHash)) {
+                        linkDictationQuestionIfNeeded(sq, canonicalId);
                         reconcileSourceAndStatus(
                                 normSourceType, sourceId, itemKey, expectedOrigin, sq, canonicalId, "ACTIVE");
                         syncedQuestionIds.add(canonicalId);
@@ -501,6 +550,7 @@ public class QuestionBankAggregationService {
                 }
                 if (hasOpenConflict(existingId)) {
                     skippedByReason.merge("OPEN_CONFLICT_PRESERVED", 1, QuestionBankAggregationService::sumCounts);
+                    linkDictationQuestionIfNeeded(sq, existingId);
                     continue;
                 }
                 if (Boolean.TRUE.equals(row.get("edited_by_admin")) && !overrideEdited) {
@@ -613,6 +663,7 @@ public class QuestionBankAggregationService {
             String externalCode = buildExternalCode(normSourceType, sourceId, itemKey);
             Long duplicateId = findExistingContentDuplicateId(contentHash);
             if (duplicateId != null) {
+                linkDictationQuestionIfNeeded(sq, duplicateId);
                 reconcileSourceAndStatus(
                         normSourceType, sourceId, itemKey, expectedOrigin, sq, duplicateId, "ACTIVE");
                 syncedQuestionIds.add(duplicateId);
@@ -909,7 +960,8 @@ public class QuestionBankAggregationService {
                                 versionedCount++;
                             }
                             hashesSeen.add(ch);
-                            String gk = computeGroupKey(src.sourceType(), dbPart, sq.audioUrl(), sq.passage());
+                            String gk = computeGroupKey(src.sourceType(), dbPart, sq.audioUrl(), sq.passage(),
+                                    writeJson(sq.passages() == null ? List.of() : sq.passages()));
                             if (gk != null) groupKeys.add(src.sourceId() + "|" + dbPart + "|" + gk);
                             continue;
                         }
@@ -945,7 +997,8 @@ public class QuestionBankAggregationService {
                         validCount++;
                         createdCount++;
                         hashesSeen.add(ch);
-                        String gk = computeGroupKey(src.sourceType(), dbPart, sq.audioUrl(), sq.passage());
+                        String gk = computeGroupKey(src.sourceType(), dbPart, sq.audioUrl(), sq.passage(),
+                                writeJson(sq.passages() == null ? List.of() : sq.passages()));
                         if (gk != null) groupKeys.add(src.sourceId() + "|" + dbPart + "|" + gk);
                     }
                 } else {
@@ -991,7 +1044,7 @@ public class QuestionBankAggregationService {
                 duplicateContentCount,
                 skippedByReason,
                 errors,
-                "Part 7 đa đoạn chưa tự tách stimulus nhiều đoạn vì cột reading_exercise_cards.passages hiện đang rỗng.",
+                "Part 7 được tách theo dữ liệu passages hoặc tiêu đề === Văn bản N ===; văn bản phẳng không có dấu phân tách được giữ thành một đoạn.",
                 duplicateDetails,
                 rejected.total(),
                 rejected.items());
@@ -1122,6 +1175,7 @@ public class QuestionBankAggregationService {
                       AND lower(regexp_replace(trim(COALESCE(NULLIF(passage, ''), NULLIF(transcript, ''), '')), '\\s+', ' ', 'g'))
                           = lower(regexp_replace(trim(?), '\\s+', ' ', 'g'))
                       AND is_current = TRUE AND deleted_at IS NULL AND status <> 'ARCHIVED'
+                      AND approval_status <> 'REJECTED' AND merged_into_id IS NULL
                       AND (correct_answer IS DISTINCT FROM ?
                            OR options IS DISTINCT FROM ?::jsonb)
                       AND NOT EXISTS (
@@ -1147,6 +1201,7 @@ public class QuestionBankAggregationService {
                       AND lower(regexp_replace(trim(question_text), '\\s+', ' ', 'g'))
                           = lower(regexp_replace(trim(?), '\\s+', ' ', 'g'))
                       AND is_current = TRUE AND deleted_at IS NULL AND status <> 'ARCHIVED'
+                      AND approval_status <> 'REJECTED' AND merged_into_id IS NULL
                       AND (correct_answer IS DISTINCT FROM ?
                            OR options IS DISTINCT FROM ?::jsonb)
                       AND NOT EXISTS (
@@ -1174,6 +1229,7 @@ public class QuestionBankAggregationService {
                   AND lower(regexp_replace(trim(question_text), '\\s+', ' ', 'g'))
                       = lower(regexp_replace(trim(?), '\\s+', ' ', 'g'))
                   AND is_current = TRUE AND deleted_at IS NULL AND status <> 'ARCHIVED'
+                  AND approval_status <> 'REJECTED' AND merged_into_id IS NULL
                   AND (correct_answer IS DISTINCT FROM ?
                        OR options IS DISTINCT FROM ?::jsonb)
                   AND NOT EXISTS (
@@ -1189,12 +1245,84 @@ public class QuestionBankAggregationService {
     private void recordStemConflict(long firstId, long secondId) {
         long a = Math.min(firstId, secondId);
         long b = Math.max(firstId, secondId);
+        jdbc.queryForList("""
+                SELECT id FROM toeic_question_bank
+                WHERE id IN (?, ?) ORDER BY id FOR UPDATE
+                """, a, b);
+        Integer activeQuestions = jdbc.queryForObject("""
+                SELECT count(*) FROM toeic_question_bank
+                WHERE id IN (?, ?) AND is_current = TRUE AND deleted_at IS NULL
+                  AND status <> 'ARCHIVED' AND approval_status <> 'REJECTED'
+                  AND merged_into_id IS NULL
+                """, Integer.class, a, b);
+        if (activeQuestions == null || activeQuestions != 2) return;
         jdbc.update("""
-                INSERT INTO question_bank_conflicts (question_id_a, question_id_b, normalized_stem)
-                SELECT ?, ?, lower(regexp_replace(trim(question_text), '\\s+', ' ', 'g'))
-                FROM toeic_question_bank WHERE id = ?
-                ON CONFLICT (question_id_a, question_id_b) DO NOTHING
-                """, a, b, a);
+                INSERT INTO question_bank_conflicts (
+                    question_id_a, question_id_b, normalized_stem, question_hash_a, question_hash_b
+                )
+                SELECT ?, ?, lower(regexp_replace(trim(qa.question_text), '\\s+', ' ', 'g')),
+                       qa.content_hash, qb.content_hash
+                FROM toeic_question_bank qa
+                JOIN toeic_question_bank qb ON qb.id = ?
+                WHERE qa.id = ?
+                ON CONFLICT (question_id_a, question_id_b) DO UPDATE SET
+                    status = CASE
+                        WHEN question_bank_conflicts.status IN (
+                            'KEEP_BOTH', 'IGNORED', 'AUTO_DISMISSED', 'SUPERSEDED'
+                        ) AND (
+                            question_bank_conflicts.question_hash_a IS DISTINCT FROM EXCLUDED.question_hash_a
+                            OR question_bank_conflicts.question_hash_b IS DISTINCT FROM EXCLUDED.question_hash_b
+                        ) THEN 'OPEN'
+                        ELSE question_bank_conflicts.status
+                    END,
+                    detected_at = CASE
+                        WHEN question_bank_conflicts.status IN (
+                            'KEEP_BOTH', 'IGNORED', 'AUTO_DISMISSED', 'SUPERSEDED'
+                        ) AND (
+                            question_bank_conflicts.question_hash_a IS DISTINCT FROM EXCLUDED.question_hash_a
+                            OR question_bank_conflicts.question_hash_b IS DISTINCT FROM EXCLUDED.question_hash_b
+                        ) THEN now()
+                        ELSE question_bank_conflicts.detected_at
+                    END,
+                    resolved_at = CASE
+                        WHEN question_bank_conflicts.status IN (
+                            'KEEP_BOTH', 'IGNORED', 'AUTO_DISMISSED', 'SUPERSEDED'
+                        ) AND (
+                            question_bank_conflicts.question_hash_a IS DISTINCT FROM EXCLUDED.question_hash_a
+                            OR question_bank_conflicts.question_hash_b IS DISTINCT FROM EXCLUDED.question_hash_b
+                        ) THEN NULL
+                        ELSE question_bank_conflicts.resolved_at
+                    END,
+                    resolved_by = CASE
+                        WHEN question_bank_conflicts.status IN (
+                            'KEEP_BOTH', 'IGNORED', 'AUTO_DISMISSED', 'SUPERSEDED'
+                        ) AND (
+                            question_bank_conflicts.question_hash_a IS DISTINCT FROM EXCLUDED.question_hash_a
+                            OR question_bank_conflicts.question_hash_b IS DISTINCT FROM EXCLUDED.question_hash_b
+                        ) THEN NULL
+                        ELSE question_bank_conflicts.resolved_by
+                    END,
+                    resolution_note = CASE
+                        WHEN question_bank_conflicts.status IN (
+                            'KEEP_BOTH', 'IGNORED', 'AUTO_DISMISSED', 'SUPERSEDED'
+                        ) AND (
+                            question_bank_conflicts.question_hash_a IS DISTINCT FROM EXCLUDED.question_hash_a
+                            OR question_bank_conflicts.question_hash_b IS DISTINCT FROM EXCLUDED.question_hash_b
+                        ) THEN 'Reopened: question content changed after the previous decision.'
+                        ELSE question_bank_conflicts.resolution_note
+                    END,
+                    canonical_question_id = CASE
+                        WHEN question_bank_conflicts.status IN (
+                            'KEEP_BOTH', 'IGNORED', 'AUTO_DISMISSED', 'SUPERSEDED'
+                        ) AND (
+                            question_bank_conflicts.question_hash_a IS DISTINCT FROM EXCLUDED.question_hash_a
+                            OR question_bank_conflicts.question_hash_b IS DISTINCT FROM EXCLUDED.question_hash_b
+                        ) THEN NULL
+                        ELSE question_bank_conflicts.canonical_question_id
+                    END,
+                    question_hash_a = EXCLUDED.question_hash_a,
+                    question_hash_b = EXCLUDED.question_hash_b
+                """, a, b, b, a);
         Boolean isOpen = jdbc.queryForObject("""
                 SELECT status = 'OPEN' FROM question_bank_conflicts
                 WHERE question_id_a = ? AND question_id_b = ?
@@ -1492,8 +1620,12 @@ public class QuestionBankAggregationService {
             return List.of();
         }
         String fallbackPassage = asStr(cardRow.get("passage_text"));
+        List<Map<String, Object>> cardPassages = parsePassagesJson(asStr(cardRow.get("passages_json")));
         if (fallbackPassage == null || fallbackPassage.isBlank()) {
             fallbackPassage = combinePassagesJson(asStr(cardRow.get("passages_json")));
+        }
+        if ("PART_7".equals(part) && cardPassages.isEmpty()) {
+            cardPassages = splitPassageBlocks(fallbackPassage);
         }
         String fallbackPassageVi = asStr(cardRow.get("passage_text_vi"));
         String cardTag = asStr(cardRow.get("tag"));
@@ -1532,10 +1664,26 @@ public class QuestionBankAggregationService {
                 }
                 int correctIdx = q.path("correctIndex").asInt(-1);
                 String correctAns = (correctIdx >= 0 && correctIdx <= 3) ? letters.get(correctIdx) : "";
-                String passage = q.path("passageText").asText("").trim();
+                String questionPassage = q.path("passageText").asText("").trim();
+                String passage = questionPassage;
                 if (passage.isBlank() && fallbackPassage != null) passage = fallbackPassage;
+                List<Map<String, Object>> questionPassages = normalizePassages(q.path("passages"));
+                if ("PART_7".equals(part) && questionPassages.isEmpty()) {
+                    questionPassages = !cardPassages.isEmpty()
+                            ? cardPassages
+                            : splitPassageBlocks(questionPassage.isBlank() ? passage : questionPassage);
+                }
                 String passageVi = q.path("passageTextVi").asText("").trim();
                 if (passageVi.isBlank() && fallbackPassageVi != null) passageVi = fallbackPassageVi;
+                if (passage.isBlank() && !questionPassages.isEmpty()) {
+                    passage = combinePassagesJson(writeJson(questionPassages));
+                }
+                if (passageVi.isBlank()) {
+                    passageVi = questionPassages.stream()
+                            .map(item -> String.valueOf(item.getOrDefault("textVi", "")))
+                            .filter(text -> !text.isBlank())
+                            .collect(java.util.stream.Collectors.joining("\n\n"));
+                }
                 List<Map<String, Object>> vocab = q.path("vocabList").isArray()
                         ? objectMapper.convertValue(q.path("vocabList"), new TypeReference<>() {})
                         : List.of();
@@ -1573,7 +1721,8 @@ public class QuestionBankAggregationService {
                         null,
                         Map.of(),
                         qTranslation.isBlank() ? null : qTranslation,
-                        List.copyOf(cardTags)));
+                        List.copyOf(cardTags),
+                        questionPassages));
             }
         } catch (Exception ex) {
             log.warn("Failed to parse Reading sample_questions for card {}: {}", cardRow.get("id"), ex.getMessage());
@@ -1614,6 +1763,63 @@ public class QuestionBankAggregationService {
         } catch (Exception ex) {
             return "";
         }
+    }
+
+    private List<Map<String, Object>> parsePassagesJson(String passagesJson) {
+        if (passagesJson == null || passagesJson.isBlank()) return List.of();
+        try {
+            return normalizePassages(objectMapper.readTree(passagesJson));
+        } catch (Exception ex) {
+            log.warn("Failed to parse Reading passages JSON: {}", ex.getMessage());
+            return List.of();
+        }
+    }
+
+    private List<Map<String, Object>> normalizePassages(JsonNode passagesNode) {
+        if (passagesNode == null || !passagesNode.isArray()) return List.of();
+        List<Map<String, Object>> passages = new ArrayList<>();
+        for (JsonNode passage : passagesNode) {
+            String content = firstText(passage, "content", "text", "passage", "passageText", "body");
+            if (content.isBlank()) continue;
+            Map<String, Object> normalized = new LinkedHashMap<>();
+            String label = firstText(passage, "label", "title", "name");
+            if (!label.isBlank()) normalized.put("label", label);
+            normalized.put("content", content);
+            String translation = firstText(passage, "textVi", "translation", "contentVi", "passageTextVi");
+            if (!translation.isBlank()) normalized.put("textVi", translation);
+            passages.add(normalized);
+        }
+        return passages;
+    }
+
+    private List<Map<String, Object>> splitPassageBlocks(String passageText) {
+        if (passageText == null || passageText.isBlank()) return List.of();
+        Matcher matcher = PASSAGE_HEADING.matcher(passageText);
+        List<Map<String, Object>> passages = new ArrayList<>();
+        List<String> labels = new ArrayList<>();
+        List<Integer> contentStarts = new ArrayList<>();
+        List<Integer> headingStarts = new ArrayList<>();
+        while (matcher.find()) {
+            headingStarts.add(matcher.start());
+            labels.add(matcher.group(1).trim());
+            contentStarts.add(matcher.end());
+        }
+        if (labels.isEmpty()) {
+            return List.of(Map.of("label", "Văn bản 1", "content", passageText.trim()));
+        }
+        String preamble = passageText.substring(0, headingStarts.getFirst()).trim();
+        if (!preamble.isBlank()) {
+            passages.add(Map.of("label", "Văn bản 1", "content", preamble));
+        }
+        for (int i = 0; i < labels.size(); i++) {
+            int contentEnd = i + 1 < headingStarts.size() ? headingStarts.get(i + 1) : passageText.length();
+            String content = passageText.substring(contentStarts.get(i), contentEnd).trim();
+            if (content.isBlank()) continue;
+            String label = labels.get(i);
+            if (label.isBlank()) label = "Văn bản " + (passages.size() + 1);
+            passages.add(Map.of("label", label, "content", content));
+        }
+        return passages;
     }
 
     private Long insertQuestionIdempotent(
@@ -1953,7 +2159,12 @@ public class QuestionBankAggregationService {
         }
     }
 
-    private String computeGroupKey(String sourceType, String dbPart, String audioUrl, String passage) {
+    private String computeGroupKey(
+            String sourceType,
+            String dbPart,
+            String audioUrl,
+            String passage,
+            String passagesJson) {
         if ((SOURCE_LISTENING_DICTATION_CARD.equals(sourceType) || SOURCE_MOCK_TEST.equals(sourceType))
                 && ("PART_3".equals(dbPart) || "PART_4".equals(dbPart))) {
             String audioId = QuestionBankHashUtil.extractMediaIdentity(audioUrl);
@@ -1963,7 +2174,7 @@ public class QuestionBankAggregationService {
                 && ("PART_6".equals(dbPart) || "PART_7".equals(dbPart))) {
             String normPassage = QuestionBankHashUtil.normalizeText(passage);
             return normPassage.isBlank() ? null : "PASSAGE:" + QuestionBankHashUtil.computeStimulusHash(
-                    dbPart, passage, "[]", null, null, null);
+                    dbPart, passage, passagesJson, null, null, null);
         }
         return null;
     }

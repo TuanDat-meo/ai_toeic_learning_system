@@ -125,6 +125,7 @@ public class QuestionBankAdminService {
             String id,
             String part,
             String passage,
+            List<Map<String, Object>> passages,
             String audioUrl,
             String imageUrl,
             String transcript,
@@ -560,7 +561,8 @@ public class QuestionBankAdminService {
         qParams.add(safePage * safeSize);
 
         List<StimulusGroupSummaryDto> items = jdbc.query("""
-                SELECT s.id, s.part, s.passage, s.audio_url, s.image_url, s.transcript, s.stimulus_hash,
+                SELECT s.id, s.part, s.passage, s.passages::text AS passages_json,
+                       s.audio_url, s.image_url, s.transcript, s.stimulus_hash,
                        (SELECT count(*) FROM toeic_question_bank q WHERE q.stimulus_id = s.id AND q.deleted_at IS NULL AND q.is_current = TRUE) AS q_count,
                        (SELECT count(*) FROM toeic_question_bank q WHERE q.stimulus_id = s.id AND q.deleted_at IS NULL AND q.is_current = TRUE AND q.approval_status = 'APPROVED') AS app_count,
                        (SELECT count(*) FROM toeic_question_bank q WHERE q.stimulus_id = s.id AND q.deleted_at IS NULL AND q.is_current = TRUE AND q.approval_status = 'DRAFT') AS draft_count,
@@ -577,7 +579,8 @@ public class QuestionBankAdminService {
 
     public StimulusDetailDto getStimulusDetail(long stimulusId) {
         List<StimulusGroupSummaryDto> list = jdbc.query("""
-                SELECT s.id, s.part, s.passage, s.audio_url, s.image_url, s.transcript, s.stimulus_hash,
+                SELECT s.id, s.part, s.passage, s.passages::text AS passages_json,
+                       s.audio_url, s.image_url, s.transcript, s.stimulus_hash,
                        (SELECT count(*) FROM toeic_question_bank q WHERE q.stimulus_id = s.id AND q.deleted_at IS NULL AND q.is_current = TRUE) AS q_count,
                        (SELECT count(*) FROM toeic_question_bank q WHERE q.stimulus_id = s.id AND q.deleted_at IS NULL AND q.is_current = TRUE AND q.approval_status = 'APPROVED') AS app_count,
                        (SELECT count(*) FROM toeic_question_bank q WHERE q.stimulus_id = s.id AND q.deleted_at IS NULL AND q.is_current = TRUE AND q.approval_status = 'DRAFT') AS draft_count,
@@ -1112,6 +1115,7 @@ public class QuestionBankAdminService {
                 Long.toString(rs.getLong("id")),
                 rs.getString("part"),
                 rs.getString("passage"),
+                parsePassages(rs.getString("passages_json")),
                 rs.getString("audio_url"),
                 rs.getString("image_url"),
                 rs.getString("transcript"),
@@ -1120,6 +1124,15 @@ public class QuestionBankAdminService {
                 rs.getInt("app_count"),
                 rs.getInt("draft_count"),
                 rs.getBoolean("any_locked"));
+    }
+
+    private List<Map<String, Object>> parsePassages(String json) {
+        if (json == null || json.isBlank()) return List.of();
+        try {
+            return objectMapper.readValue(json, new TypeReference<>() {});
+        } catch (Exception ex) {
+            throw new IllegalStateException("Không thể đọc danh sách đoạn văn stimulus từ cơ sở dữ liệu.", ex);
+        }
     }
 
     private Map<String, String> parseOptions(String json) {

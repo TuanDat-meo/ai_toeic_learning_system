@@ -24,8 +24,8 @@ export interface BackfillReportLike {
 
 export const MAX_BULK_BATCH_SIZE = 500;
 
-export function chunkIdsForBulk(ids: string[], maxBatchSize: number = MAX_BULK_BATCH_SIZE): string[][] {
-  const clean = Array.from(new Set(ids.map((id) => id.trim()).filter(Boolean)));
+export function chunkIdsForBulk(ids: ReadonlyArray<string | number>, maxBatchSize: number = MAX_BULK_BATCH_SIZE): string[][] {
+  const clean = Array.from(new Set(ids.map((id) => String(id).trim()).filter(Boolean)));
   if (clean.length === 0) return [];
   const safeSize = Math.max(1, Math.min(maxBatchSize, MAX_BULK_BATCH_SIZE));
   const batches: string[][] = [];

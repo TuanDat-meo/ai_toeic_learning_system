@@ -118,6 +118,7 @@ export interface StimulusGroupSummaryDto {
   id: string;
   part: string;
   passage: string | null;
+  passages: { label?: string; content: string; textVi?: string }[];
   audioUrl: string | null;
   imageUrl: string | null;
   transcript: string | null;
@@ -220,8 +221,13 @@ export interface QuestionBankConflictQuestionDto {
   correctAnswer: string;
   explanation: string | null;
   origin: string | null;
+  status: string;
+  contentHash: string | null;
   approvalStatus: string;
+  mergedIntoId: number | null;
   locked: boolean;
+  usedInTestsCount: number;
+  attemptCount: number;
   sources: Array<{
     sourceType: string;
     sourceId: string;
@@ -244,6 +250,26 @@ export interface QuestionBankConflictDetailDto {
   canonicalQuestionId: number | null;
   questionA: QuestionBankConflictQuestionDto;
   questionB: QuestionBankConflictQuestionDto;
+}
+
+export interface QuestionBankConflictClusterDto {
+  id: number;
+  conflictCount: number;
+  questionCount: number;
+  lockedQuestionCount: number;
+  answerVariantCount: number;
+  part: string;
+  stem: string;
+  detectedAt: string;
+  questionIds: number[];
+}
+
+export interface QuestionBankConflictClusterDetailDto {
+  id: number;
+  conflicts: QuestionBankConflictItemDto[];
+  questions: QuestionBankConflictQuestionDto[];
+  suggestedCanonicalQuestionId: number | null;
+  canonicalSuggestionReason: string;
 }
 
 export type QuestionBankConflictPageDto = PageResult<QuestionBankConflictItemDto>;
@@ -453,7 +479,8 @@ export async function listFilteredQuestionIdsV2(
   params: QuestionFilterParams,
 ): Promise<FilteredIdsResult> {
   const q = buildQuestionQuery(params);
-  return apiRequest<FilteredIdsResult>(`/api/admin/question-bank/v2/questions/ids?${q}`);
+  const result = await apiRequest<FilteredIdsResult>(`/api/admin/question-bank/v2/questions/ids?${q}`);
+  return { ...result, ids: result.ids.map((id) => String(id)) };
 }
 
 export async function getQuestionBankSummaryV2(): Promise<QuestionBankSummaryDto> {
@@ -496,6 +523,7 @@ export async function updateStimulusGroup(
   stimulusId: string,
   payload: {
     passage?: string | null;
+    passages?: { label?: string; content: string; textVi?: string }[] | null;
     audioUrl?: string | null;
     imageUrl?: string | null;
     transcript?: string | null;
@@ -614,9 +642,55 @@ export async function getQuestionBankConflict(id: number): Promise<QuestionBankC
   return apiRequest<QuestionBankConflictDetailDto>(`/api/admin/question-bank/v2/conflicts/${id}`);
 }
 
+export async function listQuestionBankConflictClusters(params: {
+  page?: number;
+  size?: number;
+}): Promise<PageResult<QuestionBankConflictClusterDto>> {
+  const qs = new URLSearchParams({
+    page: String(params.page ?? 0),
+    size: String(params.size ?? 20),
+  });
+  return apiRequest<PageResult<QuestionBankConflictClusterDto>>(
+    `/api/admin/question-bank/v2/conflicts/clusters?${qs}`,
+  );
+}
+
+export async function getQuestionBankConflictCluster(
+  id: number,
+): Promise<QuestionBankConflictClusterDetailDto> {
+  return apiRequest<QuestionBankConflictClusterDetailDto>(
+    `/api/admin/question-bank/v2/conflicts/clusters/${id}`,
+  );
+}
+
+export async function resolveQuestionBankConflictCluster(
+  id: number,
+  payload: {
+    canonicalQuestionId: number;
+    decisions: Array<{ questionId: number; action: 'MERGE' | 'KEEP_SEPARATE' | 'ARCHIVE' | 'REJECT' }>;
+    note?: string;
+    confirmedCorrectAnswer?: string;
+  },
+): Promise<{
+  clusterId: number;
+  canonicalQuestionId: number;
+  mergedCount: number;
+  archivedCount: number;
+  rejectedCount: number;
+  keptSeparateCount: number;
+  supersededConflictCount: number;
+  message: string;
+}> {
+  return writeAuthRequest(
+    'POST',
+    `/api/admin/question-bank/v2/conflicts/clusters/${id}/resolve`,
+    payload,
+  );
+}
+
 export async function resolveQuestionBankConflict(
   id: number,
-  payload: { action: 'MERGE' | 'KEEP_BOTH' | 'IGNORE'; canonicalQuestionId?: number; note?: string },
+  payload: { action: 'MERGE' | 'KEEP_BOTH' | 'IGNORE'; canonicalQuestionId?: number; note: string; confirmedCorrectAnswer?: string },
 ): Promise<{ conflictId: number; status: string; canonicalQuestionId: number | null; message: string }> {
   return writeAuthRequest('POST', `/api/admin/question-bank/v2/conflicts/${id}/resolve`, payload);
 }
