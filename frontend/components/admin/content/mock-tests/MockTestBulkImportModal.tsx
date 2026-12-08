@@ -3888,21 +3888,21 @@ export const MockTestBulkImportModal: React.FC<MockTestBulkImportModalProps> = (
 
   return (
     <>
-      <div className="fixed inset-0 z-50 flex items-center justify-center p-2 sm:p-4 bg-slate-900/60 backdrop-blur-sm animate-fade-in">
+      <div className="fixed inset-0 z-50 flex items-center justify-center p-1.5 sm:p-3 lg:p-4 bg-slate-900/60 backdrop-blur-sm animate-fade-in">
       <div
         className={`bg-white shadow-2xl border border-slate-200 flex flex-col overflow-hidden transition-all duration-200 ${
           isMaximized
             ? "fixed inset-0 w-screen h-screen max-w-none max-h-none rounded-none z-50"
-            : "w-full max-w-4xl lg:max-w-5xl xl:max-w-6xl max-h-[96vh] sm:max-h-[92vh] rounded-3xl"
+            : "w-full max-w-[98vw] xl:max-w-[96vw] 2xl:max-w-[1800px] h-[96vh] sm:h-[94vh] rounded-2xl sm:rounded-3xl"
         }`}
       >
         {/* Header */}
-        <div className="px-6 py-4 border-b border-slate-100 flex items-center justify-between bg-slate-50/80 shrink-0">
-          <div className="flex items-center gap-3">
-            <div className="w-10 h-10 rounded-2xl bg-blue-600 text-white flex items-center justify-center shadow-md shadow-blue-600/20">
+        <div className="px-4 sm:px-6 py-3 sm:py-4 border-b border-slate-100 flex items-center justify-between gap-3 bg-slate-50/80 shrink-0">
+          <div className="flex items-center gap-3 min-w-0 flex-1">
+            <div className="w-10 h-10 rounded-2xl bg-blue-600 text-white flex items-center justify-center shadow-md shadow-blue-600/20 shrink-0">
               <Upload className="w-5 h-5" />
             </div>
-            <div>
+            <div className="min-w-0">
               <div className="flex items-center gap-2 flex-wrap">
                 <h2 className="text-lg font-bold text-slate-900">
                   {initialEditTest
@@ -3919,7 +3919,7 @@ export const MockTestBulkImportModal: React.FC<MockTestBulkImportModalProps> = (
             </div>
           </div>
 
-          <div className="flex items-center gap-1.5">
+          <div className="flex items-center gap-1.5 shrink-0">
             <button
               type="button"
               onClick={() => setIsMaximized((prev) => !prev)}
@@ -4814,7 +4814,7 @@ export const MockTestBulkImportModal: React.FC<MockTestBulkImportModalProps> = (
                           )}
 
                           {showQbV2ImportPanel && (
-                            <div className="rounded-xl border border-indigo-200 bg-white p-2.5 max-h-72 overflow-y-auto">
+                            <div className="rounded-xl border border-indigo-200 bg-white p-2.5 sm:p-3 max-h-[42vh] overflow-y-auto">
                               <QuestionBankImportWorkflowPanel
                                 refreshTrigger={qbV2RefreshTick}
                                 onNotify={(msg) => setSuccessMsg(msg)}
@@ -5005,7 +5005,7 @@ export const MockTestBulkImportModal: React.FC<MockTestBulkImportModalProps> = (
                         </div>
 
                         {showQbQuestionList && (
-                          <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-2 max-h-60 overflow-y-auto space-y-1.5">
+                          <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-2 max-h-[38vh] overflow-y-auto space-y-1.5">
                             {filteredQuestionBankItems.length === 0 ? (
                               <p className="text-[11px] text-slate-500 text-center py-4">
                                 Không có câu hỏi nào khớp bộ lọc hiện tại.
@@ -5562,7 +5562,7 @@ export const MockTestBulkImportModal: React.FC<MockTestBulkImportModalProps> = (
                     <Volume2 className="w-4 h-4 text-indigo-600 shrink-0" />
                     <span>Đang phát Audio Câu {activePreviewAudio.qNum}</span>
                   </div>
-                  <div className="flex items-center gap-2 flex-1 max-w-md justify-end">
+                  <div className="flex items-center gap-2 w-full sm:flex-1 sm:max-w-md justify-end">
                     <audio
                       key={activePreviewAudio.url}
                       controls
@@ -5612,7 +5612,7 @@ export const MockTestBulkImportModal: React.FC<MockTestBulkImportModalProps> = (
                       </span>
                     </div>
                   ) : pendingReplaceDelete.candidates.length > 0 ? (
-                    <div className="grid grid-cols-1 gap-1.5 max-h-48 overflow-y-auto pr-1">
+                    <div className="grid grid-cols-1 gap-1.5 max-h-64 overflow-y-auto pr-1">
                       {pendingReplaceDelete.candidates.map((cand, cIdx) => (
                         <div
                           key={`repl-${cIdx}`}
@@ -5646,7 +5646,7 @@ export const MockTestBulkImportModal: React.FC<MockTestBulkImportModalProps> = (
                 </div>
               )}
 
-              <div className="max-h-[460px] overflow-y-auto divide-y divide-slate-100 border border-slate-200 rounded-xl">
+              <div className={`${isMaximized ? "max-h-[64vh]" : "max-h-[55vh]"} min-h-[280px] overflow-y-auto divide-y divide-slate-100 border border-slate-200 rounded-xl`}>
                 {filteredPreviewQuestions.slice(0, previewLimit).map((q, idx) => {
                   const canonPart = resolveCanonicalPart(q.part, q.questionNum);
                   const pLabel = displayPartLabel(canonPart);
@@ -5677,7 +5677,7 @@ export const MockTestBulkImportModal: React.FC<MockTestBulkImportModalProps> = (
                   const isThisRowAiBusy = aiSingleNum === qNum;
                   return (
                     <div key={`${q.questionNum}-${idx}`} className="p-3.5 hover:bg-slate-50/70 flex flex-col gap-2 text-xs">
-                      <div className="flex items-start justify-between gap-3">
+                      <div className="flex flex-wrap items-start justify-between gap-2.5">
                         <div className="space-y-1.5 flex-1 min-w-0">
                           <div className="flex items-center gap-2 flex-wrap">
                             <span className="px-2 py-0.5 rounded bg-blue-100 text-blue-800 font-extrabold text-[10px]">
@@ -5724,7 +5724,7 @@ export const MockTestBulkImportModal: React.FC<MockTestBulkImportModalProps> = (
                               )}
                             {q.audioUrl ? (
                               <span
-                                className={`inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-mono truncate max-w-xs ${
+                                className={`inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-mono truncate max-w-[180px] sm:max-w-xs lg:max-w-sm ${
                                   audioBroken
                                     ? "bg-rose-50 text-rose-700 border border-rose-200"
                                     : "bg-indigo-50 text-indigo-700"
@@ -5740,7 +5740,7 @@ export const MockTestBulkImportModal: React.FC<MockTestBulkImportModalProps> = (
                             ) : null}
                             {q.imageUrl ? (
                               <span
-                                className={`inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-mono truncate max-w-xs ${
+                                className={`inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-mono truncate max-w-[180px] sm:max-w-xs lg:max-w-sm ${
                                   imageBroken
                                     ? "bg-rose-50 text-rose-700 border border-rose-200"
                                     : "bg-amber-50 text-amber-800"
@@ -5781,171 +5781,171 @@ export const MockTestBulkImportModal: React.FC<MockTestBulkImportModalProps> = (
                               </button>
                             </div>
                           )}
-
-                          <div className="flex items-start gap-3">
-                            {isListeningQ && q.imageUrl && !imageBroken && (
-                              <img
-                                src={q.imageUrl}
-                                alt={`Câu ${qNum}`}
-                                onError={() => markMediaUrlValidity(q.imageUrl, true)}
-                                onLoad={() => markMediaUrlValidity(q.imageUrl, false)}
-                                className="w-24 h-20 rounded-xl border border-slate-200 object-contain bg-white shrink-0 p-1"
-                              />
-                            )}
-                            <div className="min-w-0 flex-1 space-y-1">
-                              <p className="font-semibold text-slate-800">{q.questionText}</p>
-                              {q.transcript && (
-                                <p className="text-[11px] text-indigo-800 bg-indigo-50/70 px-2.5 py-1.5 rounded-lg border border-indigo-100 leading-relaxed">
-                                  <span className="font-bold">Transcript:</span> {q.transcript}
-                                </p>
-                              )}
-                              {isListeningQ && q.translation && (
-                                <p className="text-[11px] text-slate-600 bg-slate-50 px-2.5 py-1 rounded-lg border border-slate-200/80 leading-relaxed">
-                                  <span className="font-semibold">Dịch:</span> {q.translation}
-                                </p>
-                              )}
-                              {isListeningQ &&
-                                (q.options?.A || q.options?.B || q.options?.C || q.options?.D) && (
-                                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5 pt-1">
-                                    {optionKeys.map((k) => {
-                                      const optVal = q.options?.[k] || "";
-                                      const optVi = q.optionTranslations?.[k] || "";
-                                      const isCorrect =
-                                        (q.correctAnswer || "A").toUpperCase() === k;
-                                      return (
-                                        <div
-                                          key={k}
-                                          className={`px-2.5 py-1.5 rounded-lg border text-[11px] ${
-                                            isCorrect
-                                              ? "bg-emerald-50 border-emerald-300 text-emerald-950 font-semibold"
-                                              : "bg-white border-slate-200 text-slate-700"
-                                          }`}
-                                        >
-                                          <div className="flex items-center justify-between gap-1">
-                                            <span>
-                                              <strong>({k})</strong> {optVal || "—"}
-                                            </span>
-                                            {isCorrect && (
-                                              <span className="text-[9px] font-black text-emerald-700 shrink-0">
-                                                ĐÚNG ✓
-                                              </span>
-                                            )}
-                                          </div>
-                                          {optVi && (
-                                            <p className="text-[10px] italic text-slate-500 mt-0.5">
-                                              ↳ {optVi}
-                                            </p>
-                                          )}
-                                        </div>
-                                      );
-                                    })}
-                                  </div>
-                                )}
-                              {isListeningQ && q.explanation && (
-                                <p
-                                  className={`text-[11px] px-2.5 py-1.5 rounded-lg border leading-relaxed ${
-                                    hasVisionMismatch
-                                      ? "bg-rose-50 border-rose-200 text-rose-800 font-semibold"
-                                      : "bg-emerald-50/60 border-emerald-200/80 text-emerald-900"
-                                  }`}
-                                >
-                                  <span className="font-bold">Giải thích AI:</span> {q.explanation}
-                                </p>
-                              )}
-                              {q.passage && (
-                                <p className="text-[11px] text-slate-500 line-clamp-1 italic">Đoạn văn: {q.passage}</p>
-                              )}
-                            </div>
-                          </div>
                         </div>
 
-                      <div className="flex items-center gap-1 shrink-0 flex-wrap justify-end">
-                        {isListeningQ && (
-                          <>
-                            <label
-                              className="px-2 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer"
-                              title={`Tải/thay file Audio riêng cho Câu ${qNum}`}
-                            >
-                              {rowUploadingKey === `${qNum}_audio` ? (
-                                <Loader2 className="w-3 h-3 animate-spin" />
-                              ) : (
-                                <Volume2 className="w-3 h-3" />
-                              )}
-                              <span>Đổi MP3</span>
-                              <input
-                                type="file"
-                                accept=".mp3,.wav,.m4a,.ogg,audio/*"
-                                className="hidden"
-                                disabled={rowUploadingKey !== null}
-                                onChange={(e) => {
-                                  const f = e.target.files?.[0];
-                                  void handleReplaceSingleQuestionMedia(q, f, "audio");
-                                  e.target.value = "";
-                                }}
-                              />
-                            </label>
-                            <label
-                              className="px-2 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer"
-                              title={`Tải/thay file Ảnh riêng cho Câu ${qNum}`}
-                            >
-                              {rowUploadingKey === `${qNum}_image` ? (
-                                <Loader2 className="w-3 h-3 animate-spin" />
-                              ) : (
-                                <ImageIcon className="w-3 h-3" />
-                              )}
-                              <span>Đổi Ảnh</span>
-                              <input
-                                type="file"
-                                accept=".png,.jpg,.jpeg,.webp,image/*"
-                                className="hidden"
-                                disabled={rowUploadingKey !== null}
-                                onChange={(e) => {
-                                  const f = e.target.files?.[0];
-                                  void handleReplaceSingleQuestionMedia(q, f, "image");
-                                  e.target.value = "";
-                                }}
-                              />
-                            </label>
-                            <button
-                              type="button"
-                              disabled={aiListeningBusy || aiSingleNum !== null || (!q.audioUrl && !q.transcript)}
-                              onClick={() =>
-                                void handleRunAiForSingleMockQuestion(q, Boolean(q.audioUrl?.trim()))
-                              }
-                              className="px-2.5 py-1 rounded-lg bg-violet-600 hover:bg-violet-700 disabled:opacity-45 text-white text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer shadow-2xs"
-                              title="AI Whisper tự nghe trọn vẹn Audio, viết lại Transcript chuẩn âm thanh, điền A/B/C/D, dịch tiếng Việt và soi tranh Part 1 chọn đáp án đúng"
-                            >
-                              {isThisRowAiBusy ? (
-                                <Loader2 className="w-3 h-3 animate-spin" />
-                              ) : (
-                                <Sparkles className="w-3 h-3 text-amber-200" />
-                              )}
-                              <span>AI Tự nghe cả Audio &amp; Điền A/B/C/D</span>
-                            </button>
-                            {canVisionPart1 && (
+                        <div className="flex items-center gap-1 shrink-0 flex-wrap justify-end">
+                          {isListeningQ && (
+                            <>
+                              <label
+                                className="px-2 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer"
+                                title={`Tải/thay file Audio riêng cho Câu ${qNum}`}
+                              >
+                                {rowUploadingKey === `${qNum}_audio` ? (
+                                  <Loader2 className="w-3 h-3 animate-spin" />
+                                ) : (
+                                  <Volume2 className="w-3 h-3" />
+                                )}
+                                <span>Đổi MP3</span>
+                                <input
+                                  type="file"
+                                  accept=".mp3,.wav,.m4a,.ogg,audio/*"
+                                  className="hidden"
+                                  disabled={rowUploadingKey !== null}
+                                  onChange={(e) => {
+                                    const f = e.target.files?.[0];
+                                    void handleReplaceSingleQuestionMedia(q, f, "audio");
+                                    e.target.value = "";
+                                  }}
+                                />
+                              </label>
+                              <label
+                                className="px-2 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer"
+                                title={`Tải/thay file Ảnh riêng cho Câu ${qNum}`}
+                              >
+                                {rowUploadingKey === `${qNum}_image` ? (
+                                  <Loader2 className="w-3 h-3 animate-spin" />
+                                ) : (
+                                  <ImageIcon className="w-3 h-3" />
+                                )}
+                                <span>Đổi Ảnh</span>
+                                <input
+                                  type="file"
+                                  accept=".png,.jpg,.jpeg,.webp,image/*"
+                                  className="hidden"
+                                  disabled={rowUploadingKey !== null}
+                                  onChange={(e) => {
+                                    const f = e.target.files?.[0];
+                                    void handleReplaceSingleQuestionMedia(q, f, "image");
+                                    e.target.value = "";
+                                  }}
+                                />
+                              </label>
                               <button
                                 type="button"
-                                disabled={aiListeningBusy || aiSingleNum !== null}
-                                onClick={() => void handleRunPart1VisionForMockQuestion(q)}
-                                className="px-2 py-1 rounded-lg bg-amber-50 hover:bg-amber-100 disabled:opacity-45 text-amber-800 text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer"
-                                title="AI Vision (CLIP) đối chiếu bức tranh Part 1 với 4 phương án A/B/C/D"
+                                disabled={aiListeningBusy || aiSingleNum !== null || (!q.audioUrl && !q.transcript)}
+                                onClick={() =>
+                                  void handleRunAiForSingleMockQuestion(q, Boolean(q.audioUrl?.trim()))
+                                }
+                                className="px-2.5 py-1 rounded-lg bg-violet-600 hover:bg-violet-700 disabled:opacity-45 text-white text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer shadow-2xs"
+                                title="AI Whisper tự nghe trọn vẹn Audio, viết lại Transcript chuẩn âm thanh, điền A/B/C/D, dịch tiếng Việt và soi tranh Part 1 chọn đáp án đúng"
                               >
-                                <ImageIcon className="w-3 h-3" />
-                                <span>Chấm tranh</span>
+                                {isThisRowAiBusy ? (
+                                  <Loader2 className="w-3 h-3 animate-spin" />
+                                ) : (
+                                  <Sparkles className="w-3 h-3 text-amber-200" />
+                                )}
+                                <span>AI Tự nghe cả Audio &amp; Điền A/B/C/D</span>
                               </button>
-                            )}
-                          </>
-                        )}
-                        <button
-                          type="button"
-                          onClick={() => handleDeletePreviewQuestion(q)}
-                          className="p-1.5 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 cursor-pointer"
-                          title="Xóa câu này (phải có câu khớp Part thay thế nếu xóa làm thiếu chuẩn Part)"
-                        >
-                          <Trash2 className="w-3.5 h-3.5" />
-                        </button>
+                              {canVisionPart1 && (
+                                <button
+                                  type="button"
+                                  disabled={aiListeningBusy || aiSingleNum !== null}
+                                  onClick={() => void handleRunPart1VisionForMockQuestion(q)}
+                                  className="px-2 py-1 rounded-lg bg-amber-50 hover:bg-amber-100 disabled:opacity-45 text-amber-800 text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer"
+                                  title="AI Vision (CLIP) đối chiếu bức tranh Part 1 với 4 phương án A/B/C/D"
+                                >
+                                  <ImageIcon className="w-3 h-3" />
+                                  <span>Chấm tranh</span>
+                                </button>
+                              )}
+                            </>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() => handleDeletePreviewQuestion(q)}
+                            className="p-1.5 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 cursor-pointer"
+                            title="Xóa câu này (phải có câu khớp Part thay thế nếu xóa làm thiếu chuẩn Part)"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
                       </div>
-                    </div>
+
+                      <div className="flex items-start gap-3 w-full">
+                        {isListeningQ && q.imageUrl && !imageBroken && (
+                          <img
+                            src={q.imageUrl}
+                            alt={`Câu ${qNum}`}
+                            onError={() => markMediaUrlValidity(q.imageUrl, true)}
+                            onLoad={() => markMediaUrlValidity(q.imageUrl, false)}
+                            className="w-24 h-20 rounded-xl border border-slate-200 object-contain bg-white shrink-0 p-1"
+                          />
+                        )}
+                        <div className="min-w-0 flex-1 space-y-1">
+                          <p className="font-semibold text-slate-800">{q.questionText}</p>
+                          {q.transcript && (
+                            <p className="text-[11px] text-indigo-800 bg-indigo-50/70 px-2.5 py-1.5 rounded-lg border border-indigo-100 leading-relaxed">
+                              <span className="font-bold">Transcript:</span> {q.transcript}
+                            </p>
+                          )}
+                          {isListeningQ && q.translation && (
+                            <p className="text-[11px] text-slate-600 bg-slate-50 px-2.5 py-1 rounded-lg border border-slate-200/80 leading-relaxed">
+                              <span className="font-semibold">Dịch:</span> {q.translation}
+                            </p>
+                          )}
+                          {isListeningQ &&
+                            (q.options?.A || q.options?.B || q.options?.C || q.options?.D) && (
+                              <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5 pt-1">
+                                {optionKeys.map((k) => {
+                                  const optVal = q.options?.[k] || "";
+                                  const optVi = q.optionTranslations?.[k] || "";
+                                  const isCorrect =
+                                    (q.correctAnswer || "A").toUpperCase() === k;
+                                  return (
+                                    <div
+                                      key={k}
+                                      className={`px-2.5 py-1.5 rounded-lg border text-[11px] ${
+                                        isCorrect
+                                          ? "bg-emerald-50 border-emerald-300 text-emerald-950 font-semibold"
+                                          : "bg-white border-slate-200 text-slate-700"
+                                      }`}
+                                    >
+                                      <div className="flex items-center justify-between gap-1">
+                                        <span>
+                                          <strong>({k})</strong> {optVal || "—"}
+                                        </span>
+                                        {isCorrect && (
+                                          <span className="text-[9px] font-black text-emerald-700 shrink-0">
+                                            ĐÚNG ✓
+                                          </span>
+                                        )}
+                                      </div>
+                                      {optVi && (
+                                        <p className="text-[10px] italic text-slate-500 mt-0.5">
+                                          ↳ {optVi}
+                                        </p>
+                                      )}
+                                    </div>
+                                  );
+                                })}
+                              </div>
+                            )}
+                          {isListeningQ && q.explanation && (
+                            <p
+                              className={`text-[11px] px-2.5 py-1.5 rounded-lg border leading-relaxed ${
+                                hasVisionMismatch
+                                  ? "bg-rose-50 border-rose-200 text-rose-800 font-semibold"
+                                  : "bg-emerald-50/60 border-emerald-200/80 text-emerald-900"
+                              }`}
+                            >
+                              <span className="font-bold">Giải thích AI:</span> {q.explanation}
+                            </p>
+                          )}
+                          {q.passage && (
+                            <p className="text-[11px] text-slate-500 line-clamp-1 italic">Đoạn văn: {q.passage}</p>
+                          )}
+                        </div>
+                      </div>
                     {pendingReplaceDelete?.targetQuestion === q && (
                       <div className="mt-1 px-3 py-2 rounded-xl bg-rose-50 border border-rose-300 text-rose-900 text-[11px] font-bold flex flex-wrap items-center justify-between gap-2">
                         <span>
@@ -5980,7 +5980,7 @@ export const MockTestBulkImportModal: React.FC<MockTestBulkImportModalProps> = (
         </div>
 
         {/* Footer */}
-        <div className="px-6 py-4 border-t border-slate-100 bg-slate-50/80 flex flex-wrap items-center justify-between gap-3 shrink-0">
+        <div className="px-4 sm:px-6 py-3 sm:py-4 border-t border-slate-100 bg-slate-50/80 flex flex-wrap items-center justify-between gap-3 shrink-0">
           <div className="text-xs text-slate-500">
             {checkingDuplicate ? (
               <span>Đang kiểm tra trùng lặp với kho đề thi / Reading / Listening...</span>
