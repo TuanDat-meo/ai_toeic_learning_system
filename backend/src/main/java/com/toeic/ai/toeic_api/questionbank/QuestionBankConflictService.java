@@ -178,8 +178,8 @@ public class QuestionBankConflictService {
         List<ConflictClusterGraph> graphs = clusterGraphs(openConflictEdges());
         List<ConflictCluster> clusters = graphs.stream()
                 .map(this::summarizeCluster)
-                .sorted(Comparator.comparing(ConflictCluster::detectedAt).reversed()
-                        .thenComparing(Comparator.comparingLong(ConflictCluster::id).reversed()))
+                .sorted(Comparator.comparing((ConflictCluster cluster) -> cluster.detectedAt()).reversed()
+                        .thenComparing(Comparator.comparingLong((ConflictCluster cluster) -> cluster.id()).reversed()))
                 .toList();
         int start = Math.min(safePage * safeSize, clusters.size());
         int end = Math.min(start + safeSize, clusters.size());
@@ -191,15 +191,15 @@ public class QuestionBankConflictService {
     public ConflictClusterDetail clusterDetail(long clusterId) {
         ConflictClusterGraph graph = findCluster(clusterId, openConflictEdges());
         List<ConflictQuestion> questions = getQuestions(graph.questionIds().stream().sorted().toList());
-        List<Long> lockedIds = questions.stream().filter(ConflictQuestion::locked)
-                .map(ConflictQuestion::id).toList();
+        List<Long> lockedIds = questions.stream().filter(question -> question.locked())
+                .map(question -> question.id()).toList();
         Long suggestedCanonical = lockedIds.size() == 1 ? lockedIds.getFirst() : null;
         String suggestionReason = lockedIds.size() == 1
                 ? "Câu này đang khóa duy nhất trong cluster; chọn làm canonical để không chuyển lịch sử."
                 : lockedIds.size() > 1
                         ? "Có nhiều câu đang khóa; hệ thống không tự đề xuất canonical."
                         : "Không có câu bị khóa; quản trị viên chọn câu canonical.";
-        return new ConflictClusterDetail(graph.id(), graph.edges().stream().map(ConflictEdge::toItem).toList(),
+        return new ConflictClusterDetail(graph.id(), graph.edges().stream().map(edge -> edge.toItem()).toList(),
                 questions, suggestedCanonical, suggestionReason, clusterVersion(questions));
     }
 
@@ -216,13 +216,13 @@ public class QuestionBankConflictService {
         }
         ConflictClusterGraph initial = findCluster(clusterId, openConflictEdges());
         List<Long> questionIds = initial.questionIds().stream().sorted().toList();
-        List<Long> conflictIds = initial.edges().stream().map(ConflictEdge::id).sorted().toList();
+        List<Long> conflictIds = initial.edges().stream().map(edge -> edge.id()).sorted().toList();
         lockQuestions(questionIds);
         lockConflicts(conflictIds);
 
         ConflictClusterGraph current = findCluster(clusterId, openConflictEdges());
         if (!new HashSet<>(current.questionIds()).equals(new HashSet<>(questionIds))
-                || !new HashSet<>(current.edges().stream().map(ConflictEdge::id).toList())
+                || !new HashSet<>(current.edges().stream().map(edge -> edge.id()).toList())
                         .equals(new HashSet<>(conflictIds))) {
             throw new ResponseStatusException(HttpStatus.CONFLICT,
                     "Cluster đã thay đổi trong lúc xử lý. Tải lại danh sách trước khi tiếp tục.");
@@ -413,7 +413,7 @@ public class QuestionBankConflictService {
             lockConflicts(List.of(conflictId));
         } else {
             lockQuestions(graph.questionIds().stream().sorted().toList());
-            lockConflicts(graph.edges().stream().map(ConflictEdge::id).sorted().toList());
+            lockConflicts(graph.edges().stream().map(edge -> edge.id()).sorted().toList());
         }
         conflict = jdbc.queryForMap("""
                 SELECT question_id_a, question_id_b, status
@@ -498,7 +498,7 @@ public class QuestionBankConflictService {
                         + (request.note() == null ? "" : " note=" + request.note()));
         refreshHasConflictFlag(a);
         refreshHasConflictFlag(b);
-        supersededQuestionIds.forEach(this::refreshHasConflictFlag);
+        supersededQuestionIds.forEach(questionId -> refreshHasConflictFlag(questionId.longValue()));
         return new ResolutionResult(conflictId, finalStatus, canonical, "Đã lưu quyết định xử lý conflict.");
     }
 
@@ -658,8 +658,8 @@ public class QuestionBankConflictService {
                 }
             }
             List<ConflictEdge> clusterEdges = edgeIds.stream().map(edgesById::get)
-                    .sorted(Comparator.comparingLong(ConflictEdge::id)).toList();
-            long clusterId = clusterEdges.stream().mapToLong(ConflictEdge::id).min().orElseThrow();
+                    .sorted(Comparator.comparingLong(edge -> edge.id())).toList();
+            long clusterId = clusterEdges.stream().mapToLong(edge -> edge.id()).min().orElseThrow();
             result.add(new ConflictClusterGraph(clusterId, clusterEdges, questionIds));
         }
         return result;
@@ -685,8 +685,8 @@ public class QuestionBankConflictService {
         int lockedCount = lockedIds.size();
         List<Long> questionIds = graph.questionIds().stream().sorted().toList();
         ConflictEdge representative = graph.edges().getFirst();
-        String detectedAt = graph.edges().stream().map(ConflictEdge::detectedAt)
-                .max(String::compareTo).orElse(representative.detectedAt());
+        String detectedAt = graph.edges().stream().map(edge -> edge.detectedAt())
+                .max((left, right) -> left.compareTo(right)).orElse(representative.detectedAt());
         return new ConflictCluster(graph.id(), graph.edges().size(), questionIds.size(),
                 lockedCount, answers.size(),
                 representative.part(), representative.stem(), detectedAt, questionIds);
@@ -734,7 +734,7 @@ public class QuestionBankConflictService {
 
     private String clusterVersion(List<ConflictQuestion> questions) {
         String snapshot = questions.stream()
-                .sorted(Comparator.comparingLong(ConflictQuestion::id))
+                .sorted(Comparator.comparingLong(question -> question.id()))
                 .map(question -> question.id() + ":" + question.contentHash() + ":"
                         + question.status() + ":" + question.approvalStatus() + ":"
                         + question.questionText() + ":" + question.optionsJson() + ":"
