@@ -36,6 +36,10 @@ import {
   type AppNotification,
   type SupportReport,
 } from "@/lib/api/support";
+import {
+  computeAdminAlertBreakdown,
+  findUnreadSupportNotificationIds,
+} from "@/lib/notification-helpers";
 
 type AdminProfile = {
   name: string;
@@ -189,7 +193,7 @@ export function AdminHeader({ onMenuClick }: { onMenuClick: () => void }) {
     const loadNotifs = async () => {
       try {
         const [list, count, reports] = await Promise.all([
-          getNotifications(20).catch(() => []),
+          getNotifications(100).catch(() => []),
           getUnreadNotificationCount().catch(() => 0),
           getReports().catch(() => []),
         ]);
@@ -473,12 +477,16 @@ export function AdminHeader({ onMenuClick }: { onMenuClick: () => void }) {
           <div className="relative" ref={notifMenuRef}>
             {(() => {
               const pendingTicketCodes = new Set(pendingReports.map((r) => r.ticketCode));
-              // Lọc các thông báo chưa đọc mà không bị trùng với ticket đã nằm trong danh sách pending
-              const unreadNonTicketNotifs = notifications.filter(
-                (n) => !n.isRead && !(n.type === "SUPPORT_REPORT_NEW" && n.referenceId && pendingTicketCodes.has(n.referenceId))
-              ).length;
-              // Tổng số alert cần admin xử lý = ticket chờ xử lý + thông báo hệ thống chưa đọc
-              const totalAlertCount = pendingReports.length + unreadNonTicketNotifs;
+              const breakdown = computeAdminAlertBreakdown(
+                notifications,
+                pendingReports,
+                unreadNotifCount
+              );
+              const unreadNonTicketNotifs =
+                breakdown.unreadSupportNotifsCount +
+                breakdown.unreadUserNotifsCount +
+                breakdown.unreadOtherNotifsCount;
+              const totalAlertCount = breakdown.totalAlertCount;
               // Danh sách thông báo hệ thống không hiển thị lại ticket đã xuất hiện ở danh sách chờ xử lý phía trên
               const systemNotifications = notifications.filter(
                 (n) => !(n.type === "SUPPORT_REPORT_NEW" && pendingTicketCodes.has(n.referenceId || ""))
@@ -549,12 +557,30 @@ export function AdminHeader({ onMenuClick }: { onMenuClick: () => void }) {
                             href={`/admin/support/reports?ticket=${encodeURIComponent(report.ticketCode)}`}
                             onClick={async () => {
                               setNotifMenuOpen(false);
+                              const relatedNotifIds = findUnreadSupportNotificationIds(
+                                notifications,
+                                report.ticketCode
+                              );
+                              setPendingReports((prev) => prev.filter((r) => r.id !== report.id));
+                              if (relatedNotifIds.length > 0) {
+                                const idSet = new Set(relatedNotifIds);
+                                setNotifications((prev) =>
+                                  prev.map((n) => (idSet.has(n.id) ? { ...n, isRead: true } : n))
+                                );
+                                setUnreadNotifCount((prev) =>
+                                  Math.max(0, prev - relatedNotifIds.length)
+                                );
+                              }
                               try {
-                                await updateSupportReport(report.id, {
-                                  status: "IN_PROGRESS",
-                                  priority: report.priority,
-                                });
-                                setPendingReports((prev) => prev.filter((r) => r.id !== report.id));
+                                await Promise.all([
+                                  updateSupportReport(report.id, {
+                                    status: "IN_PROGRESS",
+                                    priority: report.priority,
+                                  }),
+                                  ...relatedNotifIds.map((nid) =>
+                                    markNotificationRead(nid).catch(() => {})
+                                  ),
+                                ]);
                                 broadcastSupportReportChange("STATUS_CHANGE", { id: report.id, status: "IN_PROGRESS" });
                               } catch (e) {
                                 console.warn(e);
@@ -588,11 +614,11 @@ export function AdminHeader({ onMenuClick }: { onMenuClick: () => void }) {
                             onClick={async () => {
                               setNotifMenuOpen(false);
                               if (!notif.isRead) {
-                                await markNotificationRead(notif.id).catch(() => {});
                                 setNotifications((prev) =>
                                   prev.map((n) => (n.id === notif.id ? { ...n, isRead: true } : n))
                                 );
                                 setUnreadNotifCount((prev) => Math.max(0, prev - 1));
+                                await markNotificationRead(notif.id).catch(() => {});
                                 window.dispatchEvent(new Event("notification-updated"));
                               }
                             }}
