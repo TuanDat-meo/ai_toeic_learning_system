@@ -17,6 +17,8 @@ import {
   GitBranch,
   Layers,
   Lock,
+  Maximize2,
+  Minimize2,
   Plus,
   RefreshCw,
   Search,
@@ -168,6 +170,7 @@ export const MockTestComposeWizardModal: React.FC<MockTestComposeWizardModalProp
   const [previewPartFilter, setPreviewPartFilter] = useState<string>("ALL");
   const [previewAnswers, setPreviewAnswers] = useState<Record<string, string>>({});
   const [previewShowKeys, setPreviewShowKeys] = useState<boolean>(false);
+  const [isMaximized, setIsMaximized] = useState<boolean>(false);
 
   // Auto-suggest preview
   const [suggestPreview, setSuggestPreview] = useState<AutoSuggestResponseDto | null>(null);
@@ -797,16 +800,22 @@ export const MockTestComposeWizardModal: React.FC<MockTestComposeWizardModalProp
   return (
     <>
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-3 md:p-6"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/55 backdrop-blur-sm p-1.5 sm:p-3 lg:p-4"
       role="dialog"
       aria-modal="true"
       aria-label="Trình soạn đề thi thử từ Ngân hàng câu hỏi"
     >
-      <div className="flex h-[92vh] w-full max-w-7xl flex-col overflow-hidden rounded-3xl bg-white shadow-2xl border border-slate-200">
+      <div
+        className={`flex flex-col overflow-hidden bg-white shadow-2xl border border-slate-200 transition-all duration-200 ${
+          isMaximized
+            ? "fixed inset-0 w-screen h-screen max-w-none max-h-none rounded-none z-50"
+            : "w-full max-w-[98vw] xl:max-w-[96vw] 2xl:max-w-[1800px] h-[96vh] sm:h-[94vh] rounded-2xl sm:rounded-3xl"
+        }`}
+      >
         {/* Top bar */}
-        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 px-6 py-4 bg-slate-50">
-          <div>
-            <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 px-4 sm:px-6 py-3 sm:py-4 bg-slate-50 shrink-0">
+          <div className="min-w-0 flex-1">
+            <div className="flex flex-wrap items-center gap-2">
               <h2 className="text-lg font-bold text-slate-900">
                 {testId ? `Soạn đề #${testId}: ${title || "Bản nháp"}` : "Tạo đề thi thử từ Ngân hàng câu hỏi"}
               </h2>
@@ -823,40 +832,49 @@ export const MockTestComposeWizardModal: React.FC<MockTestComposeWizardModalProp
               Liên kết trực tiếp Ngân hàng câu hỏi đã duyệt (APPROVED) · Kế thừa Import V2 (Dry-run → Commit → Rollback), kiểm duyệt chi tiết &amp; tách nguyên nhóm Listening/Reading cho học viên thi ngay.
             </p>
           </div>
-          <div className="flex items-center gap-2">
-            {status === "PUBLISHED" && testId && (
+            <div className="flex items-center gap-1.5 shrink-0">
+              {status === "PUBLISHED" && testId && (
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() => void handleUnpublish()}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-amber-300 bg-amber-50 text-amber-800 text-xs font-semibold hover:bg-amber-100 cursor-pointer"
+                >
+                  Đưa về bản nháp
+                </button>
+              )}
+              {lockedForEditing && testId && (
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() => void handleCloneToDraft()}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-blue-600 text-white text-xs font-semibold hover:bg-blue-700 cursor-pointer"
+                >
+                  <Copy className="w-3.5 h-3.5" /> Nhân bản thành bản nháp mới
+                </button>
+              )}
               <button
                 type="button"
-                disabled={busy}
-                onClick={() => void handleUnpublish()}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-amber-300 bg-amber-50 text-amber-800 text-xs font-semibold hover:bg-amber-100 cursor-pointer"
+                onClick={() => setIsMaximized((prev) => !prev)}
+                aria-label={isMaximized ? "Thu nhỏ cửa sổ" : "Phóng to toàn màn hình"}
+                title={isMaximized ? "Thu nhỏ cửa sổ" : "Phóng to toàn màn hình"}
+                className="p-2 rounded-xl hover:bg-slate-200 text-slate-600 cursor-pointer"
               >
-                Đưa về bản nháp
+                {isMaximized ? <Minimize2 className="w-5 h-5" /> : <Maximize2 className="w-5 h-5" />}
               </button>
-            )}
-            {lockedForEditing && testId && (
               <button
                 type="button"
-                disabled={busy}
-                onClick={() => void handleCloneToDraft()}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-blue-600 text-white text-xs font-semibold hover:bg-blue-700 cursor-pointer"
+                onClick={handleRequestClose}
+                aria-label="Đóng trình soạn đề"
+                className="p-2 rounded-xl hover:bg-slate-200 text-slate-600 cursor-pointer"
               >
-                <Copy className="w-3.5 h-3.5" /> Nhân bản thành bản nháp mới
+                <X className="w-5 h-5" />
               </button>
-            )}
-            <button
-              type="button"
-              onClick={handleRequestClose}
-              aria-label="Đóng trình soạn đề"
-              className="p-2 rounded-xl hover:bg-slate-200 text-slate-600 cursor-pointer"
-            >
-              <X className="w-5 h-5" />
-            </button>
+            </div>
           </div>
-        </div>
 
-        {/* Stepper */}
-        <div className="flex flex-wrap items-center gap-2 border-b border-slate-200 px-6 py-2.5 text-xs font-semibold bg-white">
+          {/* Stepper */}
+          <div className="flex flex-wrap items-center gap-2 border-b border-slate-200 px-4 sm:px-6 py-2.5 text-xs font-semibold bg-white shrink-0">
           {(
             [
               { key: 1, label: "1. Thông tin & Cấu trúc" },
@@ -907,7 +925,7 @@ export const MockTestComposeWizardModal: React.FC<MockTestComposeWizardModalProp
         )}
 
         {/* Body */}
-        <div className="flex-1 overflow-y-auto p-6">
+        <div className="flex-1 min-w-0 overflow-y-auto overflow-x-hidden p-4 sm:p-6">
           {loadingTest ? (
             <div className="py-16 text-center text-sm text-slate-500">Đang tải dữ liệu đề thi...</div>
           ) : step === 1 ? (
@@ -1035,7 +1053,7 @@ export const MockTestComposeWizardModal: React.FC<MockTestComposeWizardModalProp
                     </button>
                   </div>
                 </div>
-                <div className="grid grid-cols-2 sm:grid-cols-7 gap-2">
+                <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-2.5">
                   {TOEIC_PART_ORDER.map((p) => {
                     const bankAvail = bankSummary?.byPart?.[p];
                     const insufficient = typeof bankAvail === "number" && bankAvail < targetStructure[p];
@@ -1093,9 +1111,9 @@ export const MockTestComposeWizardModal: React.FC<MockTestComposeWizardModalProp
               </div>
             </div>
           ) : step === 2 ? (
-            <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 text-xs">
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 xl:gap-6 text-xs">
               {/* Left: Candidate Pool */}
-              <div className="lg:col-span-7 space-y-3">
+              <div className="lg:col-span-7 xl:col-span-8 space-y-3 min-w-0">
                 {/* Ngân hàng câu hỏi V2 Summary & Quick Import/Approve */}
                 <div className="rounded-2xl border border-indigo-200 bg-indigo-50/60 p-3 space-y-2">
                   <div className="flex flex-wrap items-center justify-between gap-2">
@@ -1187,7 +1205,7 @@ export const MockTestComposeWizardModal: React.FC<MockTestComposeWizardModalProp
                 </div>
 
                 {showBankImportPanel && !lockedForEditing && (
-                  <div className="rounded-2xl border border-indigo-200 bg-white p-3 max-h-[38vh] overflow-y-auto">
+                  <div className="rounded-2xl border border-indigo-200 bg-white p-3 max-h-[45vh] xl:max-h-[50vh] overflow-y-auto">
                     <QuestionBankImportWorkflowPanel
                       refreshTrigger={bankImportTick}
                       onNotify={(msg) => setWizardNotice(msg)}
@@ -1277,7 +1295,7 @@ export const MockTestComposeWizardModal: React.FC<MockTestComposeWizardModalProp
                           setCandPage(0);
                         }}
                         aria-label="Lọc theo lô Import V2"
-                        className="rounded-xl border border-slate-200 bg-white px-2.5 py-1.5 max-w-[190px]"
+                        className="rounded-xl border border-slate-200 bg-white px-2.5 py-1.5 max-w-full sm:max-w-[260px]"
                       >
                         <option value="">Tất cả lô Import</option>
                         {importBatches.map((b) => (
@@ -1381,7 +1399,7 @@ export const MockTestComposeWizardModal: React.FC<MockTestComposeWizardModalProp
                 {candLoading ? (
                   <div className="py-10 text-center text-slate-500">Đang tải ứng viên APPROVED...</div>
                 ) : groupByStimulus ? (
-                  <div className="space-y-2">
+                  <div className={`space-y-2 overflow-y-auto pr-1 ${isMaximized ? "max-h-[66vh]" : "max-h-[55vh] lg:max-h-[60vh]"}`}>
                     {candGroups.length === 0 ? (
                       <div className="py-8 text-center text-slate-500 border border-slate-200 rounded-2xl">
                         Không có nhóm ứng viên APPROVED nào khớp bộ lọc.
@@ -1414,7 +1432,7 @@ export const MockTestComposeWizardModal: React.FC<MockTestComposeWizardModalProp
                     )}
                   </div>
                 ) : (
-                  <div className="space-y-1.5">
+                  <div className={`space-y-1.5 overflow-y-auto pr-1 ${isMaximized ? "max-h-[66vh]" : "max-h-[55vh] lg:max-h-[60vh]"}`}>
                     {candItems.length === 0 ? (
                       <div className="py-8 text-center text-slate-500 border border-slate-200 rounded-2xl">
                         Không có câu hỏi APPROVED nào khớp bộ lọc.
@@ -1511,7 +1529,7 @@ export const MockTestComposeWizardModal: React.FC<MockTestComposeWizardModalProp
                 </div>
 
                 {/* Right: Selected Questions */}
-                <div className="lg:col-span-5 rounded-2xl border border-slate-200 p-3 flex flex-col max-h-[66vh]">
+                <div className={`lg:col-span-5 xl:col-span-4 rounded-2xl border border-slate-200 p-3 sm:p-4 flex flex-col min-w-0 ${isMaximized ? "max-h-[68vh] lg:max-h-[78vh]" : "max-h-[60vh] lg:max-h-[72vh]"}`}>
                   <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
                     <h3 className="font-bold text-slate-900">
                       Danh sách đã chọn ({selectedItems.length}/{totalTarget} câu)
@@ -1882,7 +1900,7 @@ export const MockTestComposeWizardModal: React.FC<MockTestComposeWizardModalProp
                         <img
                           src={normImage}
                           alt={`Ảnh minh họa câu ${firstItem.displayNumber}`}
-                          className="max-h-60 rounded-xl border border-slate-200 object-contain bg-white"
+                          className="max-h-60 sm:max-h-72 rounded-xl border border-slate-200 object-contain bg-white"
                         />
                       )}
                       {normAudio && (
@@ -1948,7 +1966,7 @@ export const MockTestComposeWizardModal: React.FC<MockTestComposeWizardModalProp
         </div>
 
         {/* Footer */}
-        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-200 px-6 py-3 bg-slate-50 text-xs">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-200 px-4 sm:px-6 py-3 bg-slate-50 text-xs shrink-0">
           <button
             type="button"
             onClick={handleRequestClose}

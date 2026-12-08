@@ -3888,21 +3888,21 @@ export const MockTestBulkImportModal: React.FC<MockTestBulkImportModalProps> = (
 
   return (
     <>
-      <div className="fixed inset-0 z-50 flex items-center justify-center p-2 sm:p-4 bg-slate-900/60 backdrop-blur-sm animate-fade-in">
+      <div className="fixed inset-0 z-50 flex items-center justify-center p-1.5 sm:p-3 lg:p-4 bg-slate-900/60 backdrop-blur-sm animate-fade-in">
       <div
         className={`bg-white shadow-2xl border border-slate-200 flex flex-col overflow-hidden transition-all duration-200 ${
           isMaximized
             ? "fixed inset-0 w-screen h-screen max-w-none max-h-none rounded-none z-50"
-            : "w-full max-w-4xl lg:max-w-5xl xl:max-w-6xl max-h-[96vh] sm:max-h-[92vh] rounded-3xl"
+            : "w-full max-w-[98vw] xl:max-w-[96vw] 2xl:max-w-[1800px] h-[96vh] sm:h-[94vh] rounded-2xl sm:rounded-3xl"
         }`}
       >
         {/* Header */}
-        <div className="px-6 py-4 border-b border-slate-100 flex items-center justify-between bg-slate-50/80 shrink-0">
-          <div className="flex items-center gap-3">
-            <div className="w-10 h-10 rounded-2xl bg-blue-600 text-white flex items-center justify-center shadow-md shadow-blue-600/20">
+        <div className="px-4 sm:px-6 py-3 sm:py-4 border-b border-slate-100 flex items-center justify-between gap-3 bg-slate-50/80 shrink-0">
+          <div className="flex items-center gap-3 min-w-0 flex-1">
+            <div className="w-10 h-10 rounded-2xl bg-blue-600 text-white flex items-center justify-center shadow-md shadow-blue-600/20 shrink-0">
               <Upload className="w-5 h-5" />
             </div>
-            <div>
+            <div className="min-w-0">
               <div className="flex items-center gap-2 flex-wrap">
                 <h2 className="text-lg font-bold text-slate-900">
                   {initialEditTest
@@ -3919,7 +3919,7 @@ export const MockTestBulkImportModal: React.FC<MockTestBulkImportModalProps> = (
             </div>
           </div>
 
-          <div className="flex items-center gap-1.5">
+          <div className="flex items-center gap-1.5 shrink-0">
             <button
               type="button"
               onClick={() => setIsMaximized((prev) => !prev)}
@@ -4814,7 +4814,7 @@ export const MockTestBulkImportModal: React.FC<MockTestBulkImportModalProps> = (
                           )}
 
                           {showQbV2ImportPanel && (
-                            <div className="rounded-xl border border-indigo-200 bg-white p-2.5 max-h-72 overflow-y-auto">
+                            <div className="rounded-xl border border-indigo-200 bg-white p-2.5 sm:p-3 max-h-[42vh] overflow-y-auto">
                               <QuestionBankImportWorkflowPanel
                                 refreshTrigger={qbV2RefreshTick}
                                 onNotify={(msg) => setSuccessMsg(msg)}
@@ -5005,7 +5005,7 @@ export const MockTestBulkImportModal: React.FC<MockTestBulkImportModalProps> = (
                         </div>
 
                         {showQbQuestionList && (
-                          <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-2 max-h-60 overflow-y-auto space-y-1.5">
+                          <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-2 max-h-[38vh] overflow-y-auto space-y-1.5">
                             {filteredQuestionBankItems.length === 0 ? (
                               <p className="text-[11px] text-slate-500 text-center py-4">
                                 Không có câu hỏi nào khớp bộ lọc hiện tại.
@@ -5562,7 +5562,7 @@ export const MockTestBulkImportModal: React.FC<MockTestBulkImportModalProps> = (
                     <Volume2 className="w-4 h-4 text-indigo-600 shrink-0" />
                     <span>Đang phát Audio Câu {activePreviewAudio.qNum}</span>
                   </div>
-                  <div className="flex items-center gap-2 flex-1 max-w-md justify-end">
+                  <div className="flex items-center gap-2 w-full sm:flex-1 sm:max-w-md justify-end">
                     <audio
                       key={activePreviewAudio.url}
                       controls
@@ -5612,7 +5612,7 @@ export const MockTestBulkImportModal: React.FC<MockTestBulkImportModalProps> = (
                       </span>
                     </div>
                   ) : pendingReplaceDelete.candidates.length > 0 ? (
-                    <div className="grid grid-cols-1 gap-1.5 max-h-48 overflow-y-auto pr-1">
+                    <div className="grid grid-cols-1 gap-1.5 max-h-64 overflow-y-auto pr-1">
                       {pendingReplaceDelete.candidates.map((cand, cIdx) => (
                         <div
                           key={`repl-${cIdx}`}
@@ -5646,7 +5646,7 @@ export const MockTestBulkImportModal: React.FC<MockTestBulkImportModalProps> = (
                 </div>
               )}
 
-              <div className="max-h-[460px] overflow-y-auto divide-y divide-slate-100 border border-slate-200 rounded-xl">
+              <div className={`${isMaximized ? "max-h-[64vh]" : "max-h-[55vh]"} min-h-[280px] overflow-y-auto divide-y divide-slate-100 border border-slate-200 rounded-xl`}>
                 {filteredPreviewQuestions.slice(0, previewLimit).map((q, idx) => {
                   const canonPart = resolveCanonicalPart(q.part, q.questionNum);
                   const pLabel = displayPartLabel(canonPart);
@@ -5724,7 +5724,7 @@ export const MockTestBulkImportModal: React.FC<MockTestBulkImportModalProps> = (
                               )}
                             {q.audioUrl ? (
                               <span
-                                className={`inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-mono truncate max-w-xs ${
+                                className={`inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-mono truncate max-w-[180px] sm:max-w-xs lg:max-w-sm ${
                                   audioBroken
                                     ? "bg-rose-50 text-rose-700 border border-rose-200"
                                     : "bg-indigo-50 text-indigo-700"
@@ -5740,7 +5740,7 @@ export const MockTestBulkImportModal: React.FC<MockTestBulkImportModalProps> = (
                             ) : null}
                             {q.imageUrl ? (
                               <span
-                                className={`inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-mono truncate max-w-xs ${
+                                className={`inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-mono truncate max-w-[180px] sm:max-w-xs lg:max-w-sm ${
                                   imageBroken
                                     ? "bg-rose-50 text-rose-700 border border-rose-200"
                                     : "bg-amber-50 text-amber-800"
@@ -5980,7 +5980,7 @@ export const MockTestBulkImportModal: React.FC<MockTestBulkImportModalProps> = (
         </div>
 
         {/* Footer */}
-        <div className="px-6 py-4 border-t border-slate-100 bg-slate-50/80 flex flex-wrap items-center justify-between gap-3 shrink-0">
+        <div className="px-4 sm:px-6 py-3 sm:py-4 border-t border-slate-100 bg-slate-50/80 flex flex-wrap items-center justify-between gap-3 shrink-0">
           <div className="text-xs text-slate-500">
             {checkingDuplicate ? (
               <span>Đang kiểm tra trùng lặp với kho đề thi / Reading / Listening...</span>
