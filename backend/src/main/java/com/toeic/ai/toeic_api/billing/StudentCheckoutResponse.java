@@ -13,4 +13,6 @@ public record StudentCheckoutResponse(
         String accountName,
         String paymentContent,
         String qrImageUrl,
-        Instant expiresAt) { }
+        Instant expiresAt,
+        String checkoutUrl,
+        String provider) { }

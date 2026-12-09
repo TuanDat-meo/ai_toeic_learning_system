@@ -927,13 +927,23 @@ function CheckoutQr({ checkout, remainingSeconds, refreshing, checking, checkNot
         <Clock3 className="h-12 w-12 text-orange-600" aria-hidden="true" />
         <h3 className="mt-3 text-lg font-bold text-on-surface">Chờ đối soát chuyển khoản</h3>
         <p className="mt-1 max-w-md text-sm leading-6 text-on-surface-variant">
-          Đơn hàng <span className="font-mono font-semibold text-on-surface">{checkout.orderCode}</span> chưa có tín hiệu xác nhận tiền vào từ ngân hàng và đã được chuyển tới Admin kiểm tra sao kê (hoặc tự kích hoạt ngay khi SePay báo về).
+          Đơn hàng <span className="font-mono font-semibold text-on-surface">{checkout.orderCode}</span> đang được kiểm tra. Hệ thống sẽ tự kích hoạt gói khi nhà cung cấp xác nhận giao dịch hợp lệ.
         </p>
         {checkNotice ? <p className="mt-3 max-w-md rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs leading-5 text-amber-900">{checkNotice}</p> : null}
-        <div className="mt-4 w-full max-w-md rounded-xl border border-outline-variant/50 bg-surface-container-low p-3 text-left text-xs space-y-1.5">
+        {checkout.provider === "PAYOS" && checkout.checkoutUrl ? (
+          <a
+            href={checkout.checkoutUrl}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="mt-4 inline-flex h-10 items-center justify-center rounded-lg bg-blue-600 px-4 text-sm font-semibold text-white hover:bg-blue-700"
+          >
+            Mở lại trang thanh toán PayOS
+          </a>
+        ) : null}
+        {checkout.provider !== "PAYOS" ? <div className="mt-4 w-full max-w-md rounded-xl border border-outline-variant/50 bg-surface-container-low p-3 text-left text-xs space-y-1.5">
           <div className="flex justify-between gap-2"><span className="text-on-surface-variant">Số tiền</span><span className="font-bold text-primary">{formatVnd(checkout.amount)}</span></div>
           <div className="flex justify-between gap-2"><span className="text-on-surface-variant">Nội dung CK</span><span className="font-mono font-bold text-on-surface">{checkout.paymentContent}</span></div>
-        </div>
+        </div> : null}
         {showReviewQr ? (
           <div className="mx-auto mt-3 w-full max-w-56 rounded-xl border border-outline-variant/50 bg-white p-2">
             <VietQrImage
@@ -953,13 +963,13 @@ function CheckoutQr({ checkout, remainingSeconds, refreshing, checking, checkNot
             <RefreshCw size={15} className={checking ? "animate-spin" : ""} aria-hidden="true" />
             {checking ? "Đang kiểm tra…" : "Kiểm tra lại trạng thái"}
           </button>
-          <button
+          {checkout.provider !== "PAYOS" ? <button
             type="button"
             onClick={() => setShowReviewQr((prev) => !prev)}
             className="inline-flex h-10 items-center justify-center rounded-lg border border-outline-variant/60 px-3 text-sm font-semibold text-on-surface-variant hover:bg-surface-container"
           >
             {showReviewQr ? "Ẩn mã QR" : "Xem lại mã QR"}
-          </button>
+          </button> : null}
         </div>
       </div>
     );
@@ -970,6 +980,37 @@ function CheckoutQr({ checkout, remainingSeconds, refreshing, checking, checkNot
       <div role="status" className="flex min-h-64 flex-col items-center justify-center text-center">
         <h3 className="text-lg font-bold text-on-surface">{transactionStatus[checkout.status].label}</h3>
         <p className="mt-1 text-sm text-on-surface-variant">Vui lòng liên hệ quản trị viên nếu bạn cần hỗ trợ.</p>
+      </div>
+    );
+  }
+
+  if (checkout.provider === "PAYOS" && checkout.checkoutUrl) {
+    return (
+      <div className="flex min-h-64 flex-col items-center justify-center rounded-xl border border-outline-variant/50 p-5 text-center">
+        <CreditCard className="h-11 w-11 text-blue-600" aria-hidden="true" />
+        <h3 className="mt-3 text-lg font-bold text-on-surface">Thanh toán an toàn qua PayOS</h3>
+        <p className="mt-1 max-w-md text-sm leading-6 text-on-surface-variant">
+          Đơn hàng {checkout.orderCode} · {formatVnd(checkout.amount)}. Sau khi PayOS xác nhận, trạng thái thanh toán sẽ tự cập nhật tại đây.
+        </p>
+        <a
+          href={checkout.checkoutUrl}
+          target="_blank"
+          rel="noopener noreferrer"
+          className="mt-5 inline-flex h-11 items-center justify-center rounded-lg bg-blue-600 px-5 text-sm font-semibold text-white hover:bg-blue-700"
+        >
+          Mở trang thanh toán PayOS
+        </a>
+        {checkNotice ? <p role="status" className="mt-3 max-w-md rounded-lg bg-amber-50 p-3 text-xs text-amber-900">{checkNotice}</p> : null}
+        {error ? <p role="alert" className="mt-3 max-w-md rounded-lg bg-rose-50 p-3 text-xs text-rose-800">{error}</p> : null}
+        <button
+          type="button"
+          onClick={onCheck}
+          disabled={checking}
+          className="mt-3 inline-flex h-10 items-center justify-center gap-2 rounded-lg border border-outline-variant/60 px-4 text-sm font-semibold text-on-surface hover:bg-surface-container disabled:opacity-60"
+        >
+          <RefreshCw size={15} className={checking ? "animate-spin" : ""} aria-hidden="true" />
+          {checking ? "Đang kiểm tra…" : "Kiểm tra trạng thái"}
+        </button>
       </div>
     );
   }
