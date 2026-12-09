@@ -109,6 +109,46 @@ class SubscriptionServiceIntegrationTest {
     }
 
     @Test
+    void preservesActiveAndScheduledPurchaseSnapshotsWhenPlanIsEdited() {
+        UUID userId = UUID.randomUUID();
+        jdbc.update("INSERT INTO users (id, email, password_hash, full_name, role, status) " +
+                "VALUES (?, ?, 'unused', 'Entitlement Student', 'STUDENT', 'ACTIVE')",
+                userId, "entitlement-" + userId + "@test.local");
+        var plan = service.create(legacyPlan("LIMITED", 1));
+
+        UUID activeId = UUID.randomUUID();
+        UUID scheduledId = UUID.randomUUID();
+        UUID expiredId = UUID.randomUUID();
+        insertSubscription(activeId, userId, plan.id(), "ACTIVE", "now() - interval '1 day'", "now() + interval '29 days'");
+        insertSubscription(scheduledId, userId, plan.id(), "SCHEDULED", "now() + interval '30 days'", "now() + interval '60 days'");
+        insertSubscription(expiredId, userId, plan.id(), "EXPIRED", "now() - interval '31 days'", "now() - interval '1 day'");
+
+        var updatedPlan = service.update(plan.id(),
+                legacyPlanWithCode(plan.code(), "LIMITED", 5, "Edited plan name"));
+
+        assertThat(updatedPlan.name()).isEqualTo("Edited plan name");
+        assertThat(updatedPlan.entitlements().get("AI_ASSISTANT").limit()).isEqualTo(5L);
+        assertThat(jdbc.queryForObject("SELECT plan_name FROM user_subscriptions WHERE id = ?",
+                String.class, activeId)).isEqualTo("Legacy LIMITED");
+        assertThat(jdbc.queryForObject("SELECT plan_name FROM user_subscriptions WHERE id = ?",
+                String.class, scheduledId)).isEqualTo("Legacy LIMITED");
+        assertThat(jdbc.queryForObject("""
+                SELECT entitlements_snapshot -> 'AI_ASSISTANT' ->> 'limit'
+                FROM user_subscriptions WHERE id = ?
+                """, String.class, activeId)).isEqualTo("1");
+        assertThat(jdbc.queryForObject("SELECT max_ai_queries_per_day FROM user_subscriptions WHERE id = ?",
+                Integer.class, activeId)).isEqualTo(1);
+        assertThat(jdbc.queryForObject("SELECT max_ai_queries_per_day FROM user_subscriptions WHERE id = ?",
+                Integer.class, scheduledId)).isEqualTo(1);
+        assertThat(jdbc.queryForObject("""
+                SELECT entitlements_snapshot -> 'AI_ASSISTANT' ->> 'limit'
+                FROM user_subscriptions WHERE id = ?
+                """, String.class, scheduledId)).isEqualTo("1");
+        assertThat(jdbc.queryForObject("SELECT max_ai_queries_per_day FROM user_subscriptions WHERE id = ?",
+                Integer.class, expiredId)).isEqualTo(1);
+    }
+
+    @Test
     void listsCurrentAndUpcomingSubscriptionsAndSupportsCancelAndExtension() {
         UUID userId = UUID.randomUUID();
         jdbc.update("INSERT INTO users (id, email, password_hash, full_name, role, status) " +
@@ -184,7 +224,15 @@ class SubscriptionServiceIntegrationTest {
 
     private PlanRequest legacyPlan(String aiMode, int aiLimit) {
         String code = "LEGACY_" + aiMode + "_" + UUID.randomUUID().toString().replace("-", "").substring(0, 8);
-        return new PlanRequest(code, "Legacy " + aiMode, 100_000, 80_000, "MONTHLY", 30,
+        return legacyPlanWithCode(code, aiMode, aiLimit);
+    }
+
+    private PlanRequest legacyPlanWithCode(String code, String aiMode, int aiLimit) {
+        return legacyPlanWithCode(code, aiMode, aiLimit, "Legacy " + aiMode);
+    }
+
+    private PlanRequest legacyPlanWithCode(String code, String aiMode, int aiLimit, String name) {
+        return new PlanRequest(code, name, 100_000, 80_000, "MONTHLY", 30,
                 null, false, List.of(), aiLimit, aiMode, "DRAFT", "PRO", List.of(), null, null, null);
     }
 

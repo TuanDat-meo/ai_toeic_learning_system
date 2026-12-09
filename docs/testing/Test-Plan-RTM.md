@@ -17,7 +17,7 @@ Sản phẩm gồm frontend Next.js/React, backend Spring Boot REST API và Post
 - Quản trị nội dung: import, kiểm tra/duyệt và publish nội dung; ngân hàng câu hỏi.
 - Cộng đồng: xem bài, đăng bài và bình luận.
 - Học TOEIC: grammar, listening/reading, tiến độ/lượt làm bài ở các API đã tích hợp.
-- Billing: gói học, checkout, trạng thái giao dịch/webhook theo cấu hình môi trường.
+- Billing: gói học, checkout, trạng thái giao dịch/webhook theo cấu hình môi trường; chỉnh sửa gói không làm thay đổi snapshot của đăng ký đã mua.
 - Tương tác frontend ↔ API, xác thực, validation, lỗi và dữ liệu biên.
 
 ### Ngoài phạm vi hoặc cần xác nhận riêng
@@ -86,7 +86,7 @@ Mỗi lỗi cần Bug ID, tiêu đề, môi trường/commit, bước tái hiệ
 | RQ-05 | Quản lý ngân hàng câu hỏi và validation dữ liệu | High | TC-QB-01–03 |
 | RQ-06 | Cộng đồng: đọc công khai, yêu cầu đăng nhập khi ghi, tạo/bình luận | Medium | TC-COM-01–04 |
 | RQ-07 | Tài khoản học viên và tiến độ học | Medium | TC-LEARN-01–03 |
-| RQ-08 | Gói học/checkout và xử lý giao dịch | High | TC-BILL-01–04 |
+| RQ-08 | Gói học/checkout và xử lý giao dịch; giữ nguyên quyền lợi snapshot của đăng ký khi admin sửa gói | High | TC-BILL-01–04 |
 | RQ-09 | Validation đầu vào, lỗi không làm lộ dữ liệu nhạy cảm | High | TC-SEC-04–05 |
 | RQ-10 | UI smoke và luồng liên kết frontend/API | Medium | TC-UI-01–03 |
 | RQ-11 | Các luồng học và rèn luyện Vocabulary, Listening, Reading, Grammar, Mock Test và tiến độ | High | TC-LEARN-04–15 |
