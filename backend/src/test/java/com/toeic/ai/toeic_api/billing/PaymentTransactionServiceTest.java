@@ -283,7 +283,7 @@ class PaymentTransactionServiceTest {
         UUID planId = UUID.randomUUID();
         Instant now = Instant.parse("2026-05-01T00:00:00Z");
 
-        when(jdbc.query(org.mockito.ArgumentMatchers.contains("ORDER BY created_at DESC"),
+        when(jdbc.query(org.mockito.ArgumentMatchers.contains("ORDER BY t.created_at DESC"),
                 ArgumentMatchers.<RowMapper<PaymentTransaction>>any()))
                 .thenAnswer(inv -> {
                     RowMapper<PaymentTransaction> mapper = inv.getArgument(1);
@@ -302,6 +302,7 @@ class PaymentTransactionServiceTest {
                     when(rs.getTimestamp("paid_at")).thenReturn(java.sql.Timestamp.from(now));
                     when(rs.getString("note")).thenReturn("ok");
                     when(rs.getTimestamp("created_at")).thenReturn(java.sql.Timestamp.from(now));
+                    when(rs.getString("payment_content")).thenReturn("VQR-2");
                     return List.of(mapper.mapRow(rs, 0));
                 });
 
@@ -309,7 +310,7 @@ class PaymentTransactionServiceTest {
         assertThat(all).hasSize(1);
         assertThat(all.getFirst().paidAt()).isEqualTo(now);
 
-        when(jdbc.query(org.mockito.ArgumentMatchers.contains("WHERE user_id = ?"),
+        when(jdbc.query(org.mockito.ArgumentMatchers.contains("WHERE t.user_id = ?"),
                 ArgumentMatchers.<RowMapper<StudentPaymentTransaction>>any(), eq(userId)))
                 .thenAnswer(inv -> {
                     RowMapper<StudentPaymentTransaction> mapper = inv.getArgument(1);
@@ -324,6 +325,7 @@ class PaymentTransactionServiceTest {
                     when(rs.getString("status")).thenReturn("PENDING");
                     when(rs.getTimestamp("paid_at")).thenReturn(null);
                     when(rs.getTimestamp("created_at")).thenReturn(java.sql.Timestamp.from(now));
+                    when(rs.getString("payment_content")).thenReturn("VQR-2");
                     return List.of(mapper.mapRow(rs, 0));
                 });
 
@@ -347,7 +349,7 @@ class PaymentTransactionServiceTest {
 
         when(jdbc.update(org.mockito.ArgumentMatchers.contains("INSERT INTO payment_transactions"), any(Object[].class)))
                 .thenReturn(1);
-        when(jdbc.queryForObject(org.mockito.ArgumentMatchers.contains("WHERE transaction_code = ?"),
+        when(jdbc.queryForObject(org.mockito.ArgumentMatchers.contains("transaction_code = ?"),
                 ArgumentMatchers.<RowMapper<PaymentTransaction>>any(), anyString()))
                 .thenReturn(successTx, pendingTx);
 
@@ -362,7 +364,7 @@ class PaymentTransactionServiceTest {
                 .thenReturn(false);
         when(jdbc.query(org.mockito.ArgumentMatchers.startsWith("SELECT promotional_price"),
                 ArgumentMatchers.<RowMapper<Long>>any(), eq(planId))).thenReturn(List.of(75_000L));
-        when(jdbc.update(org.mockito.ArgumentMatchers.contains("'Thanh toán VietQR qua SePay'"), any(Object[].class)))
+        when(jdbc.update(org.mockito.ArgumentMatchers.contains("AND p.promotional_price > 0"), any(Object[].class)))
                 .thenReturn(0, 1);
 
         assertThatThrownBy(() -> service.createStudentOrder(userId, planId))
@@ -373,7 +375,7 @@ class PaymentTransactionServiceTest {
         assertThat(service.createStudentCheckoutOrder(userId, planId)).isSameAs(checkoutResp);
         verify(vietQr).requireConfigured();
 
-        when(jdbc.query(org.mockito.ArgumentMatchers.contains("WHERE id = ? AND user_id = ? AND status = 'PENDING'"),
+        when(jdbc.query(org.mockito.ArgumentMatchers.contains("status = 'PENDING'"),
                 ArgumentMatchers.<RowMapper<PaymentTransaction>>any(), eq(txId), eq(userId)))
                 .thenReturn(List.of(pendingTx));
         assertThat(service.refreshStudentCheckoutQr(txId, userId)).isSameAs(checkoutResp);
@@ -410,6 +412,9 @@ class PaymentTransactionServiceTest {
 
         assertThat(service.confirmSePayPayment("late ref", 75_000L, createdAt.plusSeconds(40 * 60L))).isTrue();
         verify(subscriptions, never()).activatePaidSubscription(any());
+    }
+
+    @Test
     void confirmsExpiredOrderManuallyAndActivatesSubscription() {
         JdbcTemplate jdbc = mock(JdbcTemplate.class);
         SubscriptionService subscriptions = mock(SubscriptionService.class);

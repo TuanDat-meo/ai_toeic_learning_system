@@ -112,6 +112,9 @@ class GeminiChatServiceTest {
         assertThat(response.reply()).isNotBlank();
         verify(gemini, org.mockito.Mockito.atLeastOnce()).post();
         verify(ollama).post();
+    }
+
+    @Test
     void doesNotCacheTier3FallbackSoRecoveredOllamaAnswersNextRequest() {
         GeminiChatService service = service("");
         RestClient ollama = mock(RestClient.class);

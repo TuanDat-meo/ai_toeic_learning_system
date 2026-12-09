@@ -87,10 +87,13 @@ class BuiltInAssistantEngineTest {
                 .contains("Admin Workspace");
         assertThat(BuiltInAssistantEngine.generateReply(
                 List.of(new AiChatTurn("user", "hướng dẫn ngân hàng câu hỏi và kiểm duyệt ai")), true))
-                .contains("Ngân hàng câu hỏi");
+                .containsIgnoringCase("Ngân hàng câu hỏi");
         assertThat(BuiltInAssistantEngine.generateReply(
                 List.of(new AiChatTurn("user", "xin chào")), true))
                 .isNotBlank();
+    }
+
+    @Test
     void avoidsDashboardHijackOnEnglishGrammarQuestionAfterPreviousTurns() {
         List<AiChatTurn> history = List.of(
                 new AiChatTurn("user", "cho hỏi về mục tiêu học tập"),

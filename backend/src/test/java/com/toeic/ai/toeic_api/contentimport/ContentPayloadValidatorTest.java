@@ -749,6 +749,9 @@ class ContentPayloadValidatorTest {
                 {"code":"Q-3","part":"PART_5","stem":"Choose","correctAnswer":"A","options":"[bad"}
                 """));
         assertThat(invalidJsonOptions.errors()).anyMatch(e -> e.contains("mảng JSON hợp lệ"));
+    }
+
+    @Test
     void acceptsCanonicalQuestionWithArrayAndObjectOptions() throws Exception {
         var mapper = new ObjectMapper();
         var arrayPayload = mapper.readTree("""
