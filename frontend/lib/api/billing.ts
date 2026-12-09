@@ -188,8 +188,6 @@ export type StudentCheckoutResponse = {
   paymentContent: string;
   qrImageUrl: string;
   expiresAt: string;
-  checkoutUrl: string | null;
-  provider: "SEPAY" | "PAYOS";
 };
 
 export type PlanInput = Omit<SubscriptionPlan, "id" | "purchaseCount" | "createdAt" | "updatedAt">;

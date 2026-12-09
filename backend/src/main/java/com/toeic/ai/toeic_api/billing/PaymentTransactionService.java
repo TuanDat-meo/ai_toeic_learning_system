@@ -44,21 +44,12 @@ public class PaymentTransactionService {
     private final SubscriptionService subscriptions;
     private final VietQrPaymentService vietQr;
     private final NotificationService notifications;
-    private final PayOsPaymentService payOs;
 
     public PaymentTransactionService(
             JdbcTemplate jdbc,
             SubscriptionService subscriptions,
             VietQrPaymentService vietQr) {
-        this(jdbc, subscriptions, vietQr, null, null);
-    }
-
-    public PaymentTransactionService(
-            JdbcTemplate jdbc,
-            SubscriptionService subscriptions,
-            VietQrPaymentService vietQr,
-            NotificationService notifications) {
-        this(jdbc, subscriptions, vietQr, notifications, null);
+        this(jdbc, subscriptions, vietQr, null);
     }
 
     @Autowired
@@ -66,13 +57,11 @@ public class PaymentTransactionService {
             JdbcTemplate jdbc,
             SubscriptionService subscriptions,
             VietQrPaymentService vietQr,
-            NotificationService notifications,
-            PayOsPaymentService payOs) {
+            NotificationService notifications) {
         this.jdbc = jdbc;
         this.subscriptions = subscriptions;
         this.vietQr = vietQr;
         this.notifications = notifications;
-        this.payOs = payOs;
     }
 
     public List<PaymentTransaction> listTransactions() {
@@ -162,12 +151,6 @@ public class PaymentTransactionService {
 
     @Transactional
     public PaymentTransaction createStudentOrder(UUID userId, UUID planId) {
-        return createStudentOrder(userId, planId, "SEPAY", "Thanh toán VietQR qua SePay");
-    }
-
-    @Transactional
-    private PaymentTransaction createStudentOrder(
-            UUID userId, UUID planId, String provider, String paymentNote) {
         List<UUID> students = jdbc.query(
                 "SELECT id FROM users WHERE id=? AND role='STUDENT' FOR UPDATE",
                 (rs, row) -> rs.getObject("id", UUID.class), userId);
@@ -204,23 +187,22 @@ public class PaymentTransactionService {
                     "Gói miễn phí không cần thanh toán. Vui lòng chọn gói Free đang hoạt động.");
         }
 
-        String transactionCode = ("PAYOS".equals(provider) ? "PAYOS-" : "VQR-")
-                + UUID.randomUUID().toString().replace("-", "").toUpperCase();
+        String transactionCode = "VQR-" + UUID.randomUUID().toString().replace("-", "").toUpperCase();
         String orderCode = "TOEIC-" + UUID.randomUUID().toString().replace("-", "").toUpperCase();
         int inserted = jdbc.update("""
                 INSERT INTO payment_transactions (
                     transaction_code, order_code, user_id, plan_id, user_name, user_email,
-                    plan_name, amount, payment_method, status, note, payment_provider
+                    plan_name, amount, payment_method, status, note
                 )
                 SELECT ?, ?, u.id, p.id, u.full_name, u.email, p.name, p.promotional_price,
-                       'BANK_TRANSFER', 'PENDING', ?, ?
+                       'BANK_TRANSFER', 'PENDING', 'Thanh toán VietQR qua SePay'
                 FROM users u CROSS JOIN subscription_plans p
                 WHERE u.id = ? AND u.role = 'STUDENT'
                   AND p.id = ? AND p.status = 'ACTIVE' AND p.plan_category <> 'FREE'
                   AND p.promotional_price > 0
                   AND (p.plan_category <> 'PROMOTION'
                        OR (p.offer_starts_at <= now() AND p.offer_ends_at > now()))
-                """, transactionCode, orderCode, paymentNote, provider, userId, planId);
+                """, transactionCode, orderCode, userId, planId);
         if (inserted == 0) {
             throw new ResponseStatusException(HttpStatus.CONFLICT,
                     "Gói học vừa thay đổi hoặc tài khoản không thể tạo đơn thanh toán. Vui lòng tải lại trang.");
@@ -230,24 +212,12 @@ public class PaymentTransactionService {
 
     @Transactional
     public StudentCheckoutResponse createStudentCheckoutOrder(UUID userId, UUID planId) {
-        if (payOs != null && payOs.isEnabled()) {
-            payOs.requireConfigured();
-            return payOs.createOrResumeCheckout(createStudentOrder(userId, planId, "PAYOS", "Thanh toán PayOS"));
-        }
         vietQr.requireConfigured();
         return vietQr.createQr(createStudentOrder(userId, planId));
     }
 
-    public boolean isPayOsEnabled() {
-        return payOs != null && payOs.isEnabled();
-    }
-
     @Transactional
     public StudentCheckoutResponse refreshStudentCheckoutQr(UUID transactionId, UUID userId) {
-        if (payOs != null && payOs.isEnabled()) {
-            payOs.requireConfigured();
-            return payOs.createOrResumeCheckout(findPendingStudentOrder(transactionId, userId));
-        }
         vietQr.requireConfigured();
         return vietQr.createQr(findPendingStudentOrder(transactionId, userId));
     }
@@ -356,8 +326,7 @@ public class PaymentTransactionService {
                 )
                 SELECT t.id, t.amount, t.status, t.created_at
                 FROM input i
-                JOIN payment_transactions t
-                  ON t.payment_method = 'BANK_TRANSFER' AND t.payment_provider = 'SEPAY'
+                JOIN payment_transactions t ON t.payment_method = 'BANK_TRANSFER'
                 WHERE (
                     EXISTS (
                         SELECT 1
@@ -439,66 +408,6 @@ public class PaymentTransactionService {
         return true;
     }
 
-    @Transactional
-    public boolean confirmPayOsPayment(long payOsOrderCode, long transferAmount, Instant transferAt) {
-        List<SePayPaymentMatch> matches = jdbc.query("""
-                SELECT id, amount, status, created_at
-                FROM payment_transactions
-                WHERE payos_order_code = ? AND payment_provider = 'PAYOS'
-                FOR UPDATE
-                """, (rs, row) -> new SePayPaymentMatch(
-                rs.getObject("id", UUID.class), rs.getLong("amount"), rs.getString("status"),
-                rs.getTimestamp("created_at").toInstant()), payOsOrderCode);
-        if (matches.size() != 1) return false;
-
-        SePayPaymentMatch match = matches.getFirst();
-        if ("SUCCESS".equals(match.status())) return true;
-        if (!Set.of("PENDING", "EXPIRED", "REVIEW_REQUIRED").contains(match.status())) return false;
-        if (match.amount() != transferAmount) {
-            if ("REVIEW_REQUIRED".equals(match.status())) return true;
-            return jdbc.update("""
-                    UPDATE payment_transactions
-                    SET status = 'REVIEW_REQUIRED',
-                        paid_at = COALESCE(?, paid_at),
-                        note = CONCAT_WS(E'\\n', NULLIF(note, ''), 'PayOS báo số tiền không khớp hóa đơn; cần admin kiểm tra.'),
-                        updated_at = now()
-                    WHERE id = ? AND status IN ('PENDING', 'EXPIRED')
-                    """, timestamp(transferAt), match.id()) > 0;
-        }
-
-        Instant receivedAt = Instant.now();
-        if (!isVerifiedOnTime(match, transferAt, receivedAt)) {
-            if ("REVIEW_REQUIRED".equals(match.status())) return true;
-            return jdbc.update("""
-                    UPDATE payment_transactions
-                    SET status = 'REVIEW_REQUIRED',
-                        paid_at = COALESCE(?, paid_at),
-                        note = CONCAT_WS(E'\\n', NULLIF(note, ''), ?),
-                        updated_at = now()
-                    WHERE id = ? AND status IN ('PENDING', 'EXPIRED')
-                    """,
-                    timestamp(transferAt),
-                    transferAt == null
-                            ? "PayOS xác nhận giao dịch nhưng thiếu thời điểm thanh toán; cần admin kiểm tra."
-                            : "PayOS xác nhận giao dịch sau thời hạn thanh toán; cần admin kiểm tra.",
-                    match.id()) > 0;
-        }
-        int updated = jdbc.update("""
-                UPDATE payment_transactions
-                SET status = 'SUCCESS', paid_at = ?, updated_at = now()
-                WHERE id = ? AND status IN ('PENDING', 'EXPIRED', 'REVIEW_REQUIRED') AND amount = ?
-                """, timestamp(transferAt == null ? receivedAt : transferAt), match.id(), transferAmount);
-        if (updated == 0) return false;
-        subscriptions.activatePaidSubscription(match.id());
-        if (notifications != null) {
-            List<String> codes = jdbc.query(
-                    "SELECT order_code FROM payment_transactions WHERE id = ?",
-                    (rs, row) -> rs.getString("order_code"), match.id());
-            if (!codes.isEmpty()) notifications.markPaymentReviewNotificationsRead(codes.getFirst());
-        }
-        return true;
-    }
-
     @Scheduled(fixedDelayString = "${app.payment.expiration-scan-interval-ms:15000}")
     public void expireUnpaidStudentOrders() {
         int expired = jdbc.update("""
@@ -509,13 +418,10 @@ public class PaymentTransactionService {
                 WHERE t.status = 'PENDING'
                   AND t.payment_method = 'BANK_TRANSFER'
                   AND t.created_at <= now() - INTERVAL '30 minutes'
-                  AND (
-                      t.payment_provider = 'PAYOS'
-                      OR EXISTS (
-                          SELECT 1
-                          FROM payment_qr_sessions q
-                          WHERE q.transaction_id = t.id
-                      )
+                  AND EXISTS (
+                      SELECT 1
+                      FROM payment_qr_sessions q
+                      WHERE q.transaction_id = t.id
                   )
                 """);
         if (expired > 0) {

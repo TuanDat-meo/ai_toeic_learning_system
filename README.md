@@ -186,9 +186,6 @@ Trên Windows PowerShell dùng `.\mvnw.cmd spring-boot:run`. Frontend đọc `NE
 | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | Backend | Bật Google OAuth khi cả hai biến được cấu hình. |
 | `VIETQR_BANK_CODE`, `VIETQR_ACCOUNT_NUMBER`, `VIETQR_ACCOUNT_NAME` | Backend | Tài khoản nhận tiền để tạo mã VietQR theo số tiền và nội dung của đơn hàng. |
 | `SEPAY_WEBHOOK_TOKEN` | Backend | Token xác thực webhook SePay; cấu hình cùng giá trị trong mục xác thực webhook của SePay. |
-| `PAYMENT_PROVIDER` | Backend | Nhà cung cấp checkout cho đơn mới: `SEPAY` (mặc định) hoặc `PAYOS`. Đơn hiện có vẫn được đối soát theo nhà cung cấp đã lưu. |
-| `PAYOS_CLIENT_ID`, `PAYOS_API_KEY`, `PAYOS_CHECKSUM_KEY` | Backend | Credentials PayOS; chỉ cấu hình trên server, không đưa vào frontend hoặc Git. |
-| `PAYOS_API_BASE_URL`, `PAYOS_RETURN_URL`, `PAYOS_CANCEL_URL` | Backend | API base và URL quay lại/hủy checkout PayOS; mặc định trỏ tới `${FRONTEND_URL}/billing` kèm query phân biệt return/cancel. |
 | `FRONTEND_URL` | Backend | URL frontend nhận kết quả OAuth; mặc định trong source là localhost. |
 | `SESSION_COOKIE_SAME_SITE`, `SESSION_COOKIE_SECURE` | Backend | Cấu hình cookie phiên. Khi frontend và API ở hai site khác nhau, dùng `none` và `true` trên HTTPS; nếu cùng site có thể giữ `lax`. |
 | `NEXT_PUBLIC_API_URL` | Frontend build | Base URL backend được đóng vào bundle frontend. |
@@ -203,12 +200,6 @@ Trên Windows PowerShell dùng `.\mvnw.cmd spring-boot:run`. Frontend đọc `NE
 Đơn hàng được tạo ở trạng thái chờ với giá lấy từ gói đang phát hành. QR VietQR chứa số tiền chính xác và mã tham chiếu riêng; frontend tự xin QR mới sau 2 phút. Mã đã hết thời gian hiển thị vẫn có thể được thanh toán nếu người học đã quét/lưu mã cũ, và webhook vẫn đối chiếu giao dịch theo tham chiếu + số tiền để tránh mất khoản chuyển khoản. Gói chỉ được kích hoạt khi SePay gửi giao dịch tiền vào khớp; trang admin tiếp tục hỗ trợ đối soát/xác nhận thủ công. Khi trang thanh toán đang mở, trạng thái được kiểm tra định kỳ và học viên nhận thông báo thành công ngay khi webhook xác nhận đơn.
 
 Để QR thanh toán thực tế hoạt động, phải cấu hình đúng ngân hàng hỗ trợ VietQR, số tài khoản nhận, tên chủ tài khoản và `SEPAY_WEBHOOK_TOKEN` trong môi trường backend; URL webhook SePay phải truy cập được qua HTTPS. Nếu thiếu một trong các cấu hình này, checkout trả thông báo chưa sẵn sàng thay vì tạo QR thanh toán giả.
-
-### Thanh toán PayOS
-
-PayOS dùng hosted checkout và webhook có chữ ký. Đăng ký/kích hoạt kênh thanh toán PayOS trước, sau đó cấu hình `PAYOS_CLIENT_ID`, `PAYOS_API_KEY`, `PAYOS_CHECKSUM_KEY` ở backend. Đặt webhook trên PayOS thành `https://<domain-api>/api/webhooks/payos`; PayOS chỉ được chấp nhận khi chữ ký HMAC-SHA256 hợp lệ. `PAYOS_RETURN_URL` và `PAYOS_CANCEL_URL` có thể trỏ về trang billing; kết quả redirect không tự xác nhận thanh toán — chỉ webhook đã xác minh mới kích hoạt gói.
-
-Để chuyển đơn mới sang PayOS, đặt `PAYMENT_PROVIDER=PAYOS`, chạy migration Flyway và deploy backend/frontend. Giữ SePay hoạt động trong giai đoạn kiểm thử; mỗi đơn lưu nhà cung cấp tạo đơn để webhook hoặc API đồng bộ của SePay không thể xác nhận nhầm đơn PayOS. Chỉ chuyển production sau khi đã kiểm thử bằng giao dịch sandbox/test phù hợp với tài khoản PayOS và xác nhận webhook trả thành công. PayOS credentials không được nhập vào frontend hay commit vào repository.
 Yêu cầu chưa thể xử lý. Vui lòng thử lại.
 ### Google OAuth trên môi trường triển khai
 
