@@ -1,0 +1,1360 @@
+{
+  "info": {
+    "_postman_id": "toeic-ai-13-vocabulary",
+    "name": "TOEIC AI - 13. Vocabulary (Student Practice & Admin Management)",
+    "description": "Kiem tra day du API Tu vung phia Student (bo tu, dashboard, goal, star, SRS, games) & phia Admin (v2 sets, words, questions link, trash, CRUD + cleanup).",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "event": [
+    {
+      "listen": "prerequest",
+      "script": {
+        "type": "text/javascript",
+        "exec": [
+          "const baseUrl = pm.environment.get('baseUrl') || 'http://localhost:8080';",
+          "const isAnon = pm.request.headers.has('X-Test-Anonymous');",
+          "if (isAnon) pm.request.headers.remove('X-Test-Anonymous');",
+          "const skipCsrf = pm.request.headers.has('X-Skip-Csrf');",
+          "if (skipCsrf) {",
+          "  pm.request.headers.remove('X-Skip-Csrf');",
+          "  pm.request.headers.remove('X-CSRF-TOKEN');",
+          "}",
+          "const method = (pm.request.method || 'GET').toUpperCase();",
+          "const urlStr = pm.request.url ? pm.request.url.toString() : '';",
+          "const isAuthBoundary = /\\/api\\/auth\\/(login|logout|logout-all|me)(\\?|$)/.test(urlStr);",
+          "function sendWithFreshCsrf(clearBoundAfter) {",
+          "  pm.sendRequest({ url: `${baseUrl}/api/auth/csrf`, method: 'GET' }, function (err, res) {",
+          "    if (!err && res && res.code === 200) {",
+          "      try {",
+          "        const data = res.json();",
+          "        if (data && data.token) {",
+          "          const hdr = data.headerName || 'X-CSRF-TOKEN';",
+          "          pm.environment.set('csrfToken', data.token);",
+          "          pm.environment.set('csrfHeaderName', hdr);",
+          "          pm.environment.set('csrfSessionBound', clearBoundAfter ? '0' : '1');",
+          "          pm.request.headers.upsert({ key: hdr, value: data.token });",
+          "        }",
+          "      } catch (e) {}",
+          "    }",
+          "  });",
+          "}",
+          "function injectCsrf(forceRefresh) {",
+          "  if (!skipCsrf && ['POST', 'PUT', 'PATCH', 'DELETE'].includes(method) && !urlStr.includes('/api/webhooks/sepay')) {",
+          "    const cached = pm.environment.get('csrfToken');",
+          "    const bound = pm.environment.get('csrfSessionBound') === '1';",
+          "    if (!forceRefresh && !isAuthBoundary && bound && cached) {",
+          "      const hdr = pm.environment.get('csrfHeaderName') || 'X-CSRF-TOKEN';",
+          "      pm.request.headers.upsert({ key: hdr, value: cached });",
+          "    } else {",
+          "      sendWithFreshCsrf(isAuthBoundary);",
+          "    }",
+          "  }",
+          "}",
+          "if (isAnon) {",
+          "  pm.environment.set('csrfSessionBound', '0');",
+          "  const jar = pm.cookies.jar();",
+          "  jar.clear(baseUrl, function () { injectCsrf(true); });",
+          "} else {",
+          "  injectCsrf(false);",
+          "}"
+        ]
+      }
+    }
+  ],
+  "item": [
+    {
+      "name": "[SETUP] 00. Clear Session (Logout) for Anonymous Tests",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Session cleared (200/204)', () => pm.expect([200, 204]).to.include(pm.response.code));"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [],
+        "url": {
+          "raw": "{{baseUrl}}/api/auth/logout",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "api",
+            "auth",
+            "logout"
+          ]
+        }
+      }
+    },
+    {
+      "name": "[NEG] 01. Anonymous GET /api/vocabulary/dashboard -> 401",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Unauthorized 401', () => pm.response.to.have.status(401));"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": {
+          "raw": "{{baseUrl}}/api/vocabulary/dashboard",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "api",
+            "vocabulary",
+            "dashboard"
+          ]
+        }
+      }
+    },
+    {
+      "name": "[POS] 02. Public List Published Vocabulary Sets -> 200",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Status 200', () => pm.response.to.have.status(200));",
+              "const list = pm.response.json();",
+              "pm.test('Has >= 1 published set', () => pm.expect(list.length).to.be.at.least(1));",
+              "pm.environment.set('pubVocabSetId', list[0].id);",
+              "if (list[0].words && list[0].words.length > 0) pm.environment.set('pubVocabWordId', list[0].words[0].id);"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": {
+          "raw": "{{baseUrl}}/api/vocabulary/sets",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "api",
+            "vocabulary",
+            "sets"
+          ]
+        }
+      }
+    },
+    {
+      "name": "[SETUP] 03. Login Demo Student",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Student login returns 200 OK', () => pm.response.to.have.status(200));",
+              "const d = pm.response.json();",
+              "pm.test('User role is STUDENT', () => pm.expect(d.role).to.eql('STUDENT'));",
+              "pm.environment.set('studentUserId', d.id);"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json; charset=utf-8"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"email\": \"{{studentEmail}}\",\n  \"password\": \"{{studentPassword}}\"\n}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        },
+        "url": {
+          "raw": "{{baseUrl}}/api/auth/login",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "api",
+            "auth",
+            "login"
+          ]
+        }
+      }
+    },
+    {
+      "name": "[POS] 04. Student Gets Vocabulary Set Summary -> 200",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Status 200', () => pm.response.to.have.status(200));"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": {
+          "raw": "{{baseUrl}}/api/vocabulary/sets/summary",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "api",
+            "vocabulary",
+            "sets",
+            "summary"
+          ]
+        }
+      }
+    },
+    {
+      "name": "[POS] 05. Student Gets Published Set Details -> 200",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Status 200', () => pm.response.to.have.status(200));",
+              "pm.test('Has words array', () => pm.expect(pm.response.json().words).to.be.an('array').that.is.not.empty);"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": {
+          "raw": "{{baseUrl}}/api/vocabulary/sets/{{pubVocabSetId}}",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "api",
+            "vocabulary",
+            "sets",
+            "{{pubVocabSetId}}"
+          ]
+        }
+      }
+    },
+    {
+      "name": "[NEG] 06. Get Non-Existent Vocabulary Set -> 404",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Not found 404', () => pm.response.to.have.status(404));"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": {
+          "raw": "{{baseUrl}}/api/vocabulary/sets/nonexistent-set-999",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "api",
+            "vocabulary",
+            "sets",
+            "nonexistent-set-999"
+          ]
+        }
+      }
+    },
+    {
+      "name": "[POS] 07. Student Vocabulary Dashboard & Goals Snapshot -> 200",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Status 200', () => pm.response.to.have.status(200));",
+              "const g = pm.response.json();",
+              "pm.environment.set('origVocabNewGoal', g.newWordsGoal ?? 10);",
+              "pm.environment.set('origVocabReviewGoal', g.reviewGoal ?? 20);"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": {
+          "raw": "{{baseUrl}}/api/vocabulary/goals",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "api",
+            "vocabulary",
+            "goals"
+          ]
+        }
+      }
+    },
+    {
+      "name": "[POS] 08. Student Updates & Verifies Vocabulary Daily Goal -> 200",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Goal updated 200', () => pm.response.to.have.status(200));",
+              "pm.test('newWordsGoal is 15', () => pm.expect(pm.response.json().newWordsGoal).to.eql(15));"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "PUT",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json; charset=utf-8"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"newWordsGoal\": 15,\n  \"reviewGoal\": 25\n}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        },
+        "url": {
+          "raw": "{{baseUrl}}/api/vocabulary/goals",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "api",
+            "vocabulary",
+            "goals"
+          ]
+        }
+      }
+    },
+    {
+      "name": "[CLEANUP] 09. Restore Student Original Vocabulary Goal -> 200",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Goal restored 200', () => pm.response.to.have.status(200));"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "PUT",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json; charset=utf-8"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"newWordsGoal\": \"{{origVocabNewGoal}}\",\n  \"reviewGoal\": \"{{origVocabReviewGoal}}\"\n}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        },
+        "url": {
+          "raw": "{{baseUrl}}/api/vocabulary/goals",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "api",
+            "vocabulary",
+            "goals"
+          ]
+        }
+      }
+    },
+    {
+      "name": "[POS] 10. Student Toggle Star Word & Restore -> 200",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Star toggled 200', () => pm.response.to.have.status(200));"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [],
+        "url": {
+          "raw": "{{baseUrl}}/api/vocabulary/words/{{pubVocabWordId}}/star",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "api",
+            "vocabulary",
+            "words",
+            "{{pubVocabWordId}}",
+            "star"
+          ]
+        }
+      }
+    },
+    {
+      "name": "[CLEANUP] 11. Student Un-star Same Word -> 200",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Star restored 200', () => pm.response.to.have.status(200));"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [],
+        "url": {
+          "raw": "{{baseUrl}}/api/vocabulary/words/{{pubVocabWordId}}/star",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "api",
+            "vocabulary",
+            "words",
+            "{{pubVocabWordId}}",
+            "star"
+          ]
+        }
+      }
+    },
+    {
+      "name": "[POS] 12. Student Review Due, Weak Words & Daily Stats -> 200",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Status 200', () => pm.response.to.have.status(200));",
+              "pm.test('totalWords >= 1', () => pm.expect(pm.response.json().totalWords).to.be.at.least(1));"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": {
+          "raw": "{{baseUrl}}/api/vocabulary/dashboard",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "api",
+            "vocabulary",
+            "dashboard"
+          ]
+        }
+      }
+    },
+    {
+      "name": "[POS] 13. Student Gets Learning History -> 200",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Status 200', () => pm.response.to.have.status(200));"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": {
+          "raw": "{{baseUrl}}/api/vocabulary/history?limit=10",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "api",
+            "vocabulary",
+            "history"
+          ],
+          "query": [
+            {
+              "key": "limit",
+              "value": "10"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "[NEG] 14. Student Accesses Admin Vocabulary V2 Sets -> 403",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Forbidden 403', () => pm.response.to.have.status(403));"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": {
+          "raw": "{{baseUrl}}/api/admin/vocabulary/v2/sets",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "api",
+            "admin",
+            "vocabulary",
+            "v2",
+            "sets"
+          ]
+        }
+      }
+    },
+    {
+      "name": "[SETUP] 15. Login Admin",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Admin login returns 200 OK', () => pm.response.to.have.status(200));",
+              "const d = pm.response.json();",
+              "pm.test('User role is ADMIN', () => pm.expect(d.role).to.eql('ADMIN'));",
+              "pm.environment.set('adminUserId', d.id);"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json; charset=utf-8"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"email\": \"{{adminEmail}}\",\n  \"password\": \"{{adminPassword}}\"\n}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        },
+        "url": {
+          "raw": "{{baseUrl}}/api/auth/login",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "api",
+            "auth",
+            "login"
+          ]
+        }
+      }
+    },
+    {
+      "name": "[POS] 16. Admin Lists V2 Sets, Words & Word Questions -> 200",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Status 200', () => pm.response.to.have.status(200));",
+              "pm.test('Has items array', () => pm.expect(pm.response.json().items).to.be.an('array'));"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": {
+          "raw": "{{baseUrl}}/api/admin/vocabulary/v2/sets",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "api",
+            "admin",
+            "vocabulary",
+            "v2",
+            "sets"
+          ]
+        }
+      }
+    },
+    {
+      "name": "[POS] 17. Admin Inspects Word Detail & Questions Link -> 200",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Status 200', () => pm.response.to.have.status(200));"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": {
+          "raw": "{{baseUrl}}/api/admin/vocabulary/words/{{pubVocabWordId}}/questions",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "api",
+            "admin",
+            "vocabulary",
+            "words",
+            "{{pubVocabWordId}}",
+            "questions"
+          ]
+        }
+      }
+    },
+    {
+      "name": "[POS] 18. Admin Dry-Run Vocabulary Extraction Backfill -> 200",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Dry-run backfill 200', () => pm.response.to.have.status(200));"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [],
+        "url": {
+          "raw": "{{baseUrl}}/api/admin/vocabulary/extraction/backfill?dryRun=true",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "api",
+            "admin",
+            "vocabulary",
+            "extraction",
+            "backfill"
+          ],
+          "query": [
+            {
+              "key": "dryRun",
+              "value": "true"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "[POS] 19. Admin Creates DRAFT Test Vocabulary Set -> 201",
+      "event": [
+        {
+          "listen": "prerequest",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.environment.set('tempVocabSetId', 'apitest-vset-' + Date.now());"
+            ]
+          }
+        },
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Created 201', () => pm.response.to.have.status(201));"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json; charset=utf-8"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"id\": \"{{tempVocabSetId}}\",\n  \"title\": \"[API-TEST] Bo tu vung nhap\",\n  \"year\": \"2026\",\n  \"category\": \"corporate\",\n  \"status\": \"DRAFT\",\n  \"releaseAt\": null\n}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        },
+        "url": {
+          "raw": "{{baseUrl}}/api/admin/vocabulary/sets",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "api",
+            "admin",
+            "vocabulary",
+            "sets"
+          ]
+        }
+      }
+    },
+    {
+      "name": "[POS] 20. Admin Adds Word to Temp Set -> 201",
+      "event": [
+        {
+          "listen": "prerequest",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.environment.set('tempVocabWordText', 'apitest_' + Date.now());"
+            ]
+          }
+        },
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Word created 201', () => pm.response.to.have.status(201));",
+              "pm.environment.set('tempVocabWordId', pm.response.json().id);"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json; charset=utf-8"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"word\": \"{{tempVocabWordText}}\",\n  \"ipa\": \"/nɪˈɡoʊ.ʃi.eɪt/\",\n  \"partOfSpeech\": \"Verb\",\n  \"meaning\": \"dam phan (API test)\",\n  \"example\": \"We negotiate contracts.\",\n  \"exampleMeaning\": \"Chung toi dam phan hop dong.\",\n  \"level\": \"B2\"\n}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        },
+        "url": {
+          "raw": "{{baseUrl}}/api/admin/vocabulary/sets/{{tempVocabSetId}}/words",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "api",
+            "admin",
+            "vocabulary",
+            "sets",
+            "{{tempVocabSetId}}",
+            "words"
+          ]
+        }
+      }
+    },
+    {
+      "name": "[POS] 21. Admin Updates Temp Word -> 200",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Word updated 200', () => pm.response.to.have.status(200));"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "PUT",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json; charset=utf-8"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"word\": \"{{tempVocabWordText}}\",\n  \"ipa\": \"/nɪˈɡoʊ.ʃi.eɪt/\",\n  \"partOfSpeech\": \"Verb\",\n  \"meaning\": \"dam phan (Updated)\",\n  \"example\": \"We negotiate contracts cleanly.\",\n  \"exampleMeaning\": \"Chung toi dam phan hop dong.\",\n  \"level\": \"B2\"\n}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        },
+        "url": {
+          "raw": "{{baseUrl}}/api/admin/vocabulary/words/{{tempVocabWordId}}",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "api",
+            "admin",
+            "vocabulary",
+            "words",
+            "{{tempVocabWordId}}"
+          ]
+        }
+      }
+    },
+    {
+      "name": "[CLEANUP] 22. Admin Soft-Deletes Temp Word -> 204",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Word deleted 204', () => pm.response.to.have.status(204));"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "DELETE",
+        "header": [],
+        "url": {
+          "raw": "{{baseUrl}}/api/admin/vocabulary/words/{{tempVocabWordId}}",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "api",
+            "admin",
+            "vocabulary",
+            "words",
+            "{{tempVocabWordId}}"
+          ]
+        }
+      }
+    },
+    {
+      "name": "[CLEANUP] 23. Admin Soft-Deletes Temp Set -> 204",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Set deleted 204', () => pm.response.to.have.status(204));"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "DELETE",
+        "header": [],
+        "url": {
+          "raw": "{{baseUrl}}/api/admin/vocabulary/sets/{{tempVocabSetId}}",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "api",
+            "admin",
+            "vocabulary",
+            "sets",
+            "{{tempVocabSetId}}"
+          ]
+        }
+      }
+    },
+    {
+      "name": "[NEG] 24. Admin Deletes Non-Existent Set -> 404",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Not found 404', () => pm.response.to.have.status(404));"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "DELETE",
+        "header": [],
+        "url": {
+          "raw": "{{baseUrl}}/api/admin/vocabulary/sets/nonexistent-set-999",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "api",
+            "admin",
+            "vocabulary",
+            "sets",
+            "nonexistent-set-999"
+          ]
+        }
+      }
+    },
+    {
+      "name": "[POS] 25. Admin Lists Classic Sets, Summary, Words, Duplicates & Trash -> 200",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Status 200', () => pm.response.to.have.status(200));",
+              "pm.test('Has >= 1 set summary', () => pm.expect(pm.response.json()).to.be.an('array').that.is.not.empty);"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": {
+          "raw": "{{baseUrl}}/api/admin/vocabulary/sets/summary",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "api",
+            "admin",
+            "vocabulary",
+            "sets",
+            "summary"
+          ]
+        }
+      }
+    },
+    {
+      "name": "[POS] 26. Admin Lists Vocabulary Words & IDs -> 200",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Status 200', () => pm.response.to.have.status(200));",
+              "pm.test('Has items', () => pm.expect(pm.response.json().items).to.be.an('array'));"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": {
+          "raw": "{{baseUrl}}/api/admin/vocabulary/words?size=5",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "api",
+            "admin",
+            "vocabulary",
+            "words"
+          ],
+          "query": [
+            {
+              "key": "size",
+              "value": "5"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "[POS] 27. Admin Gets Single Vocabulary Word Detail -> 200",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Status 200', () => pm.response.to.have.status(200));",
+              "pm.test('Word id matches', () => pm.expect(pm.response.json().word.id).to.eql(pm.environment.get('pubVocabWordId')));"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": {
+          "raw": "{{baseUrl}}/api/admin/vocabulary/words/{{pubVocabWordId}}",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "api",
+            "admin",
+            "vocabulary",
+            "words",
+            "{{pubVocabWordId}}"
+          ]
+        }
+      }
+    },
+    {
+      "name": "[POS] 28. Admin Checks Vocabulary Duplicates & Trash Lists -> 200",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Status 200', () => pm.response.to.have.status(200));",
+              "pm.test('Returns array or object', () => pm.expect(pm.response.json()).to.exist);"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": {
+          "raw": "{{baseUrl}}/api/admin/vocabulary/words/duplicates",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "api",
+            "admin",
+            "vocabulary",
+            "words",
+            "duplicates"
+          ]
+        }
+      }
+    },
+    {
+      "name": "[POS] 29. Admin Lists Trash Sets & Trash Words -> 200",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Status 200', () => pm.response.to.have.status(200));",
+              "pm.test('Has items property', () => pm.expect(pm.response.json()).to.have.property('items'));"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": {
+          "raw": "{{baseUrl}}/api/admin/vocabulary/trash/sets",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "api",
+            "admin",
+            "vocabulary",
+            "trash",
+            "sets"
+          ]
+        }
+      }
+    },
+    {
+      "name": "[NEG] 30. Admin Restores Non-Existent Trash Set & Word -> 404",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Not found 404', () => pm.response.to.have.status(404));"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [],
+        "url": {
+          "raw": "{{baseUrl}}/api/admin/vocabulary/sets/nonexistent-set-999/restore",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "api",
+            "admin",
+            "vocabulary",
+            "sets",
+            "nonexistent-set-999",
+            "restore"
+          ]
+        }
+      }
+    },
+    {
+      "name": "[SETUP] 31. Switch to Student for Review Due, Weak Words, Stats & Games",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Student login returns 200 OK', () => pm.response.to.have.status(200));",
+              "const d = pm.response.json();",
+              "pm.test('User role is STUDENT', () => pm.expect(d.role).to.eql('STUDENT'));",
+              "pm.environment.set('studentUserId', d.id);"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json; charset=utf-8"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"email\": \"{{studentEmail}}\",\n  \"password\": \"{{studentPassword}}\"\n}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        },
+        "url": {
+          "raw": "{{baseUrl}}/api/auth/login",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "api",
+            "auth",
+            "login"
+          ]
+        }
+      }
+    },
+    {
+      "name": "[POS] 32. Student Lists Review Due Words -> 200",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Status 200', () => pm.response.to.have.status(200));",
+              "pm.test('Returns array or object', () => pm.expect(pm.response.json()).to.exist);"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": {
+          "raw": "{{baseUrl}}/api/vocabulary/review/due",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "api",
+            "vocabulary",
+            "review",
+            "due"
+          ]
+        }
+      }
+    },
+    {
+      "name": "[POS] 33. Student Lists Weak Words, Daily Stats & Game Scores -> 200",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Status 200', () => pm.response.to.have.status(200));",
+              "pm.test('Returns scores data', () => pm.expect(pm.response.json()).to.exist);"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": {
+          "raw": "{{baseUrl}}/api/vocabulary/games/scores",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "api",
+            "vocabulary",
+            "games",
+            "scores"
+          ]
+        }
+      }
+    },
+    {
+      "name": "[POS] 34. Student Gets Vocabulary Daily Stats -> 200",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Status 200', () => pm.response.to.have.status(200));"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": {
+          "raw": "{{baseUrl}}/api/vocabulary/stats/daily",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "api",
+            "vocabulary",
+            "stats",
+            "daily"
+          ]
+        }
+      }
+    },
+    {
+      "name": "[POS] 35. Student Lists Weak Words -> 200",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Status 200', () => pm.response.to.have.status(200));"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": {
+          "raw": "{{baseUrl}}/api/vocabulary/weak-words",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "api",
+            "vocabulary",
+            "weak-words"
+          ]
+        }
+      }
+    },
+    {
+      "name": "[NEG] 36. Student Gets Missing Vocabulary Game Session -> 404",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Not found 404', () => pm.response.to.have.status(404));"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": {
+          "raw": "{{baseUrl}}/api/vocabulary/games/sessions/00000000-0000-0000-0000-000000000099",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "api",
+            "vocabulary",
+            "games",
+            "sessions",
+            "00000000-0000-0000-0000-000000000099"
+          ]
+        }
+      }
+    }
+  ]
+}

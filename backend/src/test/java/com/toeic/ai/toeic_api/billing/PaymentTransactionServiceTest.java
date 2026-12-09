@@ -12,6 +12,8 @@ import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 import java.time.Instant;
+import java.sql.ResultSet;
+import java.sql.Timestamp;
 import java.util.List;
 import java.util.UUID;
 
@@ -26,6 +28,69 @@ import org.springframework.web.server.ResponseStatusException;
 import com.toeic.ai.toeic_api.notification.NotificationService;
 
 class PaymentTransactionServiceTest {
+    @Test
+    void mapsAdminAndStudentTransactionRowsIncludingNullablePaymentTimes() throws Exception {
+        JdbcTemplate jdbc = mock(JdbcTemplate.class);
+        UUID transactionId = UUID.randomUUID();
+        UUID userId = UUID.randomUUID();
+        UUID planId = UUID.randomUUID();
+        Timestamp createdAt = Timestamp.from(Instant.parse("2026-10-18T20:00:00Z"));
+        Timestamp paidAt = Timestamp.from(Instant.parse("2026-10-18T20:05:00Z"));
+        ResultSet adminRow = mock(ResultSet.class);
+        when(adminRow.getObject("id", UUID.class)).thenReturn(transactionId);
+        when(adminRow.getObject("user_id", UUID.class)).thenReturn(userId);
+        when(adminRow.getObject("plan_id", UUID.class)).thenReturn(planId);
+        when(adminRow.getString("transaction_code")).thenReturn("TX-ADMIN");
+        when(adminRow.getString("order_code")).thenReturn("ORDER-ADMIN");
+        when(adminRow.getString("user_name")).thenReturn("Student");
+        when(adminRow.getString("user_email")).thenReturn("student@test.local");
+        when(adminRow.getString("plan_name")).thenReturn("PRO");
+        when(adminRow.getLong("amount")).thenReturn(75000L);
+        when(adminRow.getString("payment_method")).thenReturn("BANK_TRANSFER");
+        when(adminRow.getString("status")).thenReturn("PENDING");
+        when(adminRow.getTimestamp("paid_at")).thenReturn(null);
+        when(adminRow.getString("note")).thenReturn(null);
+        when(adminRow.getTimestamp("created_at")).thenReturn(createdAt);
+        when(adminRow.getString("payment_content")).thenReturn("QR-ADMIN");
+
+        ResultSet studentRow = mock(ResultSet.class);
+        when(studentRow.getObject("id", UUID.class)).thenReturn(transactionId);
+        when(studentRow.getObject("plan_id", UUID.class)).thenReturn(planId);
+        when(studentRow.getString("transaction_code")).thenReturn("TX-STUDENT");
+        when(studentRow.getString("order_code")).thenReturn("ORDER-STUDENT");
+        when(studentRow.getString("plan_name")).thenReturn("PRO");
+        when(studentRow.getLong("amount")).thenReturn(75000L);
+        when(studentRow.getString("payment_method")).thenReturn("BANK_TRANSFER");
+        when(studentRow.getString("status")).thenReturn("SUCCESS");
+        when(studentRow.getTimestamp("paid_at")).thenReturn(paidAt);
+        when(studentRow.getTimestamp("created_at")).thenReturn(createdAt);
+        when(studentRow.getString("payment_content")).thenReturn("QR-STUDENT");
+
+        when(jdbc.query(anyString(), ArgumentMatchers.<RowMapper<PaymentTransaction>>any())).thenAnswer(invocation -> {
+            RowMapper<PaymentTransaction> mapper = invocation.getArgument(1);
+            return List.of(mapper.mapRow(adminRow, 0));
+        });
+        when(jdbc.query(anyString(), ArgumentMatchers.<RowMapper<StudentPaymentTransaction>>any(), eq(userId)))
+                .thenAnswer(invocation -> {
+                    RowMapper<StudentPaymentTransaction> mapper = invocation.getArgument(1);
+                    return List.of(mapper.mapRow(studentRow, 0));
+                });
+        PaymentTransactionService service = new PaymentTransactionService(
+                jdbc, mock(SubscriptionService.class), mock(VietQrPaymentService.class));
+
+        PaymentTransaction adminResult = service.listTransactions().getFirst();
+        StudentPaymentTransaction studentResult = service.listTransactionsForUser(userId).getFirst();
+
+        assertThat(adminResult.id()).isEqualTo(transactionId);
+        assertThat(adminResult.userId()).isEqualTo(userId.toString());
+        assertThat(adminResult.paidAt()).isNull();
+        assertThat(adminResult.paymentContent()).isEqualTo("QR-ADMIN");
+        assertThat(studentResult.id()).isEqualTo(transactionId);
+        assertThat(studentResult.planId()).isEqualTo(planId);
+        assertThat(studentResult.paidAt()).isEqualTo(paidAt.toInstant());
+        assertThat(studentResult.paymentContent()).isEqualTo("QR-STUDENT");
+    }
+
     @Test
     void confirmingAPendingTransactionActivatesItsPaidPlan() {
         JdbcTemplate jdbc = mock(JdbcTemplate.class);

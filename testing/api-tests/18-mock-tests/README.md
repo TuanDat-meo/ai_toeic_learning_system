@@ -1,0 +1,30 @@
+# 18. Mock Tests (Student & Admin Compose Wizard + Collections)
+
+Kiem tra De thi thu TOEIC phia Student (published tests, questions, collections, scoring-config) & Admin (Compose Draft, Validate, Blocked Publish 400, Auto-Suggest, Hard Delete).
+
+## Danh sách Request & Test Case
+
+1. **[SETUP] 00. Clear Session (Logout) for Anonymous Tests** (`POST {{baseUrl}}/api/auth/logout`)
+2. **[NEG] 01. Anonymous GET /api/admin/mock-tests -> 401** (`GET {{baseUrl}}/api/admin/mock-tests`)
+3. **[POS] 02. Public Scoring Config & Published Tests -> 200** (`GET {{baseUrl}}/api/mock-tests/scoring-config`)
+4. **[SETUP] 03. Login Demo Student** (`POST {{baseUrl}}/api/auth/login`)
+5. **[POS] 04. Student Lists Published Mock Tests -> 200** (`GET {{baseUrl}}/api/mock-tests`)
+6. **[POS] 05. Student Gets Questions of Published Mock Test -> 200** (`GET {{baseUrl}}/api/mock-tests/{{pubMockTestId}}/questions?mode=PRACTICE`)
+7. **[NEG] 06. Student Accesses Admin Compose Candidates -> 403** (`GET {{baseUrl}}/api/admin/mock-tests/compose/candidates`)
+8. **[SETUP] 07. Login Admin** (`POST {{baseUrl}}/api/auth/login`)
+9. **[POS] 08. Admin Lists All Mock Tests, Collections & Submissions -> 200** (`GET {{baseUrl}}/api/admin/mock-tests`)
+10. **[NEG] 09. Admin Deletes Non-Empty Collection (vol1) -> 409/400** (`DELETE {{baseUrl}}/api/admin/mock-tests/collections/vol1`)
+11. **[POS] 10. Admin Auto-Suggest Questions from Bank -> 200** (`POST {{baseUrl}}/api/admin/mock-tests/compose/auto-suggest`)
+12. **[POS] 11. Admin Creates Composed Draft Test -> 201** (`POST {{baseUrl}}/api/admin/mock-tests/compose/draft`)
+13. **[POS] 12. Admin Validates Empty Draft Test (canPublish=false) -> 200** (`POST {{baseUrl}}/api/admin/mock-tests/compose/{{tempMockTestId}}/validate`)
+14. **[POS] 13. Admin Reads & Updates Composed Draft Test -> 200** (`GET {{baseUrl}}/api/admin/mock-tests/compose/{{tempMockTestId}}`)
+15. **[POS] 14. Admin Clones Temp Draft Test -> 201** (`POST {{baseUrl}}/api/admin/mock-tests/compose/{{tempMockTestId}}/clone`)
+16. **[CLEANUP] 15. Admin Hard-Deletes Cloned Temp Mock Test -> 204** (`DELETE {{baseUrl}}/api/admin/mock-tests/{{tempClonedMockTestId}}`)
+17. **[NEG] 16. Admin Publishes Incomplete Draft Test -> 400** (`POST {{baseUrl}}/api/admin/mock-tests/compose/{{tempMockTestId}}/publish`)
+18. **[CLEANUP] 17. Admin Hard-Deletes Temp Mock Test -> 204** (`DELETE {{baseUrl}}/api/admin/mock-tests/{{tempMockTestId}}`)
+19. **[NEG] 18. Admin Deletes Non-Existent Mock Test -> 404** (`DELETE {{baseUrl}}/api/admin/mock-tests/99999999`)
+20. **[POS] 19. Admin Lists Collections & Submissions -> 200** (`GET {{baseUrl}}/api/admin/mock-tests/collections`)
+21. **[POS] 20. Admin Lists Student Submissions -> 200** (`GET {{baseUrl}}/api/admin/mock-tests/submissions`)
+22. **[NEG] 21. Admin Deletes Non-Existent Submission -> 404** (`DELETE {{baseUrl}}/api/admin/mock-tests/submissions/00000000-0000-0000-0000-000000000099`)
+23. **[POS] 22. Admin Creates Temp Mock Test Collection -> 201** (`POST {{baseUrl}}/api/admin/mock-tests/collections`)
+24. **[CLEANUP] 23. Admin Deletes Temp Mock Test Collection -> 204** (`DELETE {{baseUrl}}/api/admin/mock-tests/collections/{{tempMockColId}}`)

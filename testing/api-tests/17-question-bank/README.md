@@ -1,0 +1,31 @@
+# 17. Question Bank V1/V2 (CRUD, Approval, Conflicts & Sync)
+
+Kiem tra Ngan hang cau hoi (summary, v2 questions, detail, links, duplicates, conflicts, sync-status, hash-backfill dryRun, CRUD & approve/unapprove/soft-delete).
+
+## Danh sách Request & Test Case
+
+1. **[SETUP] 00. Clear Session (Logout) for Anonymous Tests** (`POST {{baseUrl}}/api/auth/logout`)
+2. **[NEG] 01. Anonymous GET /api/admin/question-bank/v2/summary -> 401** (`GET {{baseUrl}}/api/admin/question-bank/v2/summary`)
+3. **[SETUP] 02. Login Demo Student** (`POST {{baseUrl}}/api/auth/login`)
+4. **[NEG] 03. Student Reads Question Bank V2 -> 403** (`GET {{baseUrl}}/api/admin/question-bank/v2/questions`)
+5. **[SETUP] 04. Login Admin** (`POST {{baseUrl}}/api/auth/login`)
+6. **[POS] 05. Admin Gets Question Bank V2 Summary & Sync Status -> 200** (`GET {{baseUrl}}/api/admin/question-bank/v2/sync-status`)
+7. **[POS] 06. Admin Lists V2 Questions, Stimuli & Conflicts -> 200** (`GET {{baseUrl}}/api/admin/question-bank/v2/questions?size=5`)
+8. **[POS] 07. Admin Gets Question Detail & Links -> 200** (`GET {{baseUrl}}/api/admin/question-bank/v2/questions/{{sampleQbQuestionId}}/detail`)
+9. **[POS] 08. Admin Runs Hash-Backfill & Media Audit (dryRun=true) -> 200** (`POST {{baseUrl}}/api/admin/question-bank/v2/questions/hash-backfill?dryRun=true`)
+10. **[NEG] 09. Admin Creates Question Missing Required Fields -> 400** (`POST {{baseUrl}}/api/admin/question-bank/questions`)
+11. **[POS] 10. Admin Creates Temp Question -> 201** (`POST {{baseUrl}}/api/admin/question-bank/questions`)
+12. **[POS] 11. Admin Approves & Unapproves Temp Question -> 200** (`POST {{baseUrl}}/api/admin/question-bank/questions/{{tempQbId}}/approve`)
+13. **[POS] 12. Admin Unapproves Temp Question -> 200** (`POST {{baseUrl}}/api/admin/question-bank/questions/{{tempQbId}}/unapprove`)
+14. **[CLEANUP] 13. Admin Soft-Deletes Temp Question -> 204** (`DELETE {{baseUrl}}/api/admin/question-bank/questions/{{tempQbId}}`)
+15. **[NEG] 14. Admin Approves Non-Existent Question -> 404** (`POST {{baseUrl}}/api/admin/question-bank/questions/999999999/approve`)
+16. **[POS] 15. Admin Lists Question Bank V1 Questions & V2 IDs/Summary -> 200** (`GET {{baseUrl}}/api/admin/question-bank/v2/summary`)
+17. **[POS] 16. Admin Lists V2 Question IDs & Links -> 200** (`GET {{baseUrl}}/api/admin/question-bank/v2/questions/ids`)
+18. **[POS] 17. Admin Gets V2 Question Links & Stimuli -> 200** (`GET {{baseUrl}}/api/admin/question-bank/v2/questions/{{sampleQbQuestionId}}/links`)
+19. **[POS] 18. Admin Lists Stimuli, Aggregation Sources & Import Batches -> 200** (`GET {{baseUrl}}/api/admin/question-bank/v2/stimuli?size=5`)
+20. **[POS] 19. Admin Lists Aggregation Sources & Import Batches -> 200** (`GET {{baseUrl}}/api/admin/question-bank/v2/aggregation/sources`)
+21. **[POS] 20. Admin Lists Duplicates, Conflicts & Clusters -> 200** (`GET {{baseUrl}}/api/admin/question-bank/v2/conflicts`)
+22. **[POS] 21. Admin Lists Conflict Clusters & Duplicates -> 200** (`GET {{baseUrl}}/api/admin/question-bank/v2/conflicts/clusters`)
+23. **[POS] 22. Admin Lists QB Trash & Runs Media Audit (dryRun=true) -> 200** (`GET {{baseUrl}}/api/admin/question-bank/v2/trash`)
+24. **[POS] 23. Admin Runs Media Audit Dry-Run & Legacy Group Backfill Preview -> 200** (`POST {{baseUrl}}/api/admin/question-bank/v2/media/audit?dryRun=true&origin=GRAMMAR`)
+25. **[POS] 24. Admin Gets Legacy Group Backfill Preview -> 200** (`GET {{baseUrl}}/api/admin/question-bank/questions/groups/backfill-preview`)

@@ -1,0 +1,2759 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Báo Cáo Selenium Automation Test — TOEIC AI Learning System</title>
+  <style>
+    :root {
+      --bg: #f4f7fb;
+      --card: #ffffff;
+      --ink: #0f172a;
+      --muted: #64748b;
+      --line: #e2e8f0;
+      --primary: #1d4ed8;
+      --primary-soft: #eff6ff;
+      --ok: #059669;
+      --ok-soft: #ecfdf5;
+      --fail: #dc2626;
+      --fail-soft: #fef2f2;
+      --warn: #d97706;
+      --warn-soft: #fffbeb;
+      --sec: #7c3aed;
+      --sec-soft: #f5f3ff;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: "Segoe UI", system-ui, -apple-system, Roboto, sans-serif;
+      background: var(--bg);
+      color: var(--ink);
+      line-height: 1.5;
+    }
+    .container {
+      max-width: 1320px;
+      margin: 0 auto;
+      padding: 28px 20px 64px;
+    }
+    .hero {
+      background: linear-gradient(135deg, #0f172a 0%, #1e3a8a 60%, #1d4ed8 100%);
+      color: #fff;
+      border-radius: 20px;
+      padding: 28px 32px;
+      box-shadow: 0 18px 40px rgba(15, 23, 42, 0.14);
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      gap: 20px;
+      align-items: center;
+    }
+    .hero-eyebrow {
+      display: inline-block;
+      font-size: 11px;
+      font-weight: 700;
+      letter-spacing: 0.12em;
+      text-transform: uppercase;
+      background: rgba(255,255,255,0.14);
+      border: 1px solid rgba(255,255,255,0.22);
+      padding: 4px 10px;
+      border-radius: 999px;
+      margin-bottom: 10px;
+    }
+    .hero h1 {
+      margin: 0;
+      font-size: 26px;
+      font-weight: 800;
+      letter-spacing: -0.02em;
+    }
+    .hero p {
+      margin: 6px 0 0;
+      color: rgba(255,255,255,0.82);
+      font-size: 14px;
+    }
+    .hero-actions {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 10px;
+    }
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      padding: 10px 16px;
+      border-radius: 10px;
+      font-size: 13px;
+      font-weight: 600;
+      text-decoration: none;
+      cursor: pointer;
+      border: 1px solid transparent;
+      transition: all 0.15s;
+    }
+    .btn-light {
+      background: #fff;
+      color: #0f172a;
+    }
+    .btn-light:hover { background: #e2e8f0; }
+    .btn-ghost {
+      background: rgba(255,255,255,0.12);
+      color: #fff;
+      border-color: rgba(255,255,255,0.25);
+    }
+    .btn-ghost:hover { background: rgba(255,255,255,0.22); }
+    .env-bar {
+      margin-top: 16px;
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+    }
+    .env-pill {
+      background: var(--card);
+      border: 1px solid var(--line);
+      border-radius: 999px;
+      padding: 6px 12px;
+      font-size: 12px;
+      color: var(--muted);
+      box-shadow: 0 1px 2px rgba(15,23,42,0.03);
+    }
+    .env-pill strong { color: var(--ink); }
+
+    .kpi-grid {
+      margin-top: 20px;
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+      gap: 16px;
+    }
+    .kpi-card {
+      background: var(--card);
+      border: 1px solid var(--line);
+      border-radius: 16px;
+      padding: 18px 20px;
+      box-shadow: 0 4px 14px rgba(15,23,42,0.03);
+    }
+    .kpi-label {
+      font-size: 12px;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+      color: var(--muted);
+    }
+    .kpi-val {
+      margin-top: 8px;
+      font-size: 32px;
+      font-weight: 800;
+      letter-spacing: -0.02em;
+    }
+    .kpi-sub {
+      margin-top: 4px;
+      font-size: 12.5px;
+      color: var(--muted);
+    }
+    .text-ok { color: var(--ok); }
+    .text-fail { color: var(--fail); }
+    .text-primary { color: var(--primary); }
+
+    .charts-grid {
+      margin-top: 20px;
+      display: grid;
+      grid-template-columns: 340px 1fr;
+      gap: 16px;
+    }
+    @media (max-width: 920px) {
+      .charts-grid { grid-template-columns: 1fr; }
+    }
+    .panel {
+      background: var(--card);
+      border: 1px solid var(--line);
+      border-radius: 16px;
+      padding: 20px 22px;
+      box-shadow: 0 4px 14px rgba(15,23,42,0.03);
+    }
+    .panel h2 {
+      margin: 0 0 14px;
+      font-size: 16px;
+      font-weight: 700;
+    }
+    .donut-wrap {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 14px;
+    }
+    .donut-legend {
+      width: 100%;
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 8px;
+      font-size: 12.5px;
+    }
+    .legend-item {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 6px 10px;
+      border-radius: 8px;
+      background: #f8fafc;
+      border: 1px solid var(--line);
+    }
+    .dot {
+      display: inline-block;
+      width: 9px;
+      height: 9px;
+      border-radius: 50%;
+      margin-right: 6px;
+    }
+
+    .bars-list {
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+    .bar-row {
+      display: block;
+      text-decoration: none;
+      color: inherit;
+      padding: 6px 8px;
+      border-radius: 10px;
+      transition: background 0.15s;
+    }
+    .bar-row:hover { background: #f8fafc; }
+    .bar-meta {
+      display: flex;
+      justify-content: space-between;
+      gap: 12px;
+      font-size: 13px;
+      margin-bottom: 5px;
+    }
+    .bar-title { font-weight: 600; color: var(--ink); }
+    .bar-count { font-size: 12px; color: var(--muted); white-space: nowrap; }
+    .bar-track {
+      height: 8px;
+      border-radius: 999px;
+      background: #e2e8f0;
+      overflow: hidden;
+    }
+    .bar-fill {
+      height: 100%;
+      background: linear-gradient(90deg, #10b981, #059669);
+      border-radius: 999px;
+    }
+    .bar-fill-fail {
+      background: linear-gradient(90deg, #f59e0b, #dc2626);
+    }
+
+    .scope-grid {
+      margin-top: 20px;
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 16px;
+    }
+    @media (max-width: 820px) {
+      .scope-grid { grid-template-columns: 1fr; }
+    }
+    .scope-box {
+      background: var(--card);
+      border: 1px solid var(--line);
+      border-radius: 16px;
+      padding: 18px 20px;
+    }
+    .scope-box h3 {
+      margin: 0 0 8px;
+      font-size: 14.5px;
+      font-weight: 700;
+    }
+    .scope-box ul {
+      margin: 0;
+      padding-left: 18px;
+      font-size: 13px;
+      color: #334155;
+    }
+    .scope-box li + li { margin-top: 4px; }
+
+    .toolbar {
+      margin-top: 24px;
+      background: var(--card);
+      border: 1px solid var(--line);
+      border-radius: 14px;
+      padding: 14px 16px;
+      display: flex;
+      flex-wrap: wrap;
+      gap: 12px;
+      align-items: center;
+      justify-content: space-between;
+      position: sticky;
+      top: 10px;
+      z-index: 20;
+      box-shadow: 0 8px 24px rgba(15,23,42,0.06);
+    }
+    .search-input {
+      flex: 1 1 280px;
+      height: 38px;
+      border-radius: 10px;
+      border: 1px solid #cbd5e1;
+      padding: 0 14px;
+      font-size: 13.5px;
+      outline: none;
+    }
+    .search-input:focus {
+      border-color: var(--primary);
+      box-shadow: 0 0 0 3px rgba(29,78,216,0.12);
+    }
+    .filter-group {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+    }
+    .chip {
+      border: 1px solid #cbd5e1;
+      background: #fff;
+      color: #475569;
+      padding: 6px 12px;
+      border-radius: 999px;
+      font-size: 12.5px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    .chip.active {
+      background: var(--primary);
+      color: #fff;
+      border-color: var(--primary);
+    }
+
+    .modules-stack {
+      margin-top: 18px;
+      display: flex;
+      flex-direction: column;
+      gap: 16px;
+    }
+    .module-card {
+      background: var(--card);
+      border: 1px solid var(--line);
+      border-radius: 16px;
+      overflow: hidden;
+      box-shadow: 0 4px 14px rgba(15,23,42,0.03);
+    }
+    .module-head {
+      padding: 16px 20px;
+      background: #f8fafc;
+      border-bottom: 1px solid var(--line);
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      gap: 12px;
+      align-items: center;
+      cursor: pointer;
+    }
+    .module-head h3 {
+      margin: 0;
+      font-size: 15.5px;
+      font-weight: 700;
+      color: var(--ink);
+    }
+    .module-head p {
+      margin: 3px 0 0;
+      font-size: 12.5px;
+      color: var(--muted);
+    }
+    .module-stats {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+    .mod-time {
+      font-size: 12px;
+      color: var(--muted);
+      font-family: ui-monospace, Consolas, monospace;
+    }
+    .mod-badge {
+      padding: 4px 10px;
+      border-radius: 999px;
+      font-size: 12px;
+      font-weight: 700;
+    }
+    .mod-badge-ok { background: var(--ok-soft); color: var(--ok); border: 1px solid #a7f3d0; }
+    .mod-badge-fail { background: var(--fail-soft); color: var(--fail); border: 1px solid #fecaca; }
+    .module-card.collapsed .table-wrap { display: none; }
+    .module-card.collapsed .module-head { border-bottom: 0; }
+
+    .table-wrap { overflow-x: auto; }
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      text-align: left;
+      font-size: 13.5px;
+    }
+    th {
+      background: #fff;
+      color: var(--muted);
+      font-size: 11.5px;
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+      padding: 11px 16px;
+      border-bottom: 1px solid var(--line);
+    }
+    td {
+      padding: 12px 16px;
+      border-bottom: 1px solid #f1f5f9;
+      vertical-align: top;
+    }
+    tr:last-child td { border-bottom: 0; }
+    .col-idx { color: var(--muted); font-weight: 600; font-family: ui-monospace, Consolas, monospace; }
+    .tc-desc { font-weight: 600; color: var(--ink); }
+    .tc-fn { margin-top: 4px; font-size: 12px; color: var(--muted); word-break: break-all; }
+    .tc-fn code { background: #f1f5f9; padding: 2px 6px; border-radius: 5px; }
+    .col-dur { font-family: ui-monospace, Consolas, monospace; color: #334155; white-space: nowrap; }
+    .badge {
+      display: inline-block;
+      padding: 3px 9px;
+      border-radius: 999px;
+      font-size: 11.5px;
+      font-weight: 600;
+      white-space: nowrap;
+    }
+    .badge-positive { background: var(--primary-soft); color: var(--primary); }
+    .badge-negative { background: var(--warn-soft); color: var(--warn); }
+    .badge-security { background: var(--sec-soft); color: var(--sec); }
+    .status-pill {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      padding: 4px 10px;
+      border-radius: 999px;
+      font-size: 11.5px;
+      font-weight: 700;
+    }
+    .st-pass { background: var(--ok-soft); color: var(--ok); border: 1px solid #a7f3d0; }
+    .st-fail { background: var(--fail-soft); color: var(--fail); border: 1px solid #fecaca; }
+    .st-skip { background: var(--warn-soft); color: var(--warn); border: 1px solid #fde68a; }
+    .err-log { margin-top: 8px; }
+    .err-log summary { cursor: pointer; color: var(--fail); font-size: 12px; font-weight: 600; }
+    .err-log pre {
+      margin: 6px 0 0;
+      padding: 10px;
+      background: #0f172a;
+      color: #f8fafc;
+      border-radius: 8px;
+      font-size: 11.5px;
+      overflow-x: auto;
+    }
+    .hidden-row { display: none !important; }
+    @media print {
+      body { background: #fff; }
+      .toolbar, .hero-actions { display: none !important; }
+      .module-card { break-inside: avoid; box-shadow: none; }
+    }
+  </style>
+</head>
+<body>
+  <main class="container">
+    <header class="hero">
+      <div>
+        <span class="hero-eyebrow">Selenium WebDriver + Pytest · E2E Automation Report</span>
+        <h1>Báo Cáo Kiểm Thử Tự Động UI / E2E — TOEIC AI</h1>
+        <p>Tổng hợp chi tiết theo 10 phân hệ chức năng có dữ liệu thực tế (tự động sinh trực tiếp từ kết quả chạy thật).</p>
+      </div>
+      <div class="hero-actions">
+        <a href="selenium-report.html" class="btn btn-ghost">Xem Log Gốc (pytest-html)</a>
+        <button type="button" onclick="window.print()" class="btn btn-light">In / Xuất PDF</button>
+      </div>
+    </header>
+
+    <section class="env-bar" aria-label="Thông số môi trường chạy test">
+      <span class="env-pill"><strong>Deploy Frontend:</strong> https://toeic-learning-vn-2026.duckdns.org</span>
+      <span class="env-pill"><strong>API Server:</strong> https://toeic-learning-vn-2026.duckdns.org</span>
+      <span class="env-pill"><strong>Thời điểm tạo:</strong> 09-Dec-2026 at 19:33:45</span>
+      <span class="env-pill"><strong>Công nghệ:</strong> Python 3.14.7 · Pytest 9.1.1 · Selenium Chrome</span>
+      <span class="env-pill"><strong>Hệ điều hành:</strong> Windows-11-10.0.26300-SP0</span>
+    </section>
+
+    <section class="kpi-grid" aria-label="Chỉ số tổng quan">
+      <article class="kpi-card">
+        <div class="kpi-label">Tổng số kịch bản</div>
+        <div class="kpi-val text-primary">111</div>
+        <div class="kpi-sub">Tích cực: 53 · Tiêu cực: 31 · Bảo mật: 27</div>
+      </article>
+      <article class="kpi-card">
+        <div class="kpi-label">Đạt yêu cầu (Passed)</div>
+        <div class="kpi-val text-ok">111</div>
+        <div class="kpi-sub">Tỷ lệ thành công: <strong>100.0%</strong></div>
+      </article>
+      <article class="kpi-card">
+        <div class="kpi-label">Thất bại / Lỗi</div>
+        <div class="kpi-val text-ok">0</div>
+        <div class="kpi-sub">Bỏ qua (Skipped): 0</div>
+      </article>
+      <article class="kpi-card">
+        <div class="kpi-label">Tổng thời gian chạy</div>
+        <div class="kpi-val">06m 18s</div>
+        <div class="kpi-sub">Trung bình 3.4s / kịch bản</div>
+      </article>
+    </section>
+
+    <section class="charts-grid">
+      <article class="panel">
+        <h2>Tỷ lệ kết quả kiểm thử</h2>
+        <div class="donut-wrap">
+          <svg width="150" height="150" viewBox="0 0 140 140" role="img" aria-label="Biểu đồ tỷ lệ Pass/Fail">
+            <g transform="rotate(-90 70 70)">
+              <circle cx="70" cy="70" r="54" fill="none" stroke="#e2e8f0" stroke-width="18"></circle>
+              <circle cx="70" cy="70" r="54" fill="none" stroke="#059669" stroke-width="18"
+                stroke-dasharray="339.29 339.29" stroke-dashoffset="0"></circle>
+              <circle cx="70" cy="70" r="54" fill="none" stroke="#dc2626" stroke-width="18"
+                stroke-dasharray="0.00 339.29" stroke-dashoffset="-339.29"></circle>
+              <circle cx="70" cy="70" r="54" fill="none" stroke="#d97706" stroke-width="18"
+                stroke-dasharray="0.00 339.29" stroke-dashoffset="-339.29"></circle>
+            </g>
+            <text x="70" y="67" text-anchor="middle" font-size="22" font-weight="800" fill="#0f172a">100%</text>
+            <text x="70" y="86" text-anchor="middle" font-size="11" font-weight="600" fill="#64748b">PASSED</text>
+          </svg>
+          <div class="donut-legend">
+            <div class="legend-item"><span><i class="dot" style="background:#059669"></i>Passed</span><strong>111</strong></div>
+            <div class="legend-item"><span><i class="dot" style="background:#dc2626"></i>Failed</span><strong>0</strong></div>
+            <div class="legend-item"><span><i class="dot" style="background:#1d4ed8"></i>Positive</span><strong>53</strong></div>
+            <div class="legend-item"><span><i class="dot" style="background:#d97706"></i>Negative</span><strong>31</strong></div>
+          </div>
+        </div>
+      </article>
+
+      <article class="panel">
+        <h2>Tiến độ &amp; Tỷ lệ đạt theo từng phân hệ</h2>
+        <div class="bars-list">
+          
+        <a href="#mod-01_auth_security" class="bar-row">
+          <div class="bar-meta">
+            <span class="bar-title">01. Xác thực &amp; Bảo mật phân quyền (Auth &amp; RBAC)</span>
+            <span class="bar-count">37/37 đạt · 01m 01s</span>
+          </div>
+          <div class="bar-track">
+            <div class="bar-fill " style="width:100%"></div>
+          </div>
+        </a>
+        
+        <a href="#mod-02_landing_page" class="bar-row">
+          <div class="bar-meta">
+            <span class="bar-title">02. Trang chủ giới thiệu (Landing &amp; Marketing)</span>
+            <span class="bar-count">4/4 đạt · 00m 04s</span>
+          </div>
+          <div class="bar-track">
+            <div class="bar-fill " style="width:100%"></div>
+          </div>
+        </a>
+        
+        <a href="#mod-03_student_onboarding_study_plan" class="bar-row">
+          <div class="bar-meta">
+            <span class="bar-title">03. Khảo sát mục tiêu, Dashboard &amp; Lộ trình học</span>
+            <span class="bar-count">6/6 đạt · 00m 31s</span>
+          </div>
+          <div class="bar-track">
+            <div class="bar-fill " style="width:100%"></div>
+          </div>
+        </a>
+        
+        <a href="#mod-04_student_billing" class="bar-row">
+          <div class="bar-meta">
+            <span class="bar-title">04. Gói học &amp; Thanh toán học viên (Student Billing)</span>
+            <span class="bar-count">1/1 đạt · 00m 06s</span>
+          </div>
+          <div class="bar-track">
+            <div class="bar-fill " style="width:100%"></div>
+          </div>
+        </a>
+        
+        <a href="#mod-05_ai_chat_and_support" class="bar-row">
+          <div class="bar-meta">
+            <span class="bar-title">05. Trợ lý Chat AI &amp; Hỗ trợ 1-1</span>
+            <span class="bar-count">4/4 đạt · 00m 13s</span>
+          </div>
+          <div class="bar-track">
+            <div class="bar-fill " style="width:100%"></div>
+          </div>
+        </a>
+        
+        <a href="#mod-06_admin_overview_and_header" class="bar-row">
+          <div class="bar-meta">
+            <span class="bar-title">06. Tổng quan Admin, Chuông thông báo &amp; Hồ sơ</span>
+            <span class="bar-count">4/4 đạt · 00m 08s</span>
+          </div>
+          <div class="bar-track">
+            <div class="bar-fill " style="width:100%"></div>
+          </div>
+        </a>
+        
+        <a href="#mod-07_admin_users" class="bar-row">
+          <div class="bar-meta">
+            <span class="bar-title">07. Quản lý tài khoản &amp; Phân quyền (Admin Users)</span>
+            <span class="bar-count">2/2 đạt · 00m 15s</span>
+          </div>
+          <div class="bar-track">
+            <div class="bar-fill " style="width:100%"></div>
+          </div>
+        </a>
+        
+        <a href="#mod-08_admin_billing" class="bar-row">
+          <div class="bar-meta">
+            <span class="bar-title">08. Quản lý Gói học &amp; Giao dịch (Admin Billing)</span>
+            <span class="bar-count">2/2 đạt · 00m 18s</span>
+          </div>
+          <div class="bar-track">
+            <div class="bar-fill " style="width:100%"></div>
+          </div>
+        </a>
+        
+        <a href="#mod-09_admin_data_import" class="bar-row">
+          <div class="bar-meta">
+            <span class="bar-title">09. Quản lý Nhập dữ liệu hệ thống (Data Import)</span>
+            <span class="bar-count">1/1 đạt · 00m 07s</span>
+          </div>
+          <div class="bar-track">
+            <div class="bar-fill " style="width:100%"></div>
+          </div>
+        </a>
+        
+        <a href="#mod-10_admin_settings" class="bar-row">
+          <div class="bar-meta">
+            <span class="bar-title">10. Cài đặt hệ thống (System Settings)</span>
+            <span class="bar-count">1/1 đạt · 00m 08s</span>
+          </div>
+          <div class="bar-track">
+            <div class="bar-fill " style="width:100%"></div>
+          </div>
+        </a>
+        
+        <a href="#mod-11_vocabulary" class="bar-row">
+          <div class="bar-meta">
+            <span class="bar-title">11. Kho Từ vựng TOEIC (Vocabulary Student &amp; Admin)</span>
+            <span class="bar-count">8/8 đạt · 00m 34s</span>
+          </div>
+          <div class="bar-track">
+            <div class="bar-fill " style="width:100%"></div>
+          </div>
+        </a>
+        
+        <a href="#mod-12_grammar" class="bar-row">
+          <div class="bar-meta">
+            <span class="bar-title">12. Chuyên đề Ngữ pháp (Grammar Student &amp; Admin)</span>
+            <span class="bar-count">8/8 đạt · 00m 14s</span>
+          </div>
+          <div class="bar-track">
+            <div class="bar-fill " style="width:100%"></div>
+          </div>
+        </a>
+        
+        <a href="#mod-13_reading" class="bar-row">
+          <div class="bar-meta">
+            <span class="bar-title">13. Luyện đọc Reading (Practice &amp; Test Mode)</span>
+            <span class="bar-count">5/5 đạt · 00m 31s</span>
+          </div>
+          <div class="bar-track">
+            <div class="bar-fill " style="width:100%"></div>
+          </div>
+        </a>
+        
+        <a href="#mod-14_listening" class="bar-row">
+          <div class="bar-meta">
+            <span class="bar-title">14. Luyện nghe Listening (Dictation &amp; Part 1–4)</span>
+            <span class="bar-count">5/5 đạt · 00m 15s</span>
+          </div>
+          <div class="bar-track">
+            <div class="bar-fill " style="width:100%"></div>
+          </div>
+        </a>
+        
+        <a href="#mod-15_question_bank" class="bar-row">
+          <div class="bar-meta">
+            <span class="bar-title">15. Ngân hàng câu hỏi TOEIC (Question Bank)</span>
+            <span class="bar-count">4/4 đạt · 00m 03s</span>
+          </div>
+          <div class="bar-track">
+            <div class="bar-fill " style="width:100%"></div>
+          </div>
+        </a>
+        
+        <a href="#mod-16_mock_tests" class="bar-row">
+          <div class="bar-meta">
+            <span class="bar-title">16. Phòng Thi thử TOEIC (Mock Tests)</span>
+            <span class="bar-count">5/5 đạt · 00m 14s</span>
+          </div>
+          <div class="bar-track">
+            <div class="bar-fill " style="width:100%"></div>
+          </div>
+        </a>
+        
+        <a href="#mod-17_notifications_announcements" class="bar-row">
+          <div class="bar-meta">
+            <span class="bar-title">17. Thông báo hệ thống (Announcements &amp; Notifications)</span>
+            <span class="bar-count">3/3 đạt · 00m 26s</span>
+          </div>
+          <div class="bar-track">
+            <div class="bar-fill " style="width:100%"></div>
+          </div>
+        </a>
+        
+        <a href="#mod-18_feedback_and_reports" class="bar-row">
+          <div class="bar-meta">
+            <span class="bar-title">18. Phản hồi &amp; Báo lỗi Ticket (Feedback &amp; Support Reports)</span>
+            <span class="bar-count">3/3 đạt · 00m 20s</span>
+          </div>
+          <div class="bar-track">
+            <div class="bar-fill " style="width:100%"></div>
+          </div>
+        </a>
+        
+        <a href="#mod-19_community_posts" class="bar-row">
+          <div class="bar-meta">
+            <span class="bar-title">19. Cộng đồng học tập (Community Posts &amp; Moderation)</span>
+            <span class="bar-count">3/3 đạt · 00m 18s</span>
+          </div>
+          <div class="bar-track">
+            <div class="bar-fill " style="width:100%"></div>
+          </div>
+        </a>
+        
+        <a href="#mod-20_admin_ai_and_analytics" class="bar-row">
+          <div class="bar-meta">
+            <span class="bar-title">20. Kiểm duyệt AI, Đề xuất BKT &amp; Phân tích Listening</span>
+            <span class="bar-count">4/4 đạt · 00m 08s</span>
+          </div>
+          <div class="bar-track">
+            <div class="bar-fill " style="width:100%"></div>
+          </div>
+        </a>
+        
+        <a href="#mod-other" class="bar-row">
+          <div class="bar-meta">
+            <span class="bar-title">Kiểm thử Smoke &amp; Khác</span>
+            <span class="bar-count">1/1 đạt · 00m 10s</span>
+          </div>
+          <div class="bar-track">
+            <div class="bar-fill " style="width:100%"></div>
+          </div>
+        </a>
+        
+        </div>
+      </article>
+    </section>
+
+    <section class="scope-grid" aria-label="Phạm vi kiểm thử và loại trừ">
+      <div class="scope-box">
+        <h3>6 khung nội dung loại trừ (theo yêu cầu bổ sung data sau)</h3>
+        <ul>
+          <li><strong>Từ vựng</strong> (<code>/vocabulary</code>, <code>/admin/content/vocabulary</code>)</li>
+          <li><strong>Ngữ pháp</strong> (<code>/grammar</code>, <code>/admin/content/grammar</code>)</li>
+          <li><strong>Reading</strong> (<code>/reading</code>, <code>/admin/content/reading</code>)</li>
+          <li><strong>Listening</strong> (<code>/listening</code>, <code>/admin/content/listening</code> — dữ liệu thử nghiệm)</li>
+          <li><strong>Ngân hàng câu hỏi</strong> (<code>/admin/content/questions</code>)</li>
+          <li><strong>Đề thi thử</strong> (<code>/mock-tests</code>, <code>/admin/content/mock-tests</code>)</li>
+        </ul>
+      </div>
+      <div class="scope-box">
+        <h3>Các khung chưa có dữ liệu thực tế (tạm bỏ qua không test)</h3>
+        <ul>
+          <li><strong>Bài viết Cộng đồng</strong> (<code>/community</code>, tab bài viết <code>/admin/community</code>)</li>
+          <li><strong>Thông báo hệ thống Admin</strong> (<code>/admin/support/announcements</code>)</li>
+          <li><strong>Phản hồi &amp; Báo lỗi</strong> (<code>/admin/support/reports</code>)</li>
+          <li><strong>Đề xuất học tập</strong> (<code>/admin/recommendation</code>)</li>
+          <li><strong>Kiểm duyệt AI</strong> (<code>/admin/ai-review</code>)</li>
+          <li><strong>Phân tích học tập Listening</strong> (<code>/admin/analytics</code>)</li>
+        </ul>
+      </div>
+    </section>
+
+    <div class="toolbar">
+      <input id="searchBox" class="search-input" type="search" placeholder="Tìm nhanh theo tên chức năng, mô tả tiếng Việt hoặc tên hàm test..." oninput="applyFilters()" />
+      <div class="filter-group" id="statusFilters">
+        <button type="button" class="chip active" onclick="setStatusFilter('all', this)">Tất cả (111)</button>
+        <button type="button" class="chip" onclick="setStatusFilter('passed', this)">Passed (111)</button>
+        <button type="button" class="chip" onclick="setStatusFilter('failed', this)">Failed (0)</button>
+      </div>
+      <div class="filter-group" id="catFilters">
+        <button type="button" class="chip active" onclick="setCatFilter('all', this)">Mọi loại</button>
+        <button type="button" class="chip" onclick="setCatFilter('positive', this)">Tích cực</button>
+        <button type="button" class="chip" onclick="setCatFilter('negative', this)">Tiêu cực</button>
+        <button type="button" class="chip" onclick="setCatFilter('security', this)">Bảo mật RBAC</button>
+      </div>
+    </div>
+
+    <div class="modules-stack">
+      
+        <section class="module-card" id="mod-01_auth_security">
+          <div class="module-head" onclick="this.parentElement.classList.toggle('collapsed')">
+            <div>
+              <h3>01. Xác thực &amp; Bảo mật phân quyền (Auth &amp; RBAC)</h3>
+              <p>Đăng nhập, đăng ký, quên mật khẩu OTP, OAuth callback lỗi, bảo vệ route ẩn danh &amp; chặn Học viên vào Admin.</p>
+            </div>
+            <div class="module-stats">
+              <span class="mod-time">01m 01s</span>
+              <span class="mod-badge mod-badge-ok">37/37 Passed</span>
+            </div>
+          </div>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th style="width:52px">STT</th>
+                  <th>Kịch bản kiểm thử &amp; Mô tả chi tiết</th>
+                  <th style="width:165px">Phân loại</th>
+                  <th style="width:90px">Thời gian</th>
+                  <th style="width:110px">Kết quả</th>
+                </tr>
+              </thead>
+              <tbody>
+                
+            <tr class="test-row" data-status="passed" data-cat="security" data-search="test_unauthenticated_user_cannot_access_protected_routes[/dashboard] test tiêu cực bảo mật: khách chưa đăng nhập bị chặn hoặc chuyển hướng khỏi trang nội bộ. — tham số [/dashboard] 01. xác thực &amp; bảo mật phân quyền (auth &amp; rbac)">
+              <td class="col-idx">01</td>
+              <td class="col-name">
+                <div class="tc-desc">Test tiêu cực bảo mật: khách chưa đăng nhập bị chặn hoặc chuyển hướng khỏi trang nội bộ. — Tham số [/dashboard]</div>
+                <div class="tc-fn"><code>tests/functional_modules/01_auth_security/test_access_control.py :: test_unauthenticated_user_cannot_access_protected_routes[/dashboard]</code></div>
+                
+              </td>
+              <td class="col-cat"><span class="badge badge-security">Bảo mật / RBAC</span></td>
+              <td class="col-dur">5.0s</td>
+              <td class="col-st"><span class="status-pill st-pass">PASSED</span></td>
+            </tr>
+            
+            <tr class="test-row" data-status="passed" data-cat="security" data-search="test_unauthenticated_user_cannot_access_protected_routes[/study-plan] test tiêu cực bảo mật: khách chưa đăng nhập bị chặn hoặc chuyển hướng khỏi trang nội bộ. — tham số [/study-plan] 01. xác thực &amp; bảo mật phân quyền (auth &amp; rbac)">
+              <td class="col-idx">02</td>
+              <td class="col-name">
+                <div class="tc-desc">Test tiêu cực bảo mật: khách chưa đăng nhập bị chặn hoặc chuyển hướng khỏi trang nội bộ. — Tham số [/study-plan]</div>
+                <div class="tc-fn"><code>tests/functional_modules/01_auth_security/test_access_control.py :: test_unauthenticated_user_cannot_access_protected_routes[/study-plan]</code></div>
+                
+              </td>
+              <td class="col-cat"><span class="badge badge-security">Bảo mật / RBAC</span></td>
+              <td class="col-dur">0.0s</td>
+              <td class="col-st"><span class="status-pill st-pass">PASSED</span></td>
+            </tr>
+            
+            <tr class="test-row" data-status="passed" data-cat="security" data-search="test_unauthenticated_user_cannot_access_protected_routes[/billing] test tiêu cực bảo mật: khách chưa đăng nhập bị chặn hoặc chuyển hướng khỏi trang nội bộ. — tham số [/billing] 01. xác thực &amp; bảo mật phân quyền (auth &amp; rbac)">
+              <td class="col-idx">03</td>
+              <td class="col-name">
+                <div class="tc-desc">Test tiêu cực bảo mật: khách chưa đăng nhập bị chặn hoặc chuyển hướng khỏi trang nội bộ. — Tham số [/billing]</div>
+                <div class="tc-fn"><code>tests/functional_modules/01_auth_security/test_access_control.py :: test_unauthenticated_user_cannot_access_protected_routes[/billing]</code></div>
+                
+              </td>
+              <td class="col-cat"><span class="badge badge-security">Bảo mật / RBAC</span></td>
+              <td class="col-dur">1.0s</td>
+              <td class="col-st"><span class="status-pill st-pass">PASSED</span></td>
+            </tr>
+            
+            <tr class="test-row" data-status="passed" data-cat="security" data-search="test_unauthenticated_user_cannot_access_protected_routes[/notifications] test tiêu cực bảo mật: khách chưa đăng nhập bị chặn hoặc chuyển hướng khỏi trang nội bộ. — tham số [/notifications] 01. xác thực &amp; bảo mật phân quyền (auth &amp; rbac)">
+              <td class="col-idx">04</td>
+              <td class="col-name">
+                <div class="tc-desc">Test tiêu cực bảo mật: khách chưa đăng nhập bị chặn hoặc chuyển hướng khỏi trang nội bộ. — Tham số [/notifications]</div>
+                <div class="tc-fn"><code>tests/functional_modules/01_auth_security/test_access_control.py :: test_unauthenticated_user_cannot_access_protected_routes[/notifications]</code></div>
+                
+              </td>
+              <td class="col-cat"><span class="badge badge-security">Bảo mật / RBAC</span></td>
+              <td class="col-dur">1.0s</td>
+              <td class="col-st"><span class="status-pill st-pass">PASSED</span></td>
+            </tr>
+            
+            <tr class="test-row" data-status="passed" data-cat="security" data-search="test_unauthenticated_user_cannot_access_protected_routes[/admin/overview] test tiêu cực bảo mật: khách chưa đăng nhập bị chặn hoặc chuyển hướng khỏi trang nội bộ. — tham số [/admin/overview] 01. xác thực &amp; bảo mật phân quyền (auth &amp; rbac)">
+              <td class="col-idx">05</td>
+              <td class="col-name">
+                <div class="tc-desc">Test tiêu cực bảo mật: khách chưa đăng nhập bị chặn hoặc chuyển hướng khỏi trang nội bộ. — Tham số [/admin/overview]</div>
+                <div class="tc-fn"><code>tests/functional_modules/01_auth_security/test_access_control.py :: test_unauthenticated_user_cannot_access_protected_routes[/admin/overview]</code></div>
+                
+              </td>
+              <td class="col-cat"><span class="badge badge-security">Bảo mật / RBAC</span></td>
+              <td class="col-dur">1.0s</td>
+              <td class="col-st"><span class="status-pill st-pass">PASSED</span></td>
+            </tr>
+            
+            <tr class="test-row" data-status="passed" data-cat="security" data-search="test_unauthenticated_user_cannot_access_protected_routes[/admin/users] test tiêu cực bảo mật: khách chưa đăng nhập bị chặn hoặc chuyển hướng khỏi trang nội bộ. — tham số [/admin/users] 01. xác thực &amp; bảo mật phân quyền (auth &amp; rbac)">
+              <td class="col-idx">06</td>
+              <td class="col-name">
+                <div class="tc-desc">Test tiêu cực bảo mật: khách chưa đăng nhập bị chặn hoặc chuyển hướng khỏi trang nội bộ. — Tham số [/admin/users]</div>
+                <div class="tc-fn"><code>tests/functional_modules/01_auth_security/test_access_control.py :: test_unauthenticated_user_cannot_access_protected_routes[/admin/users]</code></div>
+                
+              </td>
+              <td class="col-cat"><span class="badge badge-security">Bảo mật / RBAC</span></td>
+              <td class="col-dur">1.0s</td>
+              <td class="col-st"><span class="status-pill st-pass">PASSED</span></td>
+            </tr>
+            
+            <tr class="test-row" data-status="passed" data-cat="security" data-search="test_unauthenticated_user_cannot_access_protected_routes[/admin/settings] test tiêu cực bảo mật: khách chưa đăng nhập bị chặn hoặc chuyển hướng khỏi trang nội bộ. — tham số [/admin/settings] 01. xác thực &amp; bảo mật phân quyền (auth &amp; rbac)">
+              <td class="col-idx">07</td>
+              <td class="col-name">
+                <div class="tc-desc">Test tiêu cực bảo mật: khách chưa đăng nhập bị chặn hoặc chuyển hướng khỏi trang nội bộ. — Tham số [/admin/settings]</div>
+                <div class="tc-fn"><code>tests/functional_modules/01_auth_security/test_access_control.py :: test_unauthenticated_user_cannot_access_protected_routes[/admin/settings]</code></div>
+                
+              </td>
+              <td class="col-cat"><span class="badge badge-security">Bảo mật / RBAC</span></td>
+              <td class="col-dur">1.0s</td>
+              <td class="col-st"><span class="status-pill st-pass">PASSED</span></td>
+            </tr>
+            
+            <tr class="test-row" data-status="passed" data-cat="security" data-search="test_unauthenticated_user_cannot_access_protected_routes[/admin/ai-review] test tiêu cực bảo mật: khách chưa đăng nhập bị chặn hoặc chuyển hướng khỏi trang nội bộ. — tham số [/admin/ai-review] 01. xác thực &amp; bảo mật phân quyền (auth &amp; rbac)">
+              <td class="col-idx">08</td>
+              <td class="col-name">
+                <div class="tc-desc">Test tiêu cực bảo mật: khách chưa đăng nhập bị chặn hoặc chuyển hướng khỏi trang nội bộ. — Tham số [/admin/ai-review]</div>
+                <div class="tc-fn"><code>tests/functional_modules/01_auth_security/test_access_control.py :: test_unauthenticated_user_cannot_access_protected_routes[/admin/ai-review]</code></div>
+                
+              </td>
+              <td class="col-cat"><span class="badge badge-security">Bảo mật / RBAC</span></td>
+              <td class="col-dur">2.0s</td>
+              <td class="col-st"><span class="status-pill st-pass">PASSED</span></td>
+            </tr>
+            
+            <tr class="test-row" data-status="passed" data-cat="security" data-search="test_unauthenticated_user_cannot_access_protected_routes[/admin/analytics] test tiêu cực bảo mật: khách chưa đăng nhập bị chặn hoặc chuyển hướng khỏi trang nội bộ. — tham số [/admin/analytics] 01. xác thực &amp; bảo mật phân quyền (auth &amp; rbac)">
+              <td class="col-idx">09</td>
+              <td class="col-name">
+                <div class="tc-desc">Test tiêu cực bảo mật: khách chưa đăng nhập bị chặn hoặc chuyển hướng khỏi trang nội bộ. — Tham số [/admin/analytics]</div>
+                <div class="tc-fn"><code>tests/functional_modules/01_auth_security/test_access_control.py :: test_unauthenticated_user_cannot_access_protected_routes[/admin/analytics]</code></div>
+                
+              </td>
+              <td class="col-cat"><span class="badge badge-security">Bảo mật / RBAC</span></td>
+              <td class="col-dur">1.0s</td>
+              <td class="col-st"><span class="status-pill st-pass">PASSED</span></td>
+            </tr>
+            
+            <tr class="test-row" data-status="passed" data-cat="security" data-search="test_unauthenticated_user_cannot_access_protected_routes[/admin/recommendation] test tiêu cực bảo mật: khách chưa đăng nhập bị chặn hoặc chuyển hướng khỏi trang nội bộ. — tham số [/admin/recommendation] 01. xác thực &amp; bảo mật phân quyền (auth &amp; rbac)">
+              <td class="col-idx">10</td>
+              <td class="col-name">
+                <div class="tc-desc">Test tiêu cực bảo mật: khách chưa đăng nhập bị chặn hoặc chuyển hướng khỏi trang nội bộ. — Tham số [/admin/recommendation]</div>
+                <div class="tc-fn"><code>tests/functional_modules/01_auth_security/test_access_control.py :: test_unauthenticated_user_cannot_access_protected_routes[/admin/recommendation]</code></div>
+                
+              </td>
+              <td class="col-cat"><span class="badge badge-security">Bảo mật / RBAC</span></td>
+              <td class="col-dur">1.0s</td>
+              <td class="col-st"><span class="status-pill st-pass">PASSED</span></td>
+            </tr>
+            
+            <tr class="test-row" data-status="passed" data-cat="security" data-search="test_unauthenticated_user_cannot_access_protected_routes[/admin/community] test tiêu cực bảo mật: khách chưa đăng nhập bị chặn hoặc chuyển hướng khỏi trang nội bộ. — tham số [/admin/community] 01. xác thực &amp; bảo mật phân quyền (auth &amp; rbac)">
+              <td class="col-idx">11</td>
+              <td class="col-name">
+                <div class="tc-desc">Test tiêu cực bảo mật: khách chưa đăng nhập bị chặn hoặc chuyển hướng khỏi trang nội bộ. — Tham số [/admin/community]</div>
+                <div class="tc-fn"><code>tests/functional_modules/01_auth_security/test_access_control.py :: test_unauthenticated_user_cannot_access_protected_routes[/admin/community]</code></div>
+                
+              </td>
+              <td class="col-cat"><span class="badge badge-security">Bảo mật / RBAC</span></td>
+              <td class="col-dur">1.0s</td>
+              <td class="col-st"><span class="status-pill st-pass">PASSED</span></td>
+            </tr>
+            
+            <tr class="test-row" data-status="passed" data-cat="security" data-search="test_unauthenticated_user_cannot_access_protected_routes[/admin/support/reports] test tiêu cực bảo mật: khách chưa đăng nhập bị chặn hoặc chuyển hướng khỏi trang nội bộ. — tham số [/admin/support/reports] 01. xác thực &amp; bảo mật phân quyền (auth &amp; rbac)">
+              <td class="col-idx">12</td>
+              <td class="col-name">
+                <div class="tc-desc">Test tiêu cực bảo mật: khách chưa đăng nhập bị chặn hoặc chuyển hướng khỏi trang nội bộ. — Tham số [/admin/support/reports]</div>
+                <div class="tc-fn"><code>tests/functional_modules/01_auth_security/test_access_control.py :: test_unauthenticated_user_cannot_access_protected_routes[/admin/support/reports]</code></div>
+                
+              </td>
+              <td class="col-cat"><span class="badge badge-security">Bảo mật / RBAC</span></td>
+              <td class="col-dur">1.0s</td>
+              <td class="col-st"><span class="status-pill st-pass">PASSED</span></td>
+            </tr>
+            
+            <tr class="test-row" data-status="passed" data-cat="security" data-search="test_student_blocked_from_admin_routes[/admin/overview] test tiêu cực phân quyền rbac: học viên (student) truy cập trang /admin/** bị từ chối. — tham số [/admin/overview] 01. xác thực &amp; bảo mật phân quyền (auth &amp; rbac)">
+              <td class="col-idx">13</td>
+              <td class="col-name">
+                <div class="tc-desc">Test tiêu cực phân quyền RBAC: học viên (STUDENT) truy cập trang /admin/** bị từ chối. — Tham số [/admin/overview]</div>
+                <div class="tc-fn"><code>tests/functional_modules/01_auth_security/test_access_control.py :: test_student_blocked_from_admin_routes[/admin/overview]</code></div>
+                
+              </td>
+              <td class="col-cat"><span class="badge badge-security">Bảo mật / RBAC</span></td>
+              <td class="col-dur">1.0s</td>
+              <td class="col-st"><span class="status-pill st-pass">PASSED</span></td>
+            </tr>
+            
+            <tr class="test-row" data-status="passed" data-cat="security" data-search="test_student_blocked_from_admin_routes[/admin/users] test tiêu cực phân quyền rbac: học viên (student) truy cập trang /admin/** bị từ chối. — tham số [/admin/users] 01. xác thực &amp; bảo mật phân quyền (auth &amp; rbac)">
+              <td class="col-idx">14</td>
+              <td class="col-name">
+                <div class="tc-desc">Test tiêu cực phân quyền RBAC: học viên (STUDENT) truy cập trang /admin/** bị từ chối. — Tham số [/admin/users]</div>
+                <div class="tc-fn"><code>tests/functional_modules/01_auth_security/test_access_control.py :: test_student_blocked_from_admin_routes[/admin/users]</code></div>
+                
+              </td>
+              <td class="col-cat"><span class="badge badge-security">Bảo mật / RBAC</span></td>
+              <td class="col-dur">1.0s</td>
+              <td class="col-st"><span class="status-pill st-pass">PASSED</span></td>
+            </tr>
+            
+            <tr class="test-row" data-status="passed" data-cat="security" data-search="test_student_blocked_from_admin_routes[/admin/billing/subscriptions] test tiêu cực phân quyền rbac: học viên (student) truy cập trang /admin/** bị từ chối. — tham số [/admin/billing/subscriptions] 01. xác thực &amp; bảo mật phân quyền (auth &amp; rbac)">
+              <td class="col-idx">15</td>
+              <td class="col-name">
+                <div class="tc-desc">Test tiêu cực phân quyền RBAC: học viên (STUDENT) truy cập trang /admin/** bị từ chối. — Tham số [/admin/billing/subscriptions]</div>
+                <div class="tc-fn"><code>tests/functional_modules/01_auth_security/test_access_control.py :: test_student_blocked_from_admin_routes[/admin/billing/subscriptions]</code></div>
+                
+              </td>
+              <td class="col-cat"><span class="badge badge-security">Bảo mật / RBAC</span></td>
+              <td class="col-dur">1.0s</td>
+              <td class="col-st"><span class="status-pill st-pass">PASSED</span></td>
+            </tr>
+            
+            <tr class="test-row" data-status="passed" data-cat="security" data-search="test_student_blocked_from_admin_routes[/admin/billing/transactions] test tiêu cực phân quyền rbac: học viên (student) truy cập trang /admin/** bị từ chối. — tham số [/admin/billing/transactions] 01. xác thực &amp; bảo mật phân quyền (auth &amp; rbac)">
+              <td class="col-idx">16</td>
+              <td class="col-name">
+                <div class="tc-desc">Test tiêu cực phân quyền RBAC: học viên (STUDENT) truy cập trang /admin/** bị từ chối. — Tham số [/admin/billing/transactions]</div>
+                <div class="tc-fn"><code>tests/functional_modules/01_auth_security/test_access_control.py :: test_student_blocked_from_admin_routes[/admin/billing/transactions]</code></div>
+                
+              </td>
+              <td class="col-cat"><span class="badge badge-security">Bảo mật / RBAC</span></td>
+              <td class="col-dur">1.0s</td>
+              <td class="col-st"><span class="status-pill st-pass">PASSED</span></td>
+            </tr>
+            
+            <tr class="test-row" data-status="passed" data-cat="security" data-search="test_student_blocked_from_admin_routes[/admin/data/import] test tiêu cực phân quyền rbac: học viên (student) truy cập trang /admin/** bị từ chối. — tham số [/admin/data/import] 01. xác thực &amp; bảo mật phân quyền (auth &amp; rbac)">
+              <td class="col-idx">17</td>
+              <td class="col-name">
+                <div class="tc-desc">Test tiêu cực phân quyền RBAC: học viên (STUDENT) truy cập trang /admin/** bị từ chối. — Tham số [/admin/data/import]</div>
+                <div class="tc-fn"><code>tests/functional_modules/01_auth_security/test_access_control.py :: test_student_blocked_from_admin_routes[/admin/data/import]</code></div>
+                
+              </td>
+              <td class="col-cat"><span class="badge badge-security">Bảo mật / RBAC</span></td>
+              <td class="col-dur">1.0s</td>
+              <td class="col-st"><span class="status-pill st-pass">PASSED</span></td>
+            </tr>
+            
+            <tr class="test-row" data-status="passed" data-cat="security" data-search="test_student_blocked_from_admin_routes[/admin/settings] test tiêu cực phân quyền rbac: học viên (student) truy cập trang /admin/** bị từ chối. — tham số [/admin/settings] 01. xác thực &amp; bảo mật phân quyền (auth &amp; rbac)">
+              <td class="col-idx">18</td>
+              <td class="col-name">
+                <div class="tc-desc">Test tiêu cực phân quyền RBAC: học viên (STUDENT) truy cập trang /admin/** bị từ chối. — Tham số [/admin/settings]</div>
+                <div class="tc-fn"><code>tests/functional_modules/01_auth_security/test_access_control.py :: test_student_blocked_from_admin_routes[/admin/settings]</code></div>
+                
+              </td>
+              <td class="col-cat"><span class="badge badge-security">Bảo mật / RBAC</span></td>
+              <td class="col-dur">1.0s</td>
+              <td class="col-st"><span class="status-pill st-pass">PASSED</span></td>
+            </tr>
+            
+            <tr class="test-row" data-status="passed" data-cat="security" data-search="test_student_blocked_from_admin_routes[/admin/ai-review] test tiêu cực phân quyền rbac: học viên (student) truy cập trang /admin/** bị từ chối. — tham số [/admin/ai-review] 01. xác thực &amp; bảo mật phân quyền (auth &amp; rbac)">
+              <td class="col-idx">19</td>
+              <td class="col-name">
+                <div class="tc-desc">Test tiêu cực phân quyền RBAC: học viên (STUDENT) truy cập trang /admin/** bị từ chối. — Tham số [/admin/ai-review]</div>
+                <div class="tc-fn"><code>tests/functional_modules/01_auth_security/test_access_control.py :: test_student_blocked_from_admin_routes[/admin/ai-review]</code></div>
+                
+              </td>
+              <td class="col-cat"><span class="badge badge-security">Bảo mật / RBAC</span></td>
+              <td class="col-dur">2.0s</td>
+              <td class="col-st"><span class="status-pill st-pass">PASSED</span></td>
+            </tr>
+            
+            <tr class="test-row" data-status="passed" data-cat="security" data-search="test_student_blocked_from_admin_routes[/admin/analytics] test tiêu cực phân quyền rbac: học viên (student) truy cập trang /admin/** bị từ chối. — tham số [/admin/analytics] 01. xác thực &amp; bảo mật phân quyền (auth &amp; rbac)">
+              <td class="col-idx">20</td>
+              <td class="col-name">
+                <div class="tc-desc">Test tiêu cực phân quyền RBAC: học viên (STUDENT) truy cập trang /admin/** bị từ chối. — Tham số [/admin/analytics]</div>
+                <div class="tc-fn"><code>tests/functional_modules/01_auth_security/test_access_control.py :: test_student_blocked_from_admin_routes[/admin/analytics]</code></div>
+                
+              </td>
+              <td class="col-cat"><span class="badge badge-security">Bảo mật / RBAC</span></td>
+              <td class="col-dur">2.0s</td>
+              <td class="col-st"><span class="status-pill st-pass">PASSED</span></td>
+            </tr>
+            
+            <tr class="test-row" data-status="passed" data-cat="security" data-search="test_student_blocked_from_admin_routes[/admin/recommendation] test tiêu cực phân quyền rbac: học viên (student) truy cập trang /admin/** bị từ chối. — tham số [/admin/recommendation] 01. xác thực &amp; bảo mật phân quyền (auth &amp; rbac)">
+              <td class="col-idx">21</td>
+              <td class="col-name">
+                <div class="tc-desc">Test tiêu cực phân quyền RBAC: học viên (STUDENT) truy cập trang /admin/** bị từ chối. — Tham số [/admin/recommendation]</div>
+                <div class="tc-fn"><code>tests/functional_modules/01_auth_security/test_access_control.py :: test_student_blocked_from_admin_routes[/admin/recommendation]</code></div>
+                
+              </td>
+              <td class="col-cat"><span class="badge badge-security">Bảo mật / RBAC</span></td>
+              <td class="col-dur">1.0s</td>
+              <td class="col-st"><span class="status-pill st-pass">PASSED</span></td>
+            </tr>
+            
+            <tr class="test-row" data-status="passed" data-cat="security" data-search="test_student_blocked_from_admin_routes[/admin/support/announcements] test tiêu cực phân quyền rbac: học viên (student) truy cập trang /admin/** bị từ chối. — tham số [/admin/support/announcements] 01. xác thực &amp; bảo mật phân quyền (auth &amp; rbac)">
+              <td class="col-idx">22</td>
+              <td class="col-name">
+                <div class="tc-desc">Test tiêu cực phân quyền RBAC: học viên (STUDENT) truy cập trang /admin/** bị từ chối. — Tham số [/admin/support/announcements]</div>
+                <div class="tc-fn"><code>tests/functional_modules/01_auth_security/test_access_control.py :: test_student_blocked_from_admin_routes[/admin/support/announcements]</code></div>
+                
+              </td>
+              <td class="col-cat"><span class="badge badge-security">Bảo mật / RBAC</span></td>
+              <td class="col-dur">1.0s</td>
+              <td class="col-st"><span class="status-pill st-pass">PASSED</span></td>
+            </tr>
+            
+            <tr class="test-row" data-status="passed" data-cat="security" data-search="test_student_blocked_from_admin_routes[/admin/support/reports] test tiêu cực phân quyền rbac: học viên (student) truy cập trang /admin/** bị từ chối. — tham số [/admin/support/reports] 01. xác thực &amp; bảo mật phân quyền (auth &amp; rbac)">
+              <td class="col-idx">23</td>
+              <td class="col-name">
+                <div class="tc-desc">Test tiêu cực phân quyền RBAC: học viên (STUDENT) truy cập trang /admin/** bị từ chối. — Tham số [/admin/support/reports]</div>
+                <div class="tc-fn"><code>tests/functional_modules/01_auth_security/test_access_control.py :: test_student_blocked_from_admin_routes[/admin/support/reports]</code></div>
+                
+              </td>
+              <td class="col-cat"><span class="badge badge-security">Bảo mật / RBAC</span></td>
+              <td class="col-dur">1.0s</td>
+              <td class="col-st"><span class="status-pill st-pass">PASSED</span></td>
+            </tr>
+            
+            <tr class="test-row" data-status="passed" data-cat="negative" data-search="test_forgot_password_step1_validation_and_back_navigation test tiêu cực &amp; ui wizard /forgot-password: kiểm tra validate email trống và email sai định dạng. 01. xác thực &amp; bảo mật phân quyền (auth &amp; rbac)">
+              <td class="col-idx">24</td>
+              <td class="col-name">
+                <div class="tc-desc">Test tiêu cực &amp; UI wizard /forgot-password: kiểm tra validate email trống và email sai định dạng.</div>
+                <div class="tc-fn"><code>tests/functional_modules/01_auth_security/test_forgot_password.py :: test_forgot_password_step1_validation_and_back_navigation</code></div>
+                
+              </td>
+              <td class="col-cat"><span class="badge badge-negative">Tiêu cực / Validate</span></td>
+              <td class="col-dur">1.0s</td>
+              <td class="col-st"><span class="status-pill st-pass">PASSED</span></td>
+            </tr>
+            
+            <tr class="test-row" data-status="passed" data-cat="negative" data-search="test_forgot_password_step2_otp_validation_if_mail_enabled gửi otp hợp lệ và kiểm tra validate bước 2 nếu mail server khả dụng; nếu smtp bị chặn vẫn hiển thị thông báo an toàn. 01. xác thực &amp; bảo mật phân quyền (auth &amp; rbac)">
+              <td class="col-idx">25</td>
+              <td class="col-name">
+                <div class="tc-desc">Gửi OTP hợp lệ và kiểm tra validate bước 2 nếu mail server khả dụng; nếu SMTP bị chặn vẫn hiển thị thông báo an toàn.</div>
+                <div class="tc-fn"><code>tests/functional_modules/01_auth_security/test_forgot_password.py :: test_forgot_password_step2_otp_validation_if_mail_enabled</code></div>
+                
+              </td>
+              <td class="col-cat"><span class="badge badge-negative">Tiêu cực / Validate</span></td>
+              <td class="col-dur">4.0s</td>
+              <td class="col-st"><span class="status-pill st-pass">PASSED</span></td>
+            </tr>
+            
+            <tr class="test-row" data-status="passed" data-cat="negative" data-search="test_forgot_password_negative_whitespace_and_special_chars_email test tiêu cực: nhập email chứa khoảng trắng hoặc ký tự lỗi vào /forgot-password bị báo lỗi hợp lệ. 01. xác thực &amp; bảo mật phân quyền (auth &amp; rbac)">
+              <td class="col-idx">26</td>
+              <td class="col-name">
+                <div class="tc-desc">Test tiêu cực: nhập email chứa khoảng trắng hoặc ký tự lỗi vào /forgot-password bị báo lỗi hợp lệ.</div>
+                <div class="tc-fn"><code>tests/functional_modules/01_auth_security/test_forgot_password.py :: test_forgot_password_negative_whitespace_and_special_chars_email</code></div>
+                
+              </td>
+              <td class="col-cat"><span class="badge badge-negative">Tiêu cực / Validate</span></td>
+              <td class="col-dur">0.0s</td>
+              <td class="col-st"><span class="status-pill st-pass">PASSED</span></td>
+            </tr>
+            
+            <tr class="test-row" data-status="passed" data-cat="positive" data-search="test_login_redirect_and_password_visibility_toggle kiểm tra /login chuyển hướng mở modal đăng nhập và nút ẩn/hiện mật khẩu. 01. xác thực &amp; bảo mật phân quyền (auth &amp; rbac)">
+              <td class="col-idx">27</td>
+              <td class="col-name">
+                <div class="tc-desc">Kiểm tra /login chuyển hướng mở modal đăng nhập và nút ẩn/hiện mật khẩu.</div>
+                <div class="tc-fn"><code>tests/functional_modules/01_auth_security/test_login.py :: test_login_redirect_and_password_visibility_toggle</code></div>
+                
+              </td>
+              <td class="col-cat"><span class="badge badge-positive">Tích cực (Positive)</span></td>
+              <td class="col-dur">1.0s</td>
+              <td class="col-st"><span class="status-pill st-pass">PASSED</span></td>
+            </tr>
+            
+            <tr class="test-row" data-status="passed" data-cat="negative" data-search="test_login_negative_empty_and_invalid_email test tiêu cực: bỏ trống trường hoặc nhập email sai định dạng trên form đăng nhập. 01. xác thực &amp; bảo mật phân quyền (auth &amp; rbac)">
+              <td class="col-idx">28</td>
+              <td class="col-name">
+                <div class="tc-desc">Test tiêu cực: bỏ trống trường hoặc nhập email sai định dạng trên form đăng nhập.</div>
+                <div class="tc-fn"><code>tests/functional_modules/01_auth_security/test_login.py :: test_login_negative_empty_and_invalid_email</code></div>
+                
+              </td>
+              <td class="col-cat"><span class="badge badge-negative">Tiêu cực / Validate</span></td>
+              <td class="col-dur">1.0s</td>
+              <td class="col-st"><span class="status-pill st-pass">PASSED</span></td>
+            </tr>
+            
+            <tr class="test-row" data-status="passed" data-cat="security" data-search="test_login_negative_wrong_password_and_sqli_payload test tiêu cực: đăng nhập sai mật khẩu hoặc payload sql injection đều bị từ chối. 01. xác thực &amp; bảo mật phân quyền (auth &amp; rbac)">
+              <td class="col-idx">29</td>
+              <td class="col-name">
+                <div class="tc-desc">Test tiêu cực: đăng nhập sai mật khẩu hoặc payload SQL injection đều bị từ chối.</div>
+                <div class="tc-fn"><code>tests/functional_modules/01_auth_security/test_login.py :: test_login_negative_wrong_password_and_sqli_payload</code></div>
+                
+              </td>
+              <td class="col-cat"><span class="badge badge-security">Bảo mật / RBAC</span></td>
+              <td class="col-dur">3.0s</td>
+              <td class="col-st"><span class="status-pill st-pass">PASSED</span></td>
+            </tr>
+            
+            <tr class="test-row" data-status="passed" data-cat="security" data-search="test_login_negative_disabled_account_blocked test tiêu cực: tài khoản đã bị khóa (disabled) không thể đăng nhập. 01. xác thực &amp; bảo mật phân quyền (auth &amp; rbac)">
+              <td class="col-idx">30</td>
+              <td class="col-name">
+                <div class="tc-desc">Test tiêu cực: tài khoản đã bị khóa (DISABLED) không thể đăng nhập.</div>
+                <div class="tc-fn"><code>tests/functional_modules/01_auth_security/test_login.py :: test_login_negative_disabled_account_blocked</code></div>
+                
+              </td>
+              <td class="col-cat"><span class="badge badge-security">Bảo mật / RBAC</span></td>
+              <td class="col-dur">3.0s</td>
+              <td class="col-st"><span class="status-pill st-pass">PASSED</span></td>
+            </tr>
+            
+            <tr class="test-row" data-status="passed" data-cat="positive" data-search="test_login_admin_success_and_logout test tích cực: admin đăng nhập thành công vào /admin/overview và đăng xuất sạch sẽ. 01. xác thực &amp; bảo mật phân quyền (auth &amp; rbac)">
+              <td class="col-idx">31</td>
+              <td class="col-name">
+                <div class="tc-desc">Test tích cực: Admin đăng nhập thành công vào /admin/overview và đăng xuất sạch sẽ.</div>
+                <div class="tc-fn"><code>tests/functional_modules/01_auth_security/test_login.py :: test_login_admin_success_and_logout</code></div>
+                
+              </td>
+              <td class="col-cat"><span class="badge badge-positive">Tích cực (Positive)</span></td>
+              <td class="col-dur">3.0s</td>
+              <td class="col-st"><span class="status-pill st-pass">PASSED</span></td>
+            </tr>
+            
+            <tr class="test-row" data-status="passed" data-cat="positive" data-search="test_login_student_success_redirects_to_student_workspace test tích cực: học viên đăng nhập thành công chuyển tới /onboarding hoặc /dashboard. 01. xác thực &amp; bảo mật phân quyền (auth &amp; rbac)">
+              <td class="col-idx">32</td>
+              <td class="col-name">
+                <div class="tc-desc">Test tích cực: Học viên đăng nhập thành công chuyển tới /onboarding hoặc /dashboard.</div>
+                <div class="tc-fn"><code>tests/functional_modules/01_auth_security/test_login.py :: test_login_student_success_redirects_to_student_workspace</code></div>
+                
+              </td>
+              <td class="col-cat"><span class="badge badge-positive">Tích cực (Positive)</span></td>
+              <td class="col-dur">3.0s</td>
+              <td class="col-st"><span class="status-pill st-pass">PASSED</span></td>
+            </tr>
+            
+            <tr class="test-row" data-status="passed" data-cat="negative" data-search="test_google_oauth_callback_error_displays_modal test tiêu cực: google oauth callback trả về error sẽ quay về trang chủ và hiện thông báo lỗi. 01. xác thực &amp; bảo mật phân quyền (auth &amp; rbac)">
+              <td class="col-idx">33</td>
+              <td class="col-name">
+                <div class="tc-desc">Test tiêu cực: Google OAuth callback trả về error sẽ quay về trang chủ và hiện thông báo lỗi.</div>
+                <div class="tc-fn"><code>tests/functional_modules/01_auth_security/test_login.py :: test_google_oauth_callback_error_displays_modal</code></div>
+                
+              </td>
+              <td class="col-cat"><span class="badge badge-negative">Tiêu cực / Validate</span></td>
+              <td class="col-dur">2.0s</td>
+              <td class="col-st"><span class="status-pill st-pass">PASSED</span></td>
+            </tr>
+            
+            <tr class="test-row" data-status="passed" data-cat="negative" data-search="test_register_negative_client_validations_and_password_strength test tiêu cực + kiểm tra thanh độ mạnh mật khẩu trên trang /register. 01. xác thực &amp; bảo mật phân quyền (auth &amp; rbac)">
+              <td class="col-idx">34</td>
+              <td class="col-name">
+                <div class="tc-desc">Test tiêu cực + kiểm tra thanh độ mạnh mật khẩu trên trang /register.</div>
+                <div class="tc-fn"><code>tests/functional_modules/01_auth_security/test_register.py :: test_register_negative_client_validations_and_password_strength</code></div>
+                
+              </td>
+              <td class="col-cat"><span class="badge badge-negative">Tiêu cực / Validate</span></td>
+              <td class="col-dur">3.0s</td>
+              <td class="col-st"><span class="status-pill st-pass">PASSED</span></td>
+            </tr>
+            
+            <tr class="test-row" data-status="passed" data-cat="negative" data-search="test_register_negative_duplicate_email_rejected test tiêu cực: đăng ký trùng email đã tồn tại trên hệ thống bị từ chối. 01. xác thực &amp; bảo mật phân quyền (auth &amp; rbac)">
+              <td class="col-idx">35</td>
+              <td class="col-name">
+                <div class="tc-desc">Test tiêu cực: đăng ký trùng email đã tồn tại trên hệ thống bị từ chối.</div>
+                <div class="tc-fn"><code>tests/functional_modules/01_auth_security/test_register.py :: test_register_negative_duplicate_email_rejected</code></div>
+                
+              </td>
+              <td class="col-cat"><span class="badge badge-negative">Tiêu cực / Validate</span></td>
+              <td class="col-dur">3.0s</td>
+              <td class="col-st"><span class="status-pill st-pass">PASSED</span></td>
+            </tr>
+            
+            <tr class="test-row" data-status="passed" data-cat="positive" data-search="test_register_positive_creates_student_and_cleans_up test tích cực: đăng ký tài khoản học viên mới thành công và dọn dẹp sau test. 01. xác thực &amp; bảo mật phân quyền (auth &amp; rbac)">
+              <td class="col-idx">36</td>
+              <td class="col-name">
+                <div class="tc-desc">Test tích cực: đăng ký tài khoản học viên mới thành công và dọn dẹp sau test.</div>
+                <div class="tc-fn"><code>tests/functional_modules/01_auth_security/test_register.py :: test_register_positive_creates_student_and_cleans_up</code></div>
+                
+              </td>
+              <td class="col-cat"><span class="badge badge-positive">Tích cực (Positive)</span></td>
+              <td class="col-dur">3.0s</td>
+              <td class="col-st"><span class="status-pill st-pass">PASSED</span></td>
+            </tr>
+            
+            <tr class="test-row" data-status="passed" data-cat="negative" data-search="test_register_negative_unchecked_terms_blocks_valid_form test tiêu cực: điền đủ họ tên/email/mật khẩu nhưng không tick điều khoản dịch vụ vẫn bị chặn. 01. xác thực &amp; bảo mật phân quyền (auth &amp; rbac)">
+              <td class="col-idx">37</td>
+              <td class="col-name">
+                <div class="tc-desc">Test tiêu cực: điền đủ họ tên/email/mật khẩu nhưng không tick Điều khoản dịch vụ vẫn bị chặn.</div>
+                <div class="tc-fn"><code>tests/functional_modules/01_auth_security/test_register.py :: test_register_negative_unchecked_terms_blocks_valid_form</code></div>
+                
+              </td>
+              <td class="col-cat"><span class="badge badge-negative">Tiêu cực / Validate</span></td>
+              <td class="col-dur">2.0s</td>
+              <td class="col-st"><span class="status-pill st-pass">PASSED</span></td>
+            </tr>
+            
+              </tbody>
+            </table>
+          </div>
+        </section>
+        
+        <section class="module-card" id="mod-02_landing_page">
+          <div class="module-head" onclick="this.parentElement.classList.toggle('collapsed')">
+            <div>
+              <h3>02. Trang chủ giới thiệu (Landing &amp; Marketing)</h3>
+              <p>Hero, lộ trình 3 bước, danh sách gói học công khai từ DB, mở/đóng Login Modal &amp; điều hướng đăng ký.</p>
+            </div>
+            <div class="module-stats">
+              <span class="mod-time">00m 04s</span>
+              <span class="mod-badge mod-badge-ok">4/4 Passed</span>
+            </div>
+          </div>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th style="width:52px">STT</th>
+                  <th>Kịch bản kiểm thử &amp; Mô tả chi tiết</th>
+                  <th style="width:165px">Phân loại</th>
+                  <th style="width:90px">Thời gian</th>
+                  <th style="width:110px">Kết quả</th>
+                </tr>
+              </thead>
+              <tbody>
+                
+            <tr class="test-row" data-status="passed" data-cat="positive" data-search="test_landing_page_loads_real_plans_and_roadmap kiểm tra trang chủ (/) tải đầy đủ hero, lộ trình 3 bước và danh sách gói học từ api thật. 02. trang chủ giới thiệu (landing &amp; marketing)">
+              <td class="col-idx">01</td>
+              <td class="col-name">
+                <div class="tc-desc">Kiểm tra trang chủ (/) tải đầy đủ hero, lộ trình 3 bước và danh sách gói học từ API thật.</div>
+                <div class="tc-fn"><code>tests/functional_modules/02_landing_page/test_marketing_landing.py :: test_landing_page_loads_real_plans_and_roadmap</code></div>
+                
+              </td>
+              <td class="col-cat"><span class="badge badge-positive">Tích cực (Positive)</span></td>
+              <td class="col-dur">1.0s</td>
+              <td class="col-st"><span class="status-pill st-pass">PASSED</span></td>
+            </tr>
+            
+            <tr class="test-row" data-status="passed" data-cat="positive" data-search="test_landing_login_modal_open_close_and_register_link kiểm tra mở/đóng login modal bằng nút x và phím escape, và chuyển hướng đăng ký học. 02. trang chủ giới thiệu (landing &amp; marketing)">
+              <td class="col-idx">02</td>
+              <td class="col-name">
+                <div class="tc-desc">Kiểm tra mở/đóng Login Modal bằng nút X và phím Escape, và chuyển hướng Đăng ký học.</div>
+                <div class="tc-fn"><code>tests/functional_modules/02_landing_page/test_marketing_landing.py :: test_landing_login_modal_open_close_and_register_link</code></div>
+                
+              </td>
+              <td class="col-cat"><span class="badge badge-positive">Tích cực (Positive)</span></td>
+              <td class="col-dur">3.0s</td>
+              <td class="col-st"><span class="status-pill st-pass">PASSED</span></td>
+            </tr>
+            
+            <tr class="test-row" data-status="passed" data-cat="positive" data-search="test_landing_login_modal_forgot_password_link kiểm tra từ login modal trên trang chủ bấm &#x27;quên mật khẩu?&#x27; chuyển đúng tới /forgot-password. 02. trang chủ giới thiệu (landing &amp; marketing)">
+              <td class="col-idx">03</td>
+              <td class="col-name">
+                <div class="tc-desc">Kiểm tra từ Login Modal trên trang chủ bấm &#x27;Quên mật khẩu?&#x27; chuyển đúng tới /forgot-password.</div>
+                <div class="tc-fn"><code>tests/functional_modules/02_landing_page/test_marketing_landing.py :: test_landing_login_modal_forgot_password_link</code></div>
+                
+              </td>
+              <td class="col-cat"><span class="badge badge-positive">Tích cực (Positive)</span></td>
+              <td class="col-dur">0.0s</td>
+              <td class="col-st"><span class="status-pill st-pass">PASSED</span></td>
+            </tr>
+            
+            <tr class="test-row" data-status="passed" data-cat="positive" data-search="test_landing_primary_cta_buttons_and_footer_links kiểm tra nút cta chính và liên kết điều hướng trên trang giới thiệu (/). 02. trang chủ giới thiệu (landing &amp; marketing)">
+              <td class="col-idx">04</td>
+              <td class="col-name">
+                <div class="tc-desc">Kiểm tra nút CTA chính và liên kết điều hướng trên trang giới thiệu (/).</div>
+                <div class="tc-fn"><code>tests/functional_modules/02_landing_page/test_marketing_landing.py :: test_landing_primary_cta_buttons_and_footer_links</code></div>
+                
+              </td>
+              <td class="col-cat"><span class="badge badge-positive">Tích cực (Positive)</span></td>
+              <td class="col-dur">0.0s</td>
+              <td class="col-st"><span class="status-pill st-pass">PASSED</span></td>
+            </tr>
+            
+              </tbody>
+            </table>
+          </div>
+        </section>
+        
+        <section class="module-card" id="mod-03_student_onboarding_study_plan">
+          <div class="module-head" onclick="this.parentElement.classList.toggle('collapsed')">
+            <div>
+              <h3>03. Khảo sát mục tiêu, Dashboard &amp; Lộ trình học</h3>
+              <p>Onboarding 5 bước, nút Làm sau, chế độ sửa mục tiêu, KPI Dashboard, Dark mode/Tra từ &amp; chỉnh sửa Study Plan.</p>
+            </div>
+            <div class="module-stats">
+              <span class="mod-time">00m 31s</span>
+              <span class="mod-badge mod-badge-ok">6/6 Passed</span>
+            </div>
+          </div>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th style="width:52px">STT</th>
+                  <th>Kịch bản kiểm thử &amp; Mô tả chi tiết</th>
+                  <th style="width:165px">Phân loại</th>
+                  <th style="width:90px">Thời gian</th>
+                  <th style="width:110px">Kết quả</th>
+                </tr>
+              </thead>
+              <tbody>
+                
+            <tr class="test-row" data-status="passed" data-cat="negative" data-search="test_onboarding_step0_validation_and_complete_wizard kiểm tra wizard onboarding: nút tiếp tục khóa khi chưa chọn mục tiêu, qua đủ 5 bước và lưu lộ trình. 03. khảo sát mục tiêu, dashboard &amp; lộ trình học">
+              <td class="col-idx">01</td>
+              <td class="col-name">
+                <div class="tc-desc">Kiểm tra wizard Onboarding: nút Tiếp tục khóa khi chưa chọn mục tiêu, qua đủ 5 bước và lưu lộ trình.</div>
+                <div class="tc-fn"><code>tests/functional_modules/03_student_onboarding_study_plan/test_onboarding.py :: test_onboarding_step0_validation_and_complete_wizard</code></div>
+                
+              </td>
+              <td class="col-cat"><span class="badge badge-negative">Tiêu cực / Validate</span></td>
+              <td class="col-dur">9.0s</td>
+              <td class="col-st"><span class="status-pill st-pass">PASSED</span></td>
+            </tr>
+            
+            <tr class="test-row" data-status="passed" data-cat="positive" data-search="test_onboarding_do_later_saves_draft_and_goes_dashboard kiểm tra nút &#x27;làm sau&#x27; ở màn hình onboarding lưu bản nháp và chuyển tới /dashboard. 03. khảo sát mục tiêu, dashboard &amp; lộ trình học">
+              <td class="col-idx">02</td>
+              <td class="col-name">
+                <div class="tc-desc">Kiểm tra nút &#x27;Làm sau&#x27; ở màn hình Onboarding lưu bản nháp và chuyển tới /dashboard.</div>
+                <div class="tc-fn"><code>tests/functional_modules/03_student_onboarding_study_plan/test_onboarding.py :: test_onboarding_do_later_saves_draft_and_goes_dashboard</code></div>
+                
+              </td>
+              <td class="col-cat"><span class="badge badge-positive">Tích cực (Positive)</span></td>
+              <td class="col-dur">5.0s</td>
+              <td class="col-st"><span class="status-pill st-pass">PASSED</span></td>
+            </tr>
+            
+            <tr class="test-row" data-status="passed" data-cat="positive" data-search="test_student_dashboard_after_onboarding_and_header_toggles kiểm tra dashboard học viên hiển thị dữ liệu cá nhân hóa, bộ lọc tab và chuyển dark mode / menu cá nhân. 03. khảo sát mục tiêu, dashboard &amp; lộ trình học">
+              <td class="col-idx">03</td>
+              <td class="col-name">
+                <div class="tc-desc">Kiểm tra Dashboard học viên hiển thị dữ liệu cá nhân hóa, bộ lọc tab và chuyển dark mode / menu cá nhân.</div>
+                <div class="tc-fn"><code>tests/functional_modules/03_student_onboarding_study_plan/test_student_dashboard_and_study_plan.py :: test_student_dashboard_after_onboarding_and_header_toggles</code></div>
+                
+              </td>
+              <td class="col-cat"><span class="badge badge-positive">Tích cực (Positive)</span></td>
+              <td class="col-dur">8.0s</td>
+              <td class="col-st"><span class="status-pill st-pass">PASSED</span></td>
+            </tr>
+            
+            <tr class="test-row" data-status="passed" data-cat="positive" data-search="test_student_study_plan_view_update_and_recalculate kiểm tra /study-plan tải đúng kế hoạch học từ db, sửa chỉ tiêu, tính lại lộ trình và mở kế hoạch tuần. 03. khảo sát mục tiêu, dashboard &amp; lộ trình học">
+              <td class="col-idx">04</td>
+              <td class="col-name">
+                <div class="tc-desc">Kiểm tra /study-plan tải đúng kế hoạch học từ DB, sửa chỉ tiêu, tính lại lộ trình và mở kế hoạch tuần.</div>
+                <div class="tc-fn"><code>tests/functional_modules/03_student_onboarding_study_plan/test_student_dashboard_and_study_plan.py :: test_student_study_plan_view_update_and_recalculate</code></div>
+                
+              </td>
+              <td class="col-cat"><span class="badge badge-positive">Tích cực (Positive)</span></td>
+              <td class="col-dur">7.0s</td>
+              <td class="col-st"><span class="status-pill st-pass">PASSED</span></td>
+            </tr>
+            
+            <tr class="test-row" data-status="passed" data-cat="positive" data-search="test_student_dashboard_header_navigation_links kiểm tra thanh điều hướng header học viên đi đúng qua từ vựng, ngữ pháp, reading, listening và đề thi. 03. khảo sát mục tiêu, dashboard &amp; lộ trình học">
+              <td class="col-idx">05</td>
+              <td class="col-name">
+                <div class="tc-desc">Kiểm tra thanh điều hướng Header học viên đi đúng qua Từ vựng, Ngữ pháp, Reading, Listening và Đề thi.</div>
+                <div class="tc-fn"><code>tests/functional_modules/03_student_onboarding_study_plan/test_student_dashboard_and_study_plan.py :: test_student_dashboard_header_navigation_links</code></div>
+                
+              </td>
+              <td class="col-cat"><span class="badge badge-positive">Tích cực (Positive)</span></td>
+              <td class="col-dur">1.0s</td>
+              <td class="col-st"><span class="status-pill st-pass">PASSED</span></td>
+            </tr>
+            
+            <tr class="test-row" data-status="passed" data-cat="negative" data-search="test_study_plan_goal_boundary_validation kiểm tra ngưỡng giới hạn mục tiêu học tập ngày trên /study-plan không lỗi giao diện. 03. khảo sát mục tiêu, dashboard &amp; lộ trình học">
+              <td class="col-idx">06</td>
+              <td class="col-name">
+                <div class="tc-desc">Kiểm tra ngưỡng giới hạn mục tiêu học tập ngày trên /study-plan không lỗi giao diện.</div>
+                <div class="tc-fn"><code>tests/functional_modules/03_student_onboarding_study_plan/test_student_dashboard_and_study_plan.py :: test_study_plan_goal_boundary_validation</code></div>
+                
+              </td>
+              <td class="col-cat"><span class="badge badge-negative">Tiêu cực / Validate</span></td>
+              <td class="col-dur">1.0s</td>
+              <td class="col-st"><span class="status-pill st-pass">PASSED</span></td>
+            </tr>
+            
+              </tbody>
+            </table>
+          </div>
+        </section>
+        
+        <section class="module-card" id="mod-04_student_billing">
+          <div class="module-head" onclick="this.parentElement.classList.toggle('collapsed')">
+            <div>
+              <h3>04. Gói học &amp; Thanh toán học viên (Student Billing)</h3>
+              <p>Xem gói hiện tại, lịch sử giao dịch, chọn gói nâng cấp và khởi tạo đơn thanh toán VietQR.</p>
+            </div>
+            <div class="module-stats">
+              <span class="mod-time">00m 06s</span>
+              <span class="mod-badge mod-badge-ok">1/1 Passed</span>
+            </div>
+          </div>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th style="width:52px">STT</th>
+                  <th>Kịch bản kiểm thử &amp; Mô tả chi tiết</th>
+                  <th style="width:165px">Phân loại</th>
+                  <th style="width:90px">Thời gian</th>
+                  <th style="width:110px">Kết quả</th>
+                </tr>
+              </thead>
+              <tbody>
+                
+            <tr class="test-row" data-status="passed" data-cat="positive" data-search="test_student_billing_plans_checkout_qr_and_history_tabs kiểm tra /billing: hiển thị gói đang phát hành, tạo đơn thanh toán qr, chuyển tab thanh toán &amp; lịch sử. 04. gói học &amp; thanh toán học viên (student billing)">
+              <td class="col-idx">01</td>
+              <td class="col-name">
+                <div class="tc-desc">Kiểm tra /billing: hiển thị gói đang phát hành, tạo đơn thanh toán QR, chuyển tab Thanh toán &amp; Lịch sử.</div>
+                <div class="tc-fn"><code>tests/functional_modules/04_student_billing/test_student_billing.py :: test_student_billing_plans_checkout_qr_and_history_tabs</code></div>
+                
+              </td>
+              <td class="col-cat"><span class="badge badge-positive">Tích cực (Positive)</span></td>
+              <td class="col-dur">6.0s</td>
+              <td class="col-st"><span class="status-pill st-pass">PASSED</span></td>
+            </tr>
+            
+              </tbody>
+            </table>
+          </div>
+        </section>
+        
+        <section class="module-card" id="mod-05_ai_chat_and_support">
+          <div class="module-head" onclick="this.parentElement.classList.toggle('collapsed')">
+            <div>
+              <h3>05. Trợ lý Chat AI &amp; Hỗ trợ 1-1</h3>
+              <p>Validate tin rỗng, RBAC chặn học viên hỏi chức năng Admin, lịch sử AI chat, thảo luận &amp; hộp thư hỗ trợ 1-1.</p>
+            </div>
+            <div class="module-stats">
+              <span class="mod-time">00m 13s</span>
+              <span class="mod-badge mod-badge-ok">4/4 Passed</span>
+            </div>
+          </div>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th style="width:52px">STT</th>
+                  <th>Kịch bản kiểm thử &amp; Mô tả chi tiết</th>
+                  <th style="width:165px">Phân loại</th>
+                  <th style="width:90px">Thời gian</th>
+                  <th style="width:110px">Kết quả</th>
+                </tr>
+              </thead>
+              <tbody>
+                
+            <tr class="test-row" data-status="passed" data-cat="positive" data-search="test_admin_ai_chat_prompts_history_and_dual_role_help kiểm tra admin mở widget trợ lý ai: có gợi ý admin, xem lịch sử ai chat (4 phiên từ db) và hỏi tính năng admin/học viên. 05. trợ lý chat ai &amp; hỗ trợ 1-1">
+              <td class="col-idx">01</td>
+              <td class="col-name">
+                <div class="tc-desc">Kiểm tra Admin mở widget Trợ lý AI: có gợi ý Admin, xem lịch sử AI chat (4 phiên từ DB) và hỏi tính năng Admin/Học viên.</div>
+                <div class="tc-fn"><code>tests/functional_modules/05_ai_chat_and_support/test_admin_chat_and_support.py :: test_admin_ai_chat_prompts_history_and_dual_role_help</code></div>
+                
+              </td>
+              <td class="col-cat"><span class="badge badge-positive">Tích cực (Positive)</span></td>
+              <td class="col-dur">3.0s</td>
+              <td class="col-st"><span class="status-pill st-pass">PASSED</span></td>
+            </tr>
+            
+            <tr class="test-row" data-status="passed" data-cat="positive" data-search="test_admin_support_1_on_1_inbox_has_real_thread kiểm tra tab hộp thư hỗ trợ 1-1 trong /admin/community (có sẵn 1 thread thật trong chat_support_threads). 05. trợ lý chat ai &amp; hỗ trợ 1-1">
+              <td class="col-idx">02</td>
+              <td class="col-name">
+                <div class="tc-desc">Kiểm tra tab Hộp thư hỗ trợ 1-1 trong /admin/community (có sẵn 1 thread thật trong chat_support_threads).</div>
+                <div class="tc-fn"><code>tests/functional_modules/05_ai_chat_and_support/test_admin_chat_and_support.py :: test_admin_support_1_on_1_inbox_has_real_thread</code></div>
+                
+              </td>
+              <td class="col-cat"><span class="badge badge-positive">Tích cực (Positive)</span></td>
+              <td class="col-dur">2.0s</td>
+              <td class="col-st"><span class="status-pill st-pass">PASSED</span></td>
+            </tr>
+            
+            <tr class="test-row" data-status="passed" data-cat="security" data-search="test_admin_chat_widget_empty_message_blocked_and_quick_prompt_fill test tiêu cực widget chat ai admin: nút gửi tin rỗng bị khóa/không tạo bong bóng tin nhắn mới. 05. trợ lý chat ai &amp; hỗ trợ 1-1">
+              <td class="col-idx">03</td>
+              <td class="col-name">
+                <div class="tc-desc">Test tiêu cực widget Chat AI Admin: nút gửi tin rỗng bị khóa/không tạo bong bóng tin nhắn mới.</div>
+                <div class="tc-fn"><code>tests/functional_modules/05_ai_chat_and_support/test_admin_chat_and_support.py :: test_admin_chat_widget_empty_message_blocked_and_quick_prompt_fill</code></div>
+                
+              </td>
+              <td class="col-cat"><span class="badge badge-security">Bảo mật / RBAC</span></td>
+              <td class="col-dur">2.0s</td>
+              <td class="col-st"><span class="status-pill st-pass">PASSED</span></td>
+            </tr>
+            
+            <tr class="test-row" data-status="passed" data-cat="security" data-search="test_student_chat_widget_empty_validation_rbac_and_tabs kiểm tra widget chat của học viên: không gửi được tin rỗng, phân quyền chặn lộ tính năng admin, chuyển 3 tab và gửi tin hỗ trợ 1-1. 05. trợ lý chat ai &amp; hỗ trợ 1-1">
+              <td class="col-idx">04</td>
+              <td class="col-name">
+                <div class="tc-desc">Kiểm tra widget Chat của học viên: không gửi được tin rỗng, phân quyền chặn lộ tính năng Admin, chuyển 3 tab và gửi tin Hỗ trợ 1-1.</div>
+                <div class="tc-fn"><code>tests/functional_modules/05_ai_chat_and_support/test_student_chat_widget.py :: test_student_chat_widget_empty_validation_rbac_and_tabs</code></div>
+                
+              </td>
+              <td class="col-cat"><span class="badge badge-security">Bảo mật / RBAC</span></td>
+              <td class="col-dur">6.0s</td>
+              <td class="col-st"><span class="status-pill st-pass">PASSED</span></td>
+            </tr>
+            
+              </tbody>
+            </table>
+          </div>
+        </section>
+        
+        <section class="module-card" id="mod-06_admin_overview_and_header">
+          <div class="module-head" onclick="this.parentElement.classList.toggle('collapsed')">
+            <div>
+              <h3>06. Tổng quan Admin, Chuông thông báo &amp; Hồ sơ</h3>
+              <p>Redirect /admin, biểu đồ 7/30 ngày, trạng thái tiếng Việt, tìm kiếm nhanh Header, thông báo &amp; lịch sử thao tác.</p>
+            </div>
+            <div class="module-stats">
+              <span class="mod-time">00m 08s</span>
+              <span class="mod-badge mod-badge-ok">4/4 Passed</span>
+            </div>
+          </div>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th style="width:52px">STT</th>
+                  <th>Kịch bản kiểm thử &amp; Mô tả chi tiết</th>
+                  <th style="width:165px">Phân loại</th>
+                  <th style="width:90px">Thời gian</th>
+                  <th style="width:110px">Kết quả</th>
+                </tr>
+              </thead>
+              <tbody>
+                
+            <tr class="test-row" data-status="passed" data-cat="negative" data-search="test_admin_header_quick_search_positive_and_negative kiểm tra thanh tìm kiếm nhanh trên adminheader: gõ từ khóa hợp lệ điều hướng được &amp; từ khóa rác báo không tìm thấy. 06. tổng quan admin, chuông thông báo &amp; hồ sơ">
+              <td class="col-idx">01</td>
+              <td class="col-name">
+                <div class="tc-desc">Kiểm tra thanh tìm kiếm nhanh trên AdminHeader: gõ từ khóa hợp lệ điều hướng được &amp; từ khóa rác báo không tìm thấy.</div>
+                <div class="tc-fn"><code>tests/functional_modules/06_admin_overview_and_header/test_admin_header_notifications_profile.py :: test_admin_header_quick_search_positive_and_negative</code></div>
+                
+              </td>
+              <td class="col-cat"><span class="badge badge-negative">Tiêu cực / Validate</span></td>
+              <td class="col-dur">2.0s</td>
+              <td class="col-st"><span class="status-pill st-pass">PASSED</span></td>
+            </tr>
+            
+            <tr class="test-row" data-status="passed" data-cat="positive" data-search="test_admin_header_notifications_bell_and_profile_activity_modals kiểm tra chuông thông báo admin (có sẵn 41 notifications), hộp thoại hồ sơ, đổi mật khẩu (validate) và hoạt động gần đây. 06. tổng quan admin, chuông thông báo &amp; hồ sơ">
+              <td class="col-idx">02</td>
+              <td class="col-name">
+                <div class="tc-desc">Kiểm tra chuông thông báo Admin (có sẵn 41 notifications), hộp thoại Hồ sơ, Đổi mật khẩu (validate) và Hoạt động gần đây.</div>
+                <div class="tc-fn"><code>tests/functional_modules/06_admin_overview_and_header/test_admin_header_notifications_profile.py :: test_admin_header_notifications_bell_and_profile_activity_modals</code></div>
+                
+              </td>
+              <td class="col-cat"><span class="badge badge-positive">Tích cực (Positive)</span></td>
+              <td class="col-dur">2.0s</td>
+              <td class="col-st"><span class="status-pill st-pass">PASSED</span></td>
+            </tr>
+            
+            <tr class="test-row" data-status="passed" data-cat="positive" data-search="test_admin_overview_metrics_chart_range_and_vietnamese_import_statuses kiểm tra /admin redirect về /admin/overview, chỉ số hệ thống, biểu đồ 7/30 ngày, nút làm mới và trạng thái tiếng việt. 06. tổng quan admin, chuông thông báo &amp; hồ sơ">
+              <td class="col-idx">03</td>
+              <td class="col-name">
+                <div class="tc-desc">Kiểm tra /admin redirect về /admin/overview, chỉ số hệ thống, biểu đồ 7/30 ngày, nút Làm mới và trạng thái tiếng Việt.</div>
+                <div class="tc-fn"><code>tests/functional_modules/06_admin_overview_and_header/test_admin_overview.py :: test_admin_overview_metrics_chart_range_and_vietnamese_import_statuses</code></div>
+                
+              </td>
+              <td class="col-cat"><span class="badge badge-positive">Tích cực (Positive)</span></td>
+              <td class="col-dur">3.0s</td>
+              <td class="col-st"><span class="status-pill st-pass">PASSED</span></td>
+            </tr>
+            
+            <tr class="test-row" data-status="passed" data-cat="positive" data-search="test_admin_overview_sidebar_links_navigation kiểm tra thanh điều hướng admin sidebar chuyển đúng tới các phân hệ quản lý người dùng &amp; dữ liệu. 06. tổng quan admin, chuông thông báo &amp; hồ sơ">
+              <td class="col-idx">04</td>
+              <td class="col-name">
+                <div class="tc-desc">Kiểm tra thanh điều hướng Admin Sidebar chuyển đúng tới các phân hệ Quản lý người dùng &amp; Dữ liệu.</div>
+                <div class="tc-fn"><code>tests/functional_modules/06_admin_overview_and_header/test_admin_overview.py :: test_admin_overview_sidebar_links_navigation</code></div>
+                
+              </td>
+              <td class="col-cat"><span class="badge badge-positive">Tích cực (Positive)</span></td>
+              <td class="col-dur">1.0s</td>
+              <td class="col-st"><span class="status-pill st-pass">PASSED</span></td>
+            </tr>
+            
+              </tbody>
+            </table>
+          </div>
+        </section>
+        
+        <section class="module-card" id="mod-07_admin_users">
+          <div class="module-head" onclick="this.parentElement.classList.toggle('collapsed')">
+            <div>
+              <h3>07. Quản lý tài khoản &amp; Phân quyền (Admin Users)</h3>
+              <p>Tìm kiếm, lọc vai trò/trạng thái, phân trang, tự bảo vệ tài khoản Admin, validation tiêu cực &amp; CRUD tạo/sửa/khóa/mở.</p>
+            </div>
+            <div class="module-stats">
+              <span class="mod-time">00m 15s</span>
+              <span class="mod-badge mod-badge-ok">2/2 Passed</span>
+            </div>
+          </div>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th style="width:52px">STT</th>
+                  <th>Kịch bản kiểm thử &amp; Mô tả chi tiết</th>
+                  <th style="width:165px">Phân loại</th>
+                  <th style="width:90px">Thời gian</th>
+                  <th style="width:110px">Kết quả</th>
+                </tr>
+              </thead>
+              <tbody>
+                
+            <tr class="test-row" data-status="passed" data-cat="negative" data-search="test_admin_users_filter_search_pagination_and_negative_validation kiểm tra /admin/users: lọc vai trò/trạng thái, tìm kiếm kết quả rỗng, đổi số dòng trang và validate form tạo tài khoản. 07. quản lý tài khoản &amp; phân quyền (admin users)">
+              <td class="col-idx">01</td>
+              <td class="col-name">
+                <div class="tc-desc">Kiểm tra /admin/users: lọc vai trò/trạng thái, tìm kiếm kết quả rỗng, đổi số dòng trang và validate form tạo tài khoản.</div>
+                <div class="tc-fn"><code>tests/functional_modules/07_admin_users/test_admin_users.py :: test_admin_users_filter_search_pagination_and_negative_validation</code></div>
+                
+              </td>
+              <td class="col-cat"><span class="badge badge-negative">Tiêu cực / Validate</span></td>
+              <td class="col-dur">7.0s</td>
+              <td class="col-st"><span class="status-pill st-pass">PASSED</span></td>
+            </tr>
+            
+            <tr class="test-row" data-status="passed" data-cat="positive" data-search="test_admin_users_create_edit_lock_unlock_lifecycle test tích cực crud quản lý tài khoản: tạo mới -&gt; tìm thấy -&gt; sửa tên -&gt; khóa tài khoản -&gt; mở khóa lại. 07. quản lý tài khoản &amp; phân quyền (admin users)">
+              <td class="col-idx">02</td>
+              <td class="col-name">
+                <div class="tc-desc">Test tích cực CRUD Quản lý tài khoản: Tạo mới -&gt; Tìm thấy -&gt; Sửa tên -&gt; Khóa tài khoản -&gt; Mở khóa lại.</div>
+                <div class="tc-fn"><code>tests/functional_modules/07_admin_users/test_admin_users.py :: test_admin_users_create_edit_lock_unlock_lifecycle</code></div>
+                
+              </td>
+              <td class="col-cat"><span class="badge badge-positive">Tích cực (Positive)</span></td>
+              <td class="col-dur">8.0s</td>
+              <td class="col-st"><span class="status-pill st-pass">PASSED</span></td>
+            </tr>
+            
+              </tbody>
+            </table>
+          </div>
+        </section>
+        
+        <section class="module-card" id="mod-08_admin_billing">
+          <div class="module-head" onclick="this.parentElement.classList.toggle('collapsed')">
+            <div>
+              <h3>08. Quản lý Gói học &amp; Giao dịch (Admin Billing)</h3>
+              <p>Tab Gói học &amp; Lượt mua, tạo/sửa/xóa gói nháp, lọc trạng thái/cổng VietQR và xem chi tiết hóa đơn giao dịch.</p>
+            </div>
+            <div class="module-stats">
+              <span class="mod-time">00m 18s</span>
+              <span class="mod-badge mod-badge-ok">2/2 Passed</span>
+            </div>
+          </div>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th style="width:52px">STT</th>
+                  <th>Kịch bản kiểm thử &amp; Mô tả chi tiết</th>
+                  <th style="width:165px">Phân loại</th>
+                  <th style="width:90px">Thời gian</th>
+                  <th style="width:110px">Kết quả</th>
+                </tr>
+              </thead>
+              <tbody>
+                
+            <tr class="test-row" data-status="passed" data-cat="negative" data-search="test_admin_subscriptions_tabs_filters_and_plan_lifecycle kiểm tra /admin/billing/subscriptions: lọc gói, xem tab lượt mua (10 rows), validate tiêu cực và tạo/xóa gói nháp. 08. quản lý gói học &amp; giao dịch (admin billing)">
+              <td class="col-idx">01</td>
+              <td class="col-name">
+                <div class="tc-desc">Kiểm tra /admin/billing/subscriptions: lọc gói, xem tab Lượt mua (10 rows), validate tiêu cực và tạo/xóa gói nháp.</div>
+                <div class="tc-fn"><code>tests/functional_modules/08_admin_billing/test_admin_subscriptions.py :: test_admin_subscriptions_tabs_filters_and_plan_lifecycle</code></div>
+                
+              </td>
+              <td class="col-cat"><span class="badge badge-negative">Tiêu cực / Validate</span></td>
+              <td class="col-dur">14.0s</td>
+              <td class="col-st"><span class="status-pill st-pass">PASSED</span></td>
+            </tr>
+            
+            <tr class="test-row" data-status="passed" data-cat="negative" data-search="test_admin_transactions_summary_filters_and_receipt_modal kiểm tra /admin/billing/transactions: bộ lọc trạng thái, cổng thanh toán, tìm kiếm tiêu cực và mở/đóng hóa đơn (khi có dữ liệu). 08. quản lý gói học &amp; giao dịch (admin billing)">
+              <td class="col-idx">02</td>
+              <td class="col-name">
+                <div class="tc-desc">Kiểm tra /admin/billing/transactions: bộ lọc trạng thái, cổng thanh toán, tìm kiếm tiêu cực và mở/đóng hóa đơn (khi có dữ liệu).</div>
+                <div class="tc-fn"><code>tests/functional_modules/08_admin_billing/test_admin_transactions.py :: test_admin_transactions_summary_filters_and_receipt_modal</code></div>
+                
+              </td>
+              <td class="col-cat"><span class="badge badge-negative">Tiêu cực / Validate</span></td>
+              <td class="col-dur">4.0s</td>
+              <td class="col-st"><span class="status-pill st-pass">PASSED</span></td>
+            </tr>
+            
+              </tbody>
+            </table>
+          </div>
+        </section>
+        
+        <section class="module-card" id="mod-09_admin_data_import">
+          <div class="module-head" onclick="this.parentElement.classList.toggle('collapsed')">
+            <div>
+              <h3>09. Quản lý Nhập dữ liệu hệ thống (Data Import)</h3>
+              <p>Mở modal Tạo lượt nhập, khóa nút xử lý khi chưa chọn file và từ chối an toàn file sai định dạng (.bin).</p>
+            </div>
+            <div class="module-stats">
+              <span class="mod-time">00m 07s</span>
+              <span class="mod-badge mod-badge-ok">1/1 Passed</span>
+            </div>
+          </div>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th style="width:52px">STT</th>
+                  <th>Kịch bản kiểm thử &amp; Mô tả chi tiết</th>
+                  <th style="width:165px">Phân loại</th>
+                  <th style="width:90px">Thời gian</th>
+                  <th style="width:110px">Kết quả</th>
+                </tr>
+              </thead>
+              <tbody>
+                
+            <tr class="test-row" data-status="passed" data-cat="negative" data-search="test_admin_data_import_modal_and_negative_invalid_file kiểm tra màn hình hệ thống / dữ liệu (/admin/data/import): mở form tạo lượt nhập, khóa nút xử lý khi chưa có file, từ chối file rỗng/sai nội dung. 09. quản lý nhập dữ liệu hệ thống (data import)">
+              <td class="col-idx">01</td>
+              <td class="col-name">
+                <div class="tc-desc">Kiểm tra màn hình Hệ thống / Dữ liệu (/admin/data/import): mở form Tạo lượt nhập, khóa nút xử lý khi chưa có file, từ chối file rỗng/sai nội dung.</div>
+                <div class="tc-fn"><code>tests/functional_modules/09_admin_data_import/test_admin_data_import.py :: test_admin_data_import_modal_and_negative_invalid_file</code></div>
+                
+              </td>
+              <td class="col-cat"><span class="badge badge-negative">Tiêu cực / Validate</span></td>
+              <td class="col-dur">7.0s</td>
+              <td class="col-st"><span class="status-pill st-pass">PASSED</span></td>
+            </tr>
+            
+              </tbody>
+            </table>
+          </div>
+        </section>
+        
+        <section class="module-card" id="mod-10_admin_settings">
+          <div class="module-head" onclick="this.parentElement.classList.toggle('collapsed')">
+            <div>
+              <h3>10. Cài đặt hệ thống (System Settings)</h3>
+              <p>Nút Khôi phục, validate tên hệ thống/email sai, lưu cấu hình vào PostgreSQL và khôi phục nguyên trạng.</p>
+            </div>
+            <div class="module-stats">
+              <span class="mod-time">00m 08s</span>
+              <span class="mod-badge mod-badge-ok">1/1 Passed</span>
+            </div>
+          </div>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th style="width:52px">STT</th>
+                  <th>Kịch bản kiểm thử &amp; Mô tả chi tiết</th>
+                  <th style="width:165px">Phân loại</th>
+                  <th style="width:90px">Thời gian</th>
+                  <th style="width:110px">Kết quả</th>
+                </tr>
+              </thead>
+              <tbody>
+                
+            <tr class="test-row" data-status="passed" data-cat="negative" data-search="test_admin_system_settings_load_validation_save_and_restore kiểm tra /admin/settings: tải cấu hình từ postgresql, validate email/tên hệ thống tiêu cực, lưu và khôi phục nguyên trạng. 10. cài đặt hệ thống (system settings)">
+              <td class="col-idx">01</td>
+              <td class="col-name">
+                <div class="tc-desc">Kiểm tra /admin/settings: tải cấu hình từ PostgreSQL, validate email/tên hệ thống tiêu cực, lưu và khôi phục nguyên trạng.</div>
+                <div class="tc-fn"><code>tests/functional_modules/10_admin_settings/test_admin_settings.py :: test_admin_system_settings_load_validation_save_and_restore</code></div>
+                
+              </td>
+              <td class="col-cat"><span class="badge badge-negative">Tiêu cực / Validate</span></td>
+              <td class="col-dur">8.0s</td>
+              <td class="col-st"><span class="status-pill st-pass">PASSED</span></td>
+            </tr>
+            
+              </tbody>
+            </table>
+          </div>
+        </section>
+        
+        <section class="module-card" id="mod-11_vocabulary">
+          <div class="module-head" onclick="this.parentElement.classList.toggle('collapsed')">
+            <div>
+              <h3>11. Kho Từ vựng TOEIC (Vocabulary Student &amp; Admin)</h3>
+              <p>Thống kê từ vựng, cập nhật mục tiêu ngày, kiểm tra ôn tập đến hạn, mở bộ từ học &amp; quản trị các tab Kho từ vựng.</p>
+            </div>
+            <div class="module-stats">
+              <span class="mod-time">00m 34s</span>
+              <span class="mod-badge mod-badge-ok">8/8 Passed</span>
+            </div>
+          </div>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th style="width:52px">STT</th>
+                  <th>Kịch bản kiểm thử &amp; Mô tả chi tiết</th>
+                  <th style="width:165px">Phân loại</th>
+                  <th style="width:90px">Thời gian</th>
+                  <th style="width:110px">Kết quả</th>
+                </tr>
+              </thead>
+              <tbody>
+                
+            <tr class="test-row" data-status="passed" data-cat="positive" data-search="test_student_vocabulary_dashboard_goal_and_learning_set test tích cực &amp; kiểm tra giới hạn: học viên xem trang từ vựng, cập nhật mục tiêu ngày và mở bộ từ học. 11. kho từ vựng toeic (vocabulary student &amp; admin)">
+              <td class="col-idx">01</td>
+              <td class="col-name">
+                <div class="tc-desc">Test tích cực &amp; kiểm tra giới hạn: Học viên xem trang Từ vựng, cập nhật mục tiêu ngày và mở bộ từ học.</div>
+                <div class="tc-fn"><code>tests/extended_modules/11_vocabulary/test_vocabulary.py :: test_student_vocabulary_dashboard_goal_and_learning_set</code></div>
+                
+              </td>
+              <td class="col-cat"><span class="badge badge-positive">Tích cực (Positive)</span></td>
+              <td class="col-dur">14.0s</td>
+              <td class="col-st"><span class="status-pill st-pass">PASSED</span></td>
+            </tr>
+            
+            <tr class="test-row" data-status="passed" data-cat="negative" data-search="test_admin_vocabulary_tabs_search_and_negative_filter test tích cực + tiêu cực admin từ vựng: chuyển đủ các tab quản trị và lọc từ khóa không tồn tại. 11. kho từ vựng toeic (vocabulary student &amp; admin)">
+              <td class="col-idx">02</td>
+              <td class="col-name">
+                <div class="tc-desc">Test tích cực + tiêu cực Admin Từ vựng: chuyển đủ các tab quản trị và lọc từ khóa không tồn tại.</div>
+                <div class="tc-fn"><code>tests/extended_modules/11_vocabulary/test_vocabulary.py :: test_admin_vocabulary_tabs_search_and_negative_filter</code></div>
+                
+              </td>
+              <td class="col-cat"><span class="badge badge-negative">Tiêu cực / Validate</span></td>
+              <td class="col-dur">12.0s</td>
+              <td class="col-st"><span class="status-pill st-pass">PASSED</span></td>
+            </tr>
+            
+            <tr class="test-row" data-status="passed" data-cat="positive" data-search="test_student_vocabulary_games_hub_renders_and_filters kiểm tra trung tâm trò chơi từ vựng (/vocabulary/games): đủ 4-5 game và bộ lọc thể loại. 11. kho từ vựng toeic (vocabulary student &amp; admin)">
+              <td class="col-idx">03</td>
+              <td class="col-name">
+                <div class="tc-desc">Kiểm tra trung tâm Trò chơi từ vựng (/vocabulary/games): đủ 4-5 game và bộ lọc thể loại.</div>
+                <div class="tc-fn"><code>tests/extended_modules/11_vocabulary/test_vocabulary_games_and_history.py :: test_student_vocabulary_games_hub_renders_and_filters</code></div>
+                
+              </td>
+              <td class="col-cat"><span class="badge badge-positive">Tích cực (Positive)</span></td>
+              <td class="col-dur">2.0s</td>
+              <td class="col-st"><span class="status-pill st-pass">PASSED</span></td>
+            </tr>
+            
+            <tr class="test-row" data-status="passed" data-cat="positive" data-search="test_student_vocabulary_matching_game_renders kiểm tra trang trò chơi ghép cặp từ vựng (/vocabulary/games/matching) tải an toàn không lỗi. 11. kho từ vựng toeic (vocabulary student &amp; admin)">
+              <td class="col-idx">04</td>
+              <td class="col-name">
+                <div class="tc-desc">Kiểm tra trang trò chơi Ghép cặp từ vựng (/vocabulary/games/matching) tải an toàn không lỗi.</div>
+                <div class="tc-fn"><code>tests/extended_modules/11_vocabulary/test_vocabulary_games_and_history.py :: test_student_vocabulary_matching_game_renders</code></div>
+                
+              </td>
+              <td class="col-cat"><span class="badge badge-positive">Tích cực (Positive)</span></td>
+              <td class="col-dur">0.0s</td>
+              <td class="col-st"><span class="status-pill st-pass">PASSED</span></td>
+            </tr>
+            
+            <tr class="test-row" data-status="passed" data-cat="positive" data-search="test_student_vocabulary_history_page_and_filter kiểm tra trang lịch sử học từ vựng (/vocabulary/history) và lọc theo từng loại hoạt động. 11. kho từ vựng toeic (vocabulary student &amp; admin)">
+              <td class="col-idx">05</td>
+              <td class="col-name">
+                <div class="tc-desc">Kiểm tra trang Lịch sử học từ vựng (/vocabulary/history) và lọc theo từng loại hoạt động.</div>
+                <div class="tc-fn"><code>tests/extended_modules/11_vocabulary/test_vocabulary_games_and_history.py :: test_student_vocabulary_history_page_and_filter</code></div>
+                
+              </td>
+              <td class="col-cat"><span class="badge badge-positive">Tích cực (Positive)</span></td>
+              <td class="col-dur">1.0s</td>
+              <td class="col-st"><span class="status-pill st-pass">PASSED</span></td>
+            </tr>
+            
+            <tr class="test-row" data-status="passed" data-cat="positive" data-search="test_student_vocabulary_set_flashcard_and_practice_routes kiểm tra vào chi tiết một bộ từ vựng (/vocabulary/[setid]) và kiểm tra các chế độ học. 11. kho từ vựng toeic (vocabulary student &amp; admin)">
+              <td class="col-idx">06</td>
+              <td class="col-name">
+                <div class="tc-desc">Kiểm tra vào chi tiết một bộ từ vựng (/vocabulary/[setId]) và kiểm tra các chế độ học.</div>
+                <div class="tc-fn"><code>tests/extended_modules/11_vocabulary/test_vocabulary_games_and_history.py :: test_student_vocabulary_set_flashcard_and_practice_routes</code></div>
+                
+              </td>
+              <td class="col-cat"><span class="badge badge-positive">Tích cực (Positive)</span></td>
+              <td class="col-dur">1.0s</td>
+              <td class="col-st"><span class="status-pill st-pass">PASSED</span></td>
+            </tr>
+            
+            <tr class="test-row" data-status="passed" data-cat="negative" data-search="test_admin_vocabulary_create_set_modal_validation test tiêu cực admin từ vựng: mở modal thêm bộ từ vựng mới, kiểm tra validate khi bỏ trống tên. 11. kho từ vựng toeic (vocabulary student &amp; admin)">
+              <td class="col-idx">07</td>
+              <td class="col-name">
+                <div class="tc-desc">Test tiêu cực Admin Từ vựng: mở modal Thêm bộ từ vựng mới, kiểm tra validate khi bỏ trống tên.</div>
+                <div class="tc-fn"><code>tests/extended_modules/11_vocabulary/test_vocabulary_games_and_history.py :: test_admin_vocabulary_create_set_modal_validation</code></div>
+                
+              </td>
+              <td class="col-cat"><span class="badge badge-negative">Tiêu cực / Validate</span></td>
+              <td class="col-dur">2.0s</td>
+              <td class="col-st"><span class="status-pill st-pass">PASSED</span></td>
+            </tr>
+            
+            <tr class="test-row" data-status="passed" data-cat="positive" data-search="test_admin_vocabulary_words_tab_search_and_reset kiểm tra tab từ vựng tổng hợp trong admin: tìm kiếm từ khóa rác không làm sập bảng. 11. kho từ vựng toeic (vocabulary student &amp; admin)">
+              <td class="col-idx">08</td>
+              <td class="col-name">
+                <div class="tc-desc">Kiểm tra tab Từ vựng tổng hợp trong Admin: tìm kiếm từ khóa rác không làm sập bảng.</div>
+                <div class="tc-fn"><code>tests/extended_modules/11_vocabulary/test_vocabulary_games_and_history.py :: test_admin_vocabulary_words_tab_search_and_reset</code></div>
+                
+              </td>
+              <td class="col-cat"><span class="badge badge-positive">Tích cực (Positive)</span></td>
+              <td class="col-dur">2.0s</td>
+              <td class="col-st"><span class="status-pill st-pass">PASSED</span></td>
+            </tr>
+            
+              </tbody>
+            </table>
+          </div>
+        </section>
+        
+        <section class="module-card" id="mod-12_grammar">
+          <div class="module-head" onclick="this.parentElement.classList.toggle('collapsed')">
+            <div>
+              <h3>12. Chuyên đề Ngữ pháp (Grammar Student &amp; Admin)</h3>
+              <p>Danh sách chuyên đề ngữ pháp, modal lý thuyết, điều hướng sổ tay &amp; quản trị câu hỏi/bẫy đề thi.</p>
+            </div>
+            <div class="module-stats">
+              <span class="mod-time">00m 14s</span>
+              <span class="mod-badge mod-badge-ok">8/8 Passed</span>
+            </div>
+          </div>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th style="width:52px">STT</th>
+                  <th>Kịch bản kiểm thử &amp; Mô tả chi tiết</th>
+                  <th style="width:165px">Phân loại</th>
+                  <th style="width:90px">Thời gian</th>
+                  <th style="width:110px">Kết quả</th>
+                </tr>
+              </thead>
+              <tbody>
+                
+            <tr class="test-row" data-status="passed" data-cat="positive" data-search="test_student_grammar_topics_metrics_and_subpages test tích cực ngữ pháp học viên: xem thống kê chuyên đề, kiểm tra tab phụ và mở lý thuyết chuyên đề. 12. chuyên đề ngữ pháp (grammar student &amp; admin)">
+              <td class="col-idx">01</td>
+              <td class="col-name">
+                <div class="tc-desc">Test tích cực Ngữ pháp học viên: xem thống kê chuyên đề, kiểm tra tab phụ và mở lý thuyết chuyên đề.</div>
+                <div class="tc-fn"><code>tests/extended_modules/12_grammar/test_grammar.py :: test_student_grammar_topics_metrics_and_subpages</code></div>
+                
+              </td>
+              <td class="col-cat"><span class="badge badge-positive">Tích cực (Positive)</span></td>
+              <td class="col-dur">2.0s</td>
+              <td class="col-st"><span class="status-pill st-pass">PASSED</span></td>
+            </tr>
+            
+            <tr class="test-row" data-status="passed" data-cat="negative" data-search="test_admin_grammar_tabs_and_negative_search_filter test tích cực + tiêu cực admin ngữ pháp: chuyển các tab chuyên đề/câu hỏi/kiểm duyệt/ma trận bẫy &amp; tìm rỗng. 12. chuyên đề ngữ pháp (grammar student &amp; admin)">
+              <td class="col-idx">02</td>
+              <td class="col-name">
+                <div class="tc-desc">Test tích cực + tiêu cực Admin Ngữ pháp: chuyển các tab chuyên đề/câu hỏi/kiểm duyệt/ma trận bẫy &amp; tìm rỗng.</div>
+                <div class="tc-fn"><code>tests/extended_modules/12_grammar/test_grammar.py :: test_admin_grammar_tabs_and_negative_search_filter</code></div>
+                
+              </td>
+              <td class="col-cat"><span class="badge badge-negative">Tiêu cực / Validate</span></td>
+              <td class="col-dur">6.0s</td>
+              <td class="col-st"><span class="status-pill st-pass">PASSED</span></td>
+            </tr>
+            
+            <tr class="test-row" data-status="passed" data-cat="positive" data-search="test_student_grammar_path_page_loads_score_groups kiểm tra trang bản đồ lộ trình ngữ pháp (/grammar/path) tải đủ thống kê tiến độ. 12. chuyên đề ngữ pháp (grammar student &amp; admin)">
+              <td class="col-idx">03</td>
+              <td class="col-name">
+                <div class="tc-desc">Kiểm tra trang Bản Đồ Lộ Trình Ngữ Pháp (/grammar/path) tải đủ thống kê tiến độ.</div>
+                <div class="tc-fn"><code>tests/extended_modules/12_grammar/test_grammar_subpages.py :: test_student_grammar_path_page_loads_score_groups</code></div>
+                
+              </td>
+              <td class="col-cat"><span class="badge badge-positive">Tích cực (Positive)</span></td>
+              <td class="col-dur">0.0s</td>
+              <td class="col-st"><span class="status-pill st-pass">PASSED</span></td>
+            </tr>
+            
+            <tr class="test-row" data-status="passed" data-cat="positive" data-search="test_student_grammar_review_srs_page_loads kiểm tra trang ôn tập hôm nay srs (/grammar/review) tải sạch với học viên mới hoặc có lịch ôn. 12. chuyên đề ngữ pháp (grammar student &amp; admin)">
+              <td class="col-idx">04</td>
+              <td class="col-name">
+                <div class="tc-desc">Kiểm tra trang Ôn Tập Hôm Nay SRS (/grammar/review) tải sạch với học viên mới hoặc có lịch ôn.</div>
+                <div class="tc-fn"><code>tests/extended_modules/12_grammar/test_grammar_subpages.py :: test_student_grammar_review_srs_page_loads</code></div>
+                
+              </td>
+              <td class="col-cat"><span class="badge badge-positive">Tích cực (Positive)</span></td>
+              <td class="col-dur">0.0s</td>
+              <td class="col-st"><span class="status-pill st-pass">PASSED</span></td>
+            </tr>
+            
+            <tr class="test-row" data-status="passed" data-cat="positive" data-search="test_student_grammar_mistakes_and_traps_page_loads kiểm tra trang lỗi của tôi &amp; bẫy đề thi (/grammar/mistakes) tải đúng dữ liệu phân tích. 12. chuyên đề ngữ pháp (grammar student &amp; admin)">
+              <td class="col-idx">05</td>
+              <td class="col-name">
+                <div class="tc-desc">Kiểm tra trang Lỗi Của Tôi &amp; Bẫy Đề Thi (/grammar/mistakes) tải đúng dữ liệu phân tích.</div>
+                <div class="tc-fn"><code>tests/extended_modules/12_grammar/test_grammar_subpages.py :: test_student_grammar_mistakes_and_traps_page_loads</code></div>
+                
+              </td>
+              <td class="col-cat"><span class="badge badge-positive">Tích cực (Positive)</span></td>
+              <td class="col-dur">0.0s</td>
+              <td class="col-st"><span class="status-pill st-pass">PASSED</span></td>
+            </tr>
+            
+            <tr class="test-row" data-status="passed" data-cat="positive" data-search="test_student_grammar_settings_load_and_save kiểm tra trang cài đặt học tập ngữ pháp (/grammar/settings): chọn mục tiêu 30 phút và lưu vào db. 12. chuyên đề ngữ pháp (grammar student &amp; admin)">
+              <td class="col-idx">06</td>
+              <td class="col-name">
+                <div class="tc-desc">Kiểm tra trang Cài Đặt Học Tập Ngữ Pháp (/grammar/settings): chọn mục tiêu 30 phút và lưu vào DB.</div>
+                <div class="tc-fn"><code>tests/extended_modules/12_grammar/test_grammar_subpages.py :: test_student_grammar_settings_load_and_save</code></div>
+                
+              </td>
+              <td class="col-cat"><span class="badge badge-positive">Tích cực (Positive)</span></td>
+              <td class="col-dur">2.0s</td>
+              <td class="col-st"><span class="status-pill st-pass">PASSED</span></td>
+            </tr>
+            
+            <tr class="test-row" data-status="passed" data-cat="positive" data-search="test_admin_grammar_create_topic_modal_open_and_close kiểm tra admin ngữ pháp mở modal thêm chuyên đề mới và đóng/hủy an toàn. 12. chuyên đề ngữ pháp (grammar student &amp; admin)">
+              <td class="col-idx">07</td>
+              <td class="col-name">
+                <div class="tc-desc">Kiểm tra Admin Ngữ pháp mở modal Thêm chuyên đề mới và đóng/hủy an toàn.</div>
+                <div class="tc-fn"><code>tests/extended_modules/12_grammar/test_grammar_subpages.py :: test_admin_grammar_create_topic_modal_open_and_close</code></div>
+                
+              </td>
+              <td class="col-cat"><span class="badge badge-positive">Tích cực (Positive)</span></td>
+              <td class="col-dur">2.0s</td>
+              <td class="col-st"><span class="status-pill st-pass">PASSED</span></td>
+            </tr>
+            
+            <tr class="test-row" data-status="passed" data-cat="positive" data-search="test_admin_grammar_traps_matrix_and_curriculum_views kiểm tra chuyển các tab ma trận bẫy và cấu hình giáo trình trong admin ngữ pháp. 12. chuyên đề ngữ pháp (grammar student &amp; admin)">
+              <td class="col-idx">08</td>
+              <td class="col-name">
+                <div class="tc-desc">Kiểm tra chuyển các tab Ma trận bẫy và Cấu hình giáo trình trong Admin Ngữ pháp.</div>
+                <div class="tc-fn"><code>tests/extended_modules/12_grammar/test_grammar_subpages.py :: test_admin_grammar_traps_matrix_and_curriculum_views</code></div>
+                
+              </td>
+              <td class="col-cat"><span class="badge badge-positive">Tích cực (Positive)</span></td>
+              <td class="col-dur">2.0s</td>
+              <td class="col-st"><span class="status-pill st-pass">PASSED</span></td>
+            </tr>
+            
+              </tbody>
+            </table>
+          </div>
+        </section>
+        
+        <section class="module-card" id="mod-13_reading">
+          <div class="module-head" onclick="this.parentElement.classList.toggle('collapsed')">
+            <div>
+              <h3>13. Luyện đọc Reading (Practice &amp; Test Mode)</h3>
+              <p>Chọn chế độ Luyện tập vs Test, Ẩn/Hiện bảng câu hỏi, xác nhận Làm tiếp/Nộp bài, chấm điểm &amp; Xem lại từng câu.</p>
+            </div>
+            <div class="module-stats">
+              <span class="mod-time">00m 31s</span>
+              <span class="mod-badge mod-badge-ok">5/5 Passed</span>
+            </div>
+          </div>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th style="width:52px">STT</th>
+                  <th>Kịch bản kiểm thử &amp; Mô tả chi tiết</th>
+                  <th style="width:165px">Phân loại</th>
+                  <th style="width:90px">Thời gian</th>
+                  <th style="width:110px">Kết quả</th>
+                </tr>
+              </thead>
+              <tbody>
+                
+            <tr class="test-row" data-status="passed" data-cat="positive" data-search="test_student_reading_practice_and_test_mode_e2e test toàn diện reading học viên: lý thuyết, chọn chế độ luyện tập vs test, ẩn/hiện bảng câu, nộp bài &amp; xem lại. 13. luyện đọc reading (practice &amp; test mode)">
+              <td class="col-idx">01</td>
+              <td class="col-name">
+                <div class="tc-desc">Test toàn diện Reading học viên: Lý thuyết, Chọn chế độ Luyện tập vs Test, Ẩn/Hiện bảng câu, Nộp bài &amp; Xem lại.</div>
+                <div class="tc-fn"><code>tests/extended_modules/13_reading/test_reading.py :: test_student_reading_practice_and_test_mode_e2e</code></div>
+                
+              </td>
+              <td class="col-cat"><span class="badge badge-positive">Tích cực (Positive)</span></td>
+              <td class="col-dur">11.0s</td>
+              <td class="col-st"><span class="status-pill st-pass">PASSED</span></td>
+            </tr>
+            
+            <tr class="test-row" data-status="passed" data-cat="negative" data-search="test_admin_reading_tabs_and_negative_search test tích cực + tiêu cực admin reading: chuyển các tab quản lý &amp; lọc bài đọc không tồn tại. 13. luyện đọc reading (practice &amp; test mode)">
+              <td class="col-idx">02</td>
+              <td class="col-name">
+                <div class="tc-desc">Test tích cực + tiêu cực Admin Reading: chuyển các tab quản lý &amp; lọc bài đọc không tồn tại.</div>
+                <div class="tc-fn"><code>tests/extended_modules/13_reading/test_reading.py :: test_admin_reading_tabs_and_negative_search</code></div>
+                
+              </td>
+              <td class="col-cat"><span class="badge badge-negative">Tiêu cực / Validate</span></td>
+              <td class="col-dur">5.0s</td>
+              <td class="col-st"><span class="status-pill st-pass">PASSED</span></td>
+            </tr>
+            
+            <tr class="test-row" data-status="passed" data-cat="positive" data-search="test_student_reading_practice_mode_immediate_feedback test reading chế độ luyện tập: chọn đáp án xem giải thích ngay lập tức và từ vựng câu đó. 13. luyện đọc reading (practice &amp; test mode)">
+              <td class="col-idx">03</td>
+              <td class="col-name">
+                <div class="tc-desc">Test Reading chế độ Luyện tập: chọn đáp án xem giải thích ngay lập tức và từ vựng câu đó.</div>
+                <div class="tc-fn"><code>tests/extended_modules/13_reading/test_reading.py :: test_student_reading_practice_mode_immediate_feedback</code></div>
+                
+              </td>
+              <td class="col-cat"><span class="badge badge-positive">Tích cực (Positive)</span></td>
+              <td class="col-dur">4.0s</td>
+              <td class="col-st"><span class="status-pill st-pass">PASSED</span></td>
+            </tr>
+            
+            <tr class="test-row" data-status="passed" data-cat="positive" data-search="test_student_reading_test_mode_redo_resets_progress test reading chế độ test: nộp bài rồi bấm làm lại bài sẽ reset sạch đáp án về 0/2. 13. luyện đọc reading (practice &amp; test mode)">
+              <td class="col-idx">04</td>
+              <td class="col-name">
+                <div class="tc-desc">Test Reading chế độ Test: nộp bài rồi bấm Làm lại bài sẽ reset sạch đáp án về 0/2.</div>
+                <div class="tc-fn"><code>tests/extended_modules/13_reading/test_reading.py :: test_student_reading_test_mode_redo_resets_progress</code></div>
+                
+              </td>
+              <td class="col-cat"><span class="badge badge-positive">Tích cực (Positive)</span></td>
+              <td class="col-dur">7.0s</td>
+              <td class="col-st"><span class="status-pill st-pass">PASSED</span></td>
+            </tr>
+            
+            <tr class="test-row" data-status="passed" data-cat="positive" data-search="test_admin_reading_create_modal_and_part_filters kiểm tra admin reading mở modal thêm bài đọc mới, chuyển bộ lọc part 5/6/7 và đóng modal an toàn. 13. luyện đọc reading (practice &amp; test mode)">
+              <td class="col-idx">05</td>
+              <td class="col-name">
+                <div class="tc-desc">Kiểm tra Admin Reading mở modal Thêm bài đọc mới, chuyển bộ lọc Part 5/6/7 và đóng modal an toàn.</div>
+                <div class="tc-fn"><code>tests/extended_modules/13_reading/test_reading.py :: test_admin_reading_create_modal_and_part_filters</code></div>
+                
+              </td>
+              <td class="col-cat"><span class="badge badge-positive">Tích cực (Positive)</span></td>
+              <td class="col-dur">4.0s</td>
+              <td class="col-st"><span class="status-pill st-pass">PASSED</span></td>
+            </tr>
+            
+              </tbody>
+            </table>
+          </div>
+        </section>
+        
+        <section class="module-card" id="mod-14_listening">
+          <div class="module-head" onclick="this.parentElement.classList.toggle('collapsed')">
+            <div>
+              <h3>14. Luyện nghe Listening (Dictation &amp; Part 1–4)</h3>
+              <p>Chuyển đổi tab Dictation và Part 1–4, mở bài luyện nghe học viên &amp; quản trị danh mục bài nghe Admin.</p>
+            </div>
+            <div class="module-stats">
+              <span class="mod-time">00m 15s</span>
+              <span class="mod-badge mod-badge-ok">5/5 Passed</span>
+            </div>
+          </div>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th style="width:52px">STT</th>
+                  <th>Kịch bản kiểm thử &amp; Mô tả chi tiết</th>
+                  <th style="width:165px">Phân loại</th>
+                  <th style="width:90px">Thời gian</th>
+                  <th style="width:110px">Kết quả</th>
+                </tr>
+              </thead>
+              <tbody>
+                
+            <tr class="test-row" data-status="passed" data-cat="positive" data-search="test_student_listening_tabs_and_practice_modal test tích cực listening học viên: chuyển tab dictation &amp; part 1-4, mở modal luyện nghe nếu có card. 14. luyện nghe listening (dictation &amp; part 1–4)">
+              <td class="col-idx">01</td>
+              <td class="col-name">
+                <div class="tc-desc">Test tích cực Listening học viên: chuyển tab Dictation &amp; Part 1-4, mở modal luyện nghe nếu có card.</div>
+                <div class="tc-fn"><code>tests/extended_modules/14_listening/test_listening.py :: test_student_listening_tabs_and_practice_modal</code></div>
+                
+              </td>
+              <td class="col-cat"><span class="badge badge-positive">Tích cực (Positive)</span></td>
+              <td class="col-dur">3.0s</td>
+              <td class="col-st"><span class="status-pill st-pass">PASSED</span></td>
+            </tr>
+            
+            <tr class="test-row" data-status="passed" data-cat="negative" data-search="test_admin_listening_tabs_parts_and_negative_filter test tích cực + tiêu cực admin listening: chuyển tab chức năng, tab part 1-4 và tìm kiếm rỗng. 14. luyện nghe listening (dictation &amp; part 1–4)">
+              <td class="col-idx">02</td>
+              <td class="col-name">
+                <div class="tc-desc">Test tích cực + tiêu cực Admin Listening: chuyển tab chức năng, tab Part 1-4 và tìm kiếm rỗng.</div>
+                <div class="tc-fn"><code>tests/extended_modules/14_listening/test_listening.py :: test_admin_listening_tabs_parts_and_negative_filter</code></div>
+                
+              </td>
+              <td class="col-cat"><span class="badge badge-negative">Tiêu cực / Validate</span></td>
+              <td class="col-dur">5.0s</td>
+              <td class="col-st"><span class="status-pill st-pass">PASSED</span></td>
+            </tr>
+            
+            <tr class="test-row" data-status="passed" data-cat="positive" data-search="test_student_listening_year_filters_and_dictation_subtabs kiểm tra lọc bộ đề/năm và mở modal giỏ từ/lý thuyết nếu có ở trang listening học viên. 14. luyện nghe listening (dictation &amp; part 1–4)">
+              <td class="col-idx">03</td>
+              <td class="col-name">
+                <div class="tc-desc">Kiểm tra lọc bộ đề/năm và mở modal Giỏ từ/Lý thuyết nếu có ở trang Listening học viên.</div>
+                <div class="tc-fn"><code>tests/extended_modules/14_listening/test_listening.py :: test_student_listening_year_filters_and_dictation_subtabs</code></div>
+                
+              </td>
+              <td class="col-cat"><span class="badge badge-positive">Tích cực (Positive)</span></td>
+              <td class="col-dur">3.0s</td>
+              <td class="col-st"><span class="status-pill st-pass">PASSED</span></td>
+            </tr>
+            
+            <tr class="test-row" data-status="passed" data-cat="negative" data-search="test_admin_listening_create_modal_validation_and_close kiểm tra admin listening mở modal thêm bài nghe mới, kiểm tra validate và đóng an toàn. 14. luyện nghe listening (dictation &amp; part 1–4)">
+              <td class="col-idx">04</td>
+              <td class="col-name">
+                <div class="tc-desc">Kiểm tra Admin Listening mở modal Thêm bài nghe mới, kiểm tra validate và đóng an toàn.</div>
+                <div class="tc-fn"><code>tests/extended_modules/14_listening/test_listening.py :: test_admin_listening_create_modal_validation_and_close</code></div>
+                
+              </td>
+              <td class="col-cat"><span class="badge badge-negative">Tiêu cực / Validate</span></td>
+              <td class="col-dur">2.0s</td>
+              <td class="col-st"><span class="status-pill st-pass">PASSED</span></td>
+            </tr>
+            
+            <tr class="test-row" data-status="passed" data-cat="positive" data-search="test_admin_listening_bulk_import_modal_open_and_close kiểm tra admin listening mở modal import hàng loạt và đóng an toàn. 14. luyện nghe listening (dictation &amp; part 1–4)">
+              <td class="col-idx">05</td>
+              <td class="col-name">
+                <div class="tc-desc">Kiểm tra Admin Listening mở modal Import hàng loạt và đóng an toàn.</div>
+                <div class="tc-fn"><code>tests/extended_modules/14_listening/test_listening.py :: test_admin_listening_bulk_import_modal_open_and_close</code></div>
+                
+              </td>
+              <td class="col-cat"><span class="badge badge-positive">Tích cực (Positive)</span></td>
+              <td class="col-dur">2.0s</td>
+              <td class="col-st"><span class="status-pill st-pass">PASSED</span></td>
+            </tr>
+            
+              </tbody>
+            </table>
+          </div>
+        </section>
+        
+        <section class="module-card" id="mod-15_question_bank">
+          <div class="module-head" onclick="this.parentElement.classList.toggle('collapsed')">
+            <div>
+              <h3>15. Ngân hàng câu hỏi TOEIC (Question Bank)</h3>
+              <p>Chuyển đổi 4 quy trình Kho câu hỏi / Import / Chất lượng / Thùng rác, Stimulus dùng chung &amp; lọc tìm kiếm.</p>
+            </div>
+            <div class="module-stats">
+              <span class="mod-time">00m 03s</span>
+              <span class="mod-badge mod-badge-ok">4/4 Passed</span>
+            </div>
+          </div>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th style="width:52px">STT</th>
+                  <th>Kịch bản kiểm thử &amp; Mô tả chi tiết</th>
+                  <th style="width:165px">Phân loại</th>
+                  <th style="width:90px">Thời gian</th>
+                  <th style="width:110px">Kết quả</th>
+                </tr>
+              </thead>
+              <tbody>
+                
+            <tr class="test-row" data-status="passed" data-cat="negative" data-search="test_admin_question_bank_pillars_and_filters test tích cực + tiêu cực admin ngân hàng câu hỏi: chuyển 4 pillar quy trình, lọc part &amp; tìm mã không tồn tại. 15. ngân hàng câu hỏi toeic (question bank)">
+              <td class="col-idx">01</td>
+              <td class="col-name">
+                <div class="tc-desc">Test tích cực + tiêu cực Admin Ngân hàng câu hỏi: chuyển 4 pillar quy trình, lọc part &amp; tìm mã không tồn tại.</div>
+                <div class="tc-fn"><code>tests/extended_modules/15_question_bank/test_question_bank.py :: test_admin_question_bank_pillars_and_filters</code></div>
+                
+              </td>
+              <td class="col-cat"><span class="badge badge-negative">Tiêu cực / Validate</span></td>
+              <td class="col-dur">3.0s</td>
+              <td class="col-st"><span class="status-pill st-pass">PASSED</span></td>
+            </tr>
+            
+            <tr class="test-row" data-status="passed" data-cat="positive" data-search="test_admin_question_bank_part_and_origin_dropdown_filters kiểm tra lọc theo part (part_5/part_7) và nguồn (reading/mock_test) trong ngân hàng câu hỏi. 15. ngân hàng câu hỏi toeic (question bank)">
+              <td class="col-idx">02</td>
+              <td class="col-name">
+                <div class="tc-desc">Kiểm tra lọc theo Part (PART_5/PART_7) và Nguồn (READING/MOCK_TEST) trong Ngân hàng câu hỏi.</div>
+                <div class="tc-fn"><code>tests/extended_modules/15_question_bank/test_question_bank.py :: test_admin_question_bank_part_and_origin_dropdown_filters</code></div>
+                
+              </td>
+              <td class="col-cat"><span class="badge badge-positive">Tích cực (Positive)</span></td>
+              <td class="col-dur">0.0s</td>
+              <td class="col-st"><span class="status-pill st-pass">PASSED</span></td>
+            </tr>
+            
+            <tr class="test-row" data-status="passed" data-cat="negative" data-search="test_admin_question_bank_create_modal_validation_and_close test tiêu cực ngân hàng câu hỏi: mở modal tạo câu hỏi mới, bấm lưu rỗng và đóng modal. 15. ngân hàng câu hỏi toeic (question bank)">
+              <td class="col-idx">03</td>
+              <td class="col-name">
+                <div class="tc-desc">Test tiêu cực Ngân hàng câu hỏi: mở modal Tạo câu hỏi mới, bấm Lưu rỗng và đóng modal.</div>
+                <div class="tc-fn"><code>tests/extended_modules/15_question_bank/test_question_bank.py :: test_admin_question_bank_create_modal_validation_and_close</code></div>
+                
+              </td>
+              <td class="col-cat"><span class="badge badge-negative">Tiêu cực / Validate</span></td>
+              <td class="col-dur">0.0s</td>
+              <td class="col-st"><span class="status-pill st-pass">PASSED</span></td>
+            </tr>
+            
+            <tr class="test-row" data-status="passed" data-cat="positive" data-search="test_admin_question_bank_quality_subtabs kiểm tra chuyển các sub-tab xung đột, trùng lặp, từ vựng ai trong kiểm soát chất lượng. 15. ngân hàng câu hỏi toeic (question bank)">
+              <td class="col-idx">04</td>
+              <td class="col-name">
+                <div class="tc-desc">Kiểm tra chuyển các sub-tab Xung đột, Trùng lặp, Từ vựng AI trong Kiểm soát chất lượng.</div>
+                <div class="tc-fn"><code>tests/extended_modules/15_question_bank/test_question_bank.py :: test_admin_question_bank_quality_subtabs</code></div>
+                
+              </td>
+              <td class="col-cat"><span class="badge badge-positive">Tích cực (Positive)</span></td>
+              <td class="col-dur">0.0s</td>
+              <td class="col-st"><span class="status-pill st-pass">PASSED</span></td>
+            </tr>
+            
+              </tbody>
+            </table>
+          </div>
+        </section>
+        
+        <section class="module-card" id="mod-16_mock_tests">
+          <div class="module-head" onclick="this.parentElement.classList.toggle('collapsed')">
+            <div>
+              <h3>16. Phòng Thi thử TOEIC (Mock Tests)</h3>
+              <p>Bộ lọc Collection đề thi, mở luyện tập/thi thử học viên &amp; quản lý bài làm, quy đổi điểm TOEIC Admin.</p>
+            </div>
+            <div class="module-stats">
+              <span class="mod-time">00m 14s</span>
+              <span class="mod-badge mod-badge-ok">5/5 Passed</span>
+            </div>
+          </div>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th style="width:52px">STT</th>
+                  <th>Kịch bản kiểm thử &amp; Mô tả chi tiết</th>
+                  <th style="width:165px">Phân loại</th>
+                  <th style="width:90px">Thời gian</th>
+                  <th style="width:110px">Kết quả</th>
+                </tr>
+              </thead>
+              <tbody>
+                
+            <tr class="test-row" data-status="passed" data-cat="positive" data-search="test_student_mock_tests_collections_and_modals test tích cực phòng thi thử học viên: lọc bộ đề, mở chi tiết/thi thử hoặc luyện tập đề hiện có. 16. phòng thi thử toeic (mock tests)">
+              <td class="col-idx">01</td>
+              <td class="col-name">
+                <div class="tc-desc">Test tích cực Phòng thi thử học viên: lọc bộ đề, mở chi tiết/thi thử hoặc luyện tập đề hiện có.</div>
+                <div class="tc-fn"><code>tests/extended_modules/16_mock_tests/test_mock_tests.py :: test_student_mock_tests_collections_and_modals</code></div>
+                
+              </td>
+              <td class="col-cat"><span class="badge badge-positive">Tích cực (Positive)</span></td>
+              <td class="col-dur">2.0s</td>
+              <td class="col-st"><span class="status-pill st-pass">PASSED</span></td>
+            </tr>
+            
+            <tr class="test-row" data-status="passed" data-cat="negative" data-search="test_admin_mock_tests_tabs_and_negative_search test tích cực + tiêu cực admin đề thi thử: chuyển đủ 4 tab &amp; tìm tên đề thi không tồn tại. 16. phòng thi thử toeic (mock tests)">
+              <td class="col-idx">02</td>
+              <td class="col-name">
+                <div class="tc-desc">Test tích cực + tiêu cực Admin Đề thi thử: chuyển đủ 4 tab &amp; tìm tên đề thi không tồn tại.</div>
+                <div class="tc-fn"><code>tests/extended_modules/16_mock_tests/test_mock_tests.py :: test_admin_mock_tests_tabs_and_negative_search</code></div>
+                
+              </td>
+              <td class="col-cat"><span class="badge badge-negative">Tiêu cực / Validate</span></td>
+              <td class="col-dur">6.0s</td>
+              <td class="col-st"><span class="status-pill st-pass">PASSED</span></td>
+            </tr>
+            
+            <tr class="test-row" data-status="passed" data-cat="positive" data-search="test_student_mock_tests_transcript_vocab_and_history_modals kiểm tra mở modal từ vựng / transcript / lịch sử làm bài trong phòng thi thử học viên. 16. phòng thi thử toeic (mock tests)">
+              <td class="col-idx">03</td>
+              <td class="col-name">
+                <div class="tc-desc">Kiểm tra mở modal Từ vựng / Transcript / Lịch sử làm bài trong Phòng thi thử học viên.</div>
+                <div class="tc-fn"><code>tests/extended_modules/16_mock_tests/test_mock_tests.py :: test_student_mock_tests_transcript_vocab_and_history_modals</code></div>
+                
+              </td>
+              <td class="col-cat"><span class="badge badge-positive">Tích cực (Positive)</span></td>
+              <td class="col-dur">2.0s</td>
+              <td class="col-st"><span class="status-pill st-pass">PASSED</span></td>
+            </tr>
+            
+            <tr class="test-row" data-status="passed" data-cat="positive" data-search="test_admin_mock_tests_score_conversion_and_collections_tabs kiểm tra tab thang quy đổi điểm (raw to 990) và bộ đề collection trong admin mock tests. 16. phòng thi thử toeic (mock tests)">
+              <td class="col-idx">04</td>
+              <td class="col-name">
+                <div class="tc-desc">Kiểm tra tab Thang quy đổi điểm (Raw to 990) và Bộ đề Collection trong Admin Mock Tests.</div>
+                <div class="tc-fn"><code>tests/extended_modules/16_mock_tests/test_mock_tests.py :: test_admin_mock_tests_score_conversion_and_collections_tabs</code></div>
+                
+              </td>
+              <td class="col-cat"><span class="badge badge-positive">Tích cực (Positive)</span></td>
+              <td class="col-dur">2.0s</td>
+              <td class="col-st"><span class="status-pill st-pass">PASSED</span></td>
+            </tr>
+            
+            <tr class="test-row" data-status="passed" data-cat="positive" data-search="test_admin_mock_tests_compose_and_import_modals_open_close kiểm tra admin mock tests mở modal tạo đề từ ngân hàng &amp; tạo/import đề (7 part) rồi đóng sạch. 16. phòng thi thử toeic (mock tests)">
+              <td class="col-idx">05</td>
+              <td class="col-name">
+                <div class="tc-desc">Kiểm tra Admin Mock Tests mở modal Tạo đề từ ngân hàng &amp; Tạo/Import đề (7 Part) rồi đóng sạch.</div>
+                <div class="tc-fn"><code>tests/extended_modules/16_mock_tests/test_mock_tests.py :: test_admin_mock_tests_compose_and_import_modals_open_close</code></div>
+                
+              </td>
+              <td class="col-cat"><span class="badge badge-positive">Tích cực (Positive)</span></td>
+              <td class="col-dur">2.0s</td>
+              <td class="col-st"><span class="status-pill st-pass">PASSED</span></td>
+            </tr>
+            
+              </tbody>
+            </table>
+          </div>
+        </section>
+        
+        <section class="module-card" id="mod-17_notifications_announcements">
+          <div class="module-head" onclick="this.parentElement.classList.toggle('collapsed')">
+            <div>
+              <h3>17. Thông báo hệ thống (Announcements &amp; Notifications)</h3>
+              <p>Validate rỗng, Admin phát sóng thông báo mới -&gt; Học viên xem, lọc &amp; đánh dấu đã đọc -&gt; dọn dẹp sạch.</p>
+            </div>
+            <div class="module-stats">
+              <span class="mod-time">00m 26s</span>
+              <span class="mod-badge mod-badge-ok">3/3 Passed</span>
+            </div>
+          </div>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th style="width:52px">STT</th>
+                  <th>Kịch bản kiểm thử &amp; Mô tả chi tiết</th>
+                  <th style="width:165px">Phân loại</th>
+                  <th style="width:90px">Thời gian</th>
+                  <th style="width:110px">Kết quả</th>
+                </tr>
+              </thead>
+              <tbody>
+                
+            <tr class="test-row" data-status="passed" data-cat="negative" data-search="test_admin_create_announcement_and_student_notifications_e2e test luồng thông báo e2e: validation rỗng, admin tạo thông báo -&gt; student xem &amp; đánh dấu đã đọc -&gt; dọn dẹp. 17. thông báo hệ thống (announcements &amp; notifications)">
+              <td class="col-idx">01</td>
+              <td class="col-name">
+                <div class="tc-desc">Test luồng Thông báo E2E: validation rỗng, Admin tạo thông báo -&gt; Student xem &amp; đánh dấu đã đọc -&gt; dọn dẹp.</div>
+                <div class="tc-fn"><code>tests/extended_modules/17_notifications_announcements/test_announcements_and_notifications_e2e.py :: test_admin_create_announcement_and_student_notifications_e2e</code></div>
+                
+              </td>
+              <td class="col-cat"><span class="badge badge-negative">Tiêu cực / Validate</span></td>
+              <td class="col-dur">21.0s</td>
+              <td class="col-st"><span class="status-pill st-pass">PASSED</span></td>
+            </tr>
+            
+            <tr class="test-row" data-status="passed" data-cat="negative" data-search="test_admin_announcements_filters_and_unmatched_search test tích cực + tiêu cực admin thông báo: lọc trạng thái và tìm kiếm tiêu đề không tồn tại. 17. thông báo hệ thống (announcements &amp; notifications)">
+              <td class="col-idx">02</td>
+              <td class="col-name">
+                <div class="tc-desc">Test tích cực + tiêu cực Admin Thông báo: lọc trạng thái và tìm kiếm tiêu đề không tồn tại.</div>
+                <div class="tc-fn"><code>tests/extended_modules/17_notifications_announcements/test_announcements_and_notifications_e2e.py :: test_admin_announcements_filters_and_unmatched_search</code></div>
+                
+              </td>
+              <td class="col-cat"><span class="badge badge-negative">Tiêu cực / Validate</span></td>
+              <td class="col-dur">2.0s</td>
+              <td class="col-st"><span class="status-pill st-pass">PASSED</span></td>
+            </tr>
+            
+            <tr class="test-row" data-status="passed" data-cat="positive" data-search="test_student_notifications_tabs_and_filter_controls kiểm tra trang /notifications của học viên: chuyển tab thông báo hệ thống / phản hồi &amp; đề xuất của tôi. 17. thông báo hệ thống (announcements &amp; notifications)">
+              <td class="col-idx">03</td>
+              <td class="col-name">
+                <div class="tc-desc">Kiểm tra trang /notifications của học viên: chuyển tab Thông báo hệ thống / Phản hồi &amp; Đề xuất của tôi.</div>
+                <div class="tc-fn"><code>tests/extended_modules/17_notifications_announcements/test_announcements_and_notifications_e2e.py :: test_student_notifications_tabs_and_filter_controls</code></div>
+                
+              </td>
+              <td class="col-cat"><span class="badge badge-positive">Tích cực (Positive)</span></td>
+              <td class="col-dur">3.0s</td>
+              <td class="col-st"><span class="status-pill st-pass">PASSED</span></td>
+            </tr>
+            
+              </tbody>
+            </table>
+          </div>
+        </section>
+        
+        <section class="module-card" id="mod-18_feedback_and_reports">
+          <div class="module-head" onclick="this.parentElement.classList.toggle('collapsed')">
+            <div>
+              <h3>18. Phản hồi &amp; Báo lỗi Ticket (Feedback &amp; Support Reports)</h3>
+              <p>Validate độ dài modal Gửi phản hồi -&gt; Học viên gửi ticket -&gt; Admin xử lý &amp; phản hồi -&gt; Học viên kiểm tra kết quả.</p>
+            </div>
+            <div class="module-stats">
+              <span class="mod-time">00m 20s</span>
+              <span class="mod-badge mod-badge-ok">3/3 Passed</span>
+            </div>
+          </div>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th style="width:52px">STT</th>
+                  <th>Kịch bản kiểm thử &amp; Mô tả chi tiết</th>
+                  <th style="width:165px">Phân loại</th>
+                  <th style="width:90px">Thời gian</th>
+                  <th style="width:110px">Kết quả</th>
+                </tr>
+              </thead>
+              <tbody>
+                
+            <tr class="test-row" data-status="passed" data-cat="negative" data-search="test_student_feedback_modal_validation_submit_and_admin_reply_e2e test e2e phản hồi &amp; báo cáo: validation độ dài, student gửi phản hồi -&gt; admin trả lời -&gt; student xem phản hồi. 18. phản hồi &amp; báo lỗi ticket (feedback &amp; support reports)">
+              <td class="col-idx">01</td>
+              <td class="col-name">
+                <div class="tc-desc">Test E2E Phản hồi &amp; Báo cáo: validation độ dài, Student gửi phản hồi -&gt; Admin trả lời -&gt; Student xem phản hồi.</div>
+                <div class="tc-fn"><code>tests/extended_modules/18_feedback_and_reports/test_feedback_and_reports_e2e.py :: test_student_feedback_modal_validation_submit_and_admin_reply_e2e</code></div>
+                
+              </td>
+              <td class="col-cat"><span class="badge badge-negative">Tiêu cực / Validate</span></td>
+              <td class="col-dur">16.0s</td>
+              <td class="col-st"><span class="status-pill st-pass">PASSED</span></td>
+            </tr>
+            
+            <tr class="test-row" data-status="passed" data-cat="negative" data-search="test_student_feedback_modal_feature_mode_description_validation_and_history_tab test tiêu cực + lịch sử modal đề xuất tính năng: mô tả &lt; 10 ký tự bị báo lỗi và chuyển tab lịch sử. 18. phản hồi &amp; báo lỗi ticket (feedback &amp; support reports)">
+              <td class="col-idx">02</td>
+              <td class="col-name">
+                <div class="tc-desc">Test tiêu cực + lịch sử modal Đề xuất tính năng: mô tả &lt; 10 ký tự bị báo lỗi và chuyển tab Lịch sử.</div>
+                <div class="tc-fn"><code>tests/extended_modules/18_feedback_and_reports/test_feedback_and_reports_e2e.py :: test_student_feedback_modal_feature_mode_description_validation_and_history_tab</code></div>
+                
+              </td>
+              <td class="col-cat"><span class="badge badge-negative">Tiêu cực / Validate</span></td>
+              <td class="col-dur">2.0s</td>
+              <td class="col-st"><span class="status-pill st-pass">PASSED</span></td>
+            </tr>
+            
+            <tr class="test-row" data-status="passed" data-cat="negative" data-search="test_admin_support_reports_filters_and_unmatched_search test tích cực + tiêu cực admin hỗ trợ: lọc trạng thái ticket và tìm kiếm không khớp bộ lọc. 18. phản hồi &amp; báo lỗi ticket (feedback &amp; support reports)">
+              <td class="col-idx">03</td>
+              <td class="col-name">
+                <div class="tc-desc">Test tích cực + tiêu cực Admin Hỗ trợ: lọc trạng thái ticket và tìm kiếm không khớp bộ lọc.</div>
+                <div class="tc-fn"><code>tests/extended_modules/18_feedback_and_reports/test_feedback_and_reports_e2e.py :: test_admin_support_reports_filters_and_unmatched_search</code></div>
+                
+              </td>
+              <td class="col-cat"><span class="badge badge-negative">Tiêu cực / Validate</span></td>
+              <td class="col-dur">2.0s</td>
+              <td class="col-st"><span class="status-pill st-pass">PASSED</span></td>
+            </tr>
+            
+              </tbody>
+            </table>
+          </div>
+        </section>
+        
+        <section class="module-card" id="mod-19_community_posts">
+          <div class="module-head" onclick="this.parentElement.classList.toggle('collapsed')">
+            <div>
+              <h3>19. Cộng đồng học tập (Community Posts &amp; Moderation)</h3>
+              <p>Học viên tạo bài thảo luận mới, lọc feed Hỏi bài/Thảo luận -&gt; Admin kiểm duyệt &amp; xóa bài kiểm thử.</p>
+            </div>
+            <div class="module-stats">
+              <span class="mod-time">00m 18s</span>
+              <span class="mod-badge mod-badge-ok">3/3 Passed</span>
+            </div>
+          </div>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th style="width:52px">STT</th>
+                  <th>Kịch bản kiểm thử &amp; Mô tả chi tiết</th>
+                  <th style="width:165px">Phân loại</th>
+                  <th style="width:90px">Thời gian</th>
+                  <th style="width:110px">Kết quả</th>
+                </tr>
+              </thead>
+              <tbody>
+                
+            <tr class="test-row" data-status="passed" data-cat="positive" data-search="test_community_post_create_comment_and_admin_moderation_e2e test cộng đồng e2e: student tạo bài viết &amp; bình luận -&gt; lọc feed -&gt; admin kiểm duyệt &amp; xóa bài. 19. cộng đồng học tập (community posts &amp; moderation)">
+              <td class="col-idx">01</td>
+              <td class="col-name">
+                <div class="tc-desc">Test Cộng đồng E2E: Student tạo bài viết &amp; bình luận -&gt; lọc feed -&gt; Admin kiểm duyệt &amp; xóa bài.</div>
+                <div class="tc-fn"><code>tests/extended_modules/19_community_posts/test_community_posts_e2e.py :: test_community_post_create_comment_and_admin_moderation_e2e</code></div>
+                
+              </td>
+              <td class="col-cat"><span class="badge badge-positive">Tích cực (Positive)</span></td>
+              <td class="col-dur">13.0s</td>
+              <td class="col-st"><span class="status-pill st-pass">PASSED</span></td>
+            </tr>
+            
+            <tr class="test-row" data-status="passed" data-cat="negative" data-search="test_student_community_empty_validation_cannot_submit test tiêu cực cộng đồng: mở form đăng bài và để trống không thể gửi bài viết. 19. cộng đồng học tập (community posts &amp; moderation)">
+              <td class="col-idx">02</td>
+              <td class="col-name">
+                <div class="tc-desc">Test tiêu cực Cộng đồng: mở form Đăng bài và để trống không thể gửi bài viết.</div>
+                <div class="tc-fn"><code>tests/extended_modules/19_community_posts/test_community_posts_e2e.py :: test_student_community_empty_validation_cannot_submit</code></div>
+                
+              </td>
+              <td class="col-cat"><span class="badge badge-negative">Tiêu cực / Validate</span></td>
+              <td class="col-dur">1.0s</td>
+              <td class="col-st"><span class="status-pill st-pass">PASSED</span></td>
+            </tr>
+            
+            <tr class="test-row" data-status="passed" data-cat="positive" data-search="test_student_community_create_comment_and_delete_own_post test tích cực cộng đồng: học viên tạo bài viết, thêm bình luận trên chi tiết bài và tự xóa bài mình. 19. cộng đồng học tập (community posts &amp; moderation)">
+              <td class="col-idx">03</td>
+              <td class="col-name">
+                <div class="tc-desc">Test tích cực Cộng đồng: học viên tạo bài viết, thêm bình luận trên chi tiết bài và tự xóa bài mình.</div>
+                <div class="tc-fn"><code>tests/extended_modules/19_community_posts/test_community_posts_e2e.py :: test_student_community_create_comment_and_delete_own_post</code></div>
+                
+              </td>
+              <td class="col-cat"><span class="badge badge-positive">Tích cực (Positive)</span></td>
+              <td class="col-dur">4.0s</td>
+              <td class="col-st"><span class="status-pill st-pass">PASSED</span></td>
+            </tr>
+            
+              </tbody>
+            </table>
+          </div>
+        </section>
+        
+        <section class="module-card" id="mod-20_admin_ai_and_analytics">
+          <div class="module-head" onclick="this.parentElement.classList.toggle('collapsed')">
+            <div>
+              <h3>20. Kiểm duyệt AI, Đề xuất BKT &amp; Phân tích Listening</h3>
+              <p>Lọc hàng đợi Kiểm duyệt AI theo trạng thái, xem chỉ số BKT &amp; Đề xuất và biểu đồ Phân tích tiến độ Listening.</p>
+            </div>
+            <div class="module-stats">
+              <span class="mod-time">00m 08s</span>
+              <span class="mod-badge mod-badge-ok">4/4 Passed</span>
+            </div>
+          </div>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th style="width:52px">STT</th>
+                  <th>Kịch bản kiểm thử &amp; Mô tả chi tiết</th>
+                  <th style="width:165px">Phân loại</th>
+                  <th style="width:90px">Thời gian</th>
+                  <th style="width:110px">Kết quả</th>
+                </tr>
+              </thead>
+              <tbody>
+                
+            <tr class="test-row" data-status="passed" data-cat="positive" data-search="test_admin_ai_review_queue_and_status_filters test admin kiểm duyệt ai (/admin/ai-review): lọc trạng thái chờ duyệt/đạt chuẩn/từ chối &amp; tìm kiếm. 20. kiểm duyệt ai, đề xuất bkt &amp; phân tích listening">
+              <td class="col-idx">01</td>
+              <td class="col-name">
+                <div class="tc-desc">Test Admin Kiểm duyệt AI (/admin/ai-review): lọc trạng thái Chờ duyệt/Đạt chuẩn/Từ chối &amp; tìm kiếm.</div>
+                <div class="tc-fn"><code>tests/extended_modules/20_admin_ai_and_analytics/test_admin_ai_review_recommendation_analytics.py :: test_admin_ai_review_queue_and_status_filters</code></div>
+                
+              </td>
+              <td class="col-cat"><span class="badge badge-positive">Tích cực (Positive)</span></td>
+              <td class="col-dur">2.0s</td>
+              <td class="col-st"><span class="status-pill st-pass">PASSED</span></td>
+            </tr>
+            
+            <tr class="test-row" data-status="passed" data-cat="positive" data-search="test_admin_recommendation_bkt_and_analytics_pages test admin đề xuất bkt (/admin/recommendation) và phân tích listening (/admin/analytics). 20. kiểm duyệt ai, đề xuất bkt &amp; phân tích listening">
+              <td class="col-idx">02</td>
+              <td class="col-name">
+                <div class="tc-desc">Test Admin Đề xuất BKT (/admin/recommendation) và Phân tích Listening (/admin/analytics).</div>
+                <div class="tc-fn"><code>tests/extended_modules/20_admin_ai_and_analytics/test_admin_ai_review_recommendation_analytics.py :: test_admin_recommendation_bkt_and_analytics_pages</code></div>
+                
+              </td>
+              <td class="col-cat"><span class="badge badge-positive">Tích cực (Positive)</span></td>
+              <td class="col-dur">1.0s</td>
+              <td class="col-st"><span class="status-pill st-pass">PASSED</span></td>
+            </tr>
+            
+            <tr class="test-row" data-status="passed" data-cat="positive" data-search="test_admin_ai_review_kpi_cards_and_content_type_select kiểm tra 4 kpi card và bộ lọc loại nội dung tại /admin/ai-review. 20. kiểm duyệt ai, đề xuất bkt &amp; phân tích listening">
+              <td class="col-idx">03</td>
+              <td class="col-name">
+                <div class="tc-desc">Kiểm tra 4 KPI card và bộ lọc loại nội dung tại /admin/ai-review.</div>
+                <div class="tc-fn"><code>tests/extended_modules/20_admin_ai_and_analytics/test_admin_ai_review_recommendation_analytics.py :: test_admin_ai_review_kpi_cards_and_content_type_select</code></div>
+                
+              </td>
+              <td class="col-cat"><span class="badge badge-positive">Tích cực (Positive)</span></td>
+              <td class="col-dur">2.0s</td>
+              <td class="col-st"><span class="status-pill st-pass">PASSED</span></td>
+            </tr>
+            
+            <tr class="test-row" data-status="passed" data-cat="positive" data-search="test_admin_analytics_and_recommendation_render_cleanly_without_crash kiểm tra thống kê chi tiết &amp; bộ lọc trên /admin/analytics và /admin/recommendation. 20. kiểm duyệt ai, đề xuất bkt &amp; phân tích listening">
+              <td class="col-idx">04</td>
+              <td class="col-name">
+                <div class="tc-desc">Kiểm tra thống kê chi tiết &amp; bộ lọc trên /admin/analytics và /admin/recommendation.</div>
+                <div class="tc-fn"><code>tests/extended_modules/20_admin_ai_and_analytics/test_admin_ai_review_recommendation_analytics.py :: test_admin_analytics_and_recommendation_render_cleanly_without_crash</code></div>
+                
+              </td>
+              <td class="col-cat"><span class="badge badge-positive">Tích cực (Positive)</span></td>
+              <td class="col-dur">3.0s</td>
+              <td class="col-st"><span class="status-pill st-pass">PASSED</span></td>
+            </tr>
+            
+              </tbody>
+            </table>
+          </div>
+        </section>
+        
+        <section class="module-card" id="mod-other">
+          <div class="module-head" onclick="this.parentElement.classList.toggle('collapsed')">
+            <div>
+              <h3>Kiểm thử Smoke &amp; Khác</h3>
+              <p>Các kịch bản khởi động trình duyệt và kiểm tra kết nối cơ bản.</p>
+            </div>
+            <div class="module-stats">
+              <span class="mod-time">00m 10s</span>
+              <span class="mod-badge mod-badge-ok">1/1 Passed</span>
+            </div>
+          </div>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th style="width:52px">STT</th>
+                  <th>Kịch bản kiểm thử &amp; Mô tả chi tiết</th>
+                  <th style="width:165px">Phân loại</th>
+                  <th style="width:90px">Thời gian</th>
+                  <th style="width:110px">Kết quả</th>
+                </tr>
+              </thead>
+              <tbody>
+                
+            <tr class="test-row" data-status="passed" data-cat="positive" data-search="test_selenium_browser_and_frontend_ready kiểm tra trình duyệt chrome/edge và trang đăng nhập mở thành công qua selenium. kiểm thử smoke &amp; khác">
+              <td class="col-idx">01</td>
+              <td class="col-name">
+                <div class="tc-desc">Kiểm tra trình duyệt Chrome/Edge và trang đăng nhập mở thành công qua Selenium.</div>
+                <div class="tc-fn"><code>tests/test_smoke_ready.py :: test_selenium_browser_and_frontend_ready</code></div>
+                
+              </td>
+              <td class="col-cat"><span class="badge badge-positive">Tích cực (Positive)</span></td>
+              <td class="col-dur">10.0s</td>
+              <td class="col-st"><span class="status-pill st-pass">PASSED</span></td>
+            </tr>
+            
+              </tbody>
+            </table>
+          </div>
+        </section>
+        
+    </div>
+  </main>
+
+  <script>
+    let currentStatus = 'all';
+    let currentCat = 'all';
+
+    function setStatusFilter(val, btn) {
+      currentStatus = val;
+      document.querySelectorAll('#statusFilters .chip').forEach(c => c.classList.remove('active'));
+      btn.classList.add('active');
+      applyFilters();
+    }
+
+    function setCatFilter(val, btn) {
+      currentCat = val;
+      document.querySelectorAll('#catFilters .chip').forEach(c => c.classList.remove('active'));
+      btn.classList.add('active');
+      applyFilters();
+    }
+
+    function applyFilters() {
+      const q = (document.getElementById('searchBox').value || '').trim().toLowerCase();
+      document.querySelectorAll('.module-card').forEach(card => {
+        let visibleInCard = 0;
+        card.querySelectorAll('.test-row').forEach(row => {
+          const st = row.getAttribute('data-status');
+          const cat = row.getAttribute('data-cat');
+          const hay = row.getAttribute('data-search') || '';
+          const matchSt = currentStatus === 'all' || (currentStatus === 'failed' ? (st === 'failed' || st === 'error') : st === currentStatus);
+          const matchCat = currentCat === 'all' || cat === currentCat;
+          const matchSearch = !q || hay.includes(q);
+          const show = matchSt && matchCat && matchSearch;
+          row.classList.toggle('hidden-row', !show);
+          if (show) visibleInCard++;
+        });
+        card.style.display = visibleInCard > 0 ? '' : 'none';
+      });
+    }
+  </script>
+</body>
+</html>
