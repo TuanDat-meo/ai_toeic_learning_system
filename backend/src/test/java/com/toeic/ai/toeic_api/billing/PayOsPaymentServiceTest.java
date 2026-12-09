@@ -34,7 +34,7 @@ class PayOsPaymentServiceTest {
                     "description": "VQR IO123",
                     "orderCode": 123
                   },
-                  "signature": "afac8bc57978c3746bebd93c6e21b55a2ec3a6560041cf7f6299edbcf440bb50"
+                  "signature": "183547c7732ff1fa7c4a3c3a01497e9e090393bf6cf83f13aacaab76a534a1e7"
                 }
                 """);
 
