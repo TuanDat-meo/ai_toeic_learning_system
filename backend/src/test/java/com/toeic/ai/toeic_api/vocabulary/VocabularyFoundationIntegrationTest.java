@@ -7,6 +7,8 @@ import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 
+import com.fasterxml.jackson.databind.ObjectMapper;
+
 import com.toeic.ai.toeic_api.grammar.GrammarService;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -100,6 +102,152 @@ class VocabularyFoundationIntegrationTest {
         VocabularyService.VocabularyTestSet adminDetails = vocabularyService.getSetDetails(publishedSetId, studentId, true);
         assertThat(adminDetails.words()).extracting(word -> java.util.Objects.requireNonNull(word).id())
                 .containsExactlyInAnyOrder(approvedWordId, draftWordId);
+    }
+
+    @Test
+    void synchronizesImportedVocabularyWithExplicitSetsSensesAndTopicFallback() throws Exception {
+        String setId = "import-sync-" + UUID.randomUUID().toString().replace("-", "").substring(0, 10);
+        jdbc.update("""
+                INSERT INTO vocabulary_test_sets (id, title, year, category, status, origin)
+                VALUES (?, 'Import sync set', '2026', 'TEST', 'PUBLISHED', 'IMPORT')
+                """, setId);
+        String word = "importedsync" + UUID.randomUUID().toString().replace("-", "").substring(0, 8);
+        ObjectMapper mapper = new ObjectMapper();
+        vocabularyService.syncFromImportItem(mapper.readTree("""
+                {"word":"%s","meaning":"fallback meaning","meaningSource":"MINHQND",
+                 "meaningEdited":true,"setId":"%s","category":"Import category","pos":"noun",
+                 "ipa":"/test/","exampleEn":"An imported example.","exampleVi":"Ví dụ nhập.",
+                 "wordFamily":"imported family","level":"c1",
+                 "senses":[{"part_of_speech":"Noun","sub_category":"Business","meaning_vi":"a first sense",
+                             "definition_en":"A first definition.","synonyms":"similar"},
+                            {"pos":"Verb","meaning":"to import","example":"They import goods."}]}
+                """.formatted(word, setId)));
+
+        String wordId = jdbc.queryForObject(
+                "SELECT id FROM vocabulary_items WHERE lemma = ? AND set_id = ?", String.class,
+                word, setId);
+        assertThat(jdbc.queryForMap("SELECT meaning, meaning_source, meaning_edited, word_family, level FROM vocabulary_items WHERE id = ?", wordId))
+                .containsEntry("meaning", "a first sense")
+                .containsEntry("meaning_source", "MINHQND")
+                .containsEntry("meaning_edited", true)
+                .containsEntry("word_family", "imported family")
+                .containsEntry("level", "C1");
+        assertThat(jdbc.queryForObject(
+                "SELECT count(*) FROM vocabulary_item_senses WHERE vocabulary_item_id = ?", Integer.class, wordId))
+                .isEqualTo(2);
+
+        vocabularyService.syncFromImportItem(mapper.readTree("""
+                {"word":"%s","meaning":"updated imported meaning","setId":"%s","partOfSpeech":"noun"}
+                """.formatted(word, setId)));
+        String secondSetId = "import-share-" + UUID.randomUUID().toString().replace("-", "").substring(0, 10);
+        jdbc.update("""
+                INSERT INTO vocabulary_test_sets (id, title, year, category, status, origin)
+                VALUES (?, 'Import share set', '2026', 'TEST', 'PUBLISHED', 'IMPORT')
+                """, secondSetId);
+        vocabularyService.syncFromImportItem(mapper.readTree("""
+                {"word":"%s","meaning":"shared meaning","setId":"%s","pos":"noun"}
+                """.formatted(word, secondSetId)));
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM vocabulary_items WHERE id = ?", Integer.class, wordId))
+                .isEqualTo(1);
+        assertThat(jdbc.queryForObject(
+                "SELECT count(*) FROM vocabulary_set_words WHERE word_id = ? AND set_id IN (?, ?) AND deleted_at IS NULL",
+                Integer.class, wordId, setId, secondSetId)).isEqualTo(2);
+
+        vocabularyService.syncFromImportItem(mapper.readTree("""
+                {"word":"%s","meaning":"updated meaning","category":"Fallback Topic %s","partOfSpeech":"adjective"}
+                """.formatted(word + "fallback", word)));
+        assertThat(jdbc.queryForObject(
+                "SELECT count(*) FROM vocabulary_test_sets WHERE id = ?", Integer.class,
+                "set-fallback-topic-" + word)).isEqualTo(1);
+
+        vocabularyService.syncFromImportItem(null);
+        vocabularyService.syncFromImportItem(mapper.readTree("{\"word\":\" \",\"meaning\":\"missing word\"}"));
+        assertThatThrownBy(() -> vocabularyService.syncFromImportItem(mapper.readTree("""
+                {"word":"invalidsense","meaning":"meaning","senses":["not-an-object"]}
+                """)))
+                .isInstanceOf(ResponseStatusException.class);
+    }
+
+    @Test
+    void importsQuickVocabularyRowsIntoAnExplicitSet() {
+        String setId = "quick-import-" + UUID.randomUUID().toString().substring(0, 8);
+        String word = "quickbrief" + UUID.randomUUID().toString().replace("-", "").substring(0, 8);
+        vocabularyService.createSet(new VocabularyService.CreateSetRequest(
+                setId, "Quick import", "2026", "TEST", "PUBLISHED", null));
+
+        vocabularyService.addWordsFromQuickImport(setId, List.of(Map.of(
+                "word", word,
+                "meaning", "a short meeting summary",
+                "pos", "noun",
+                "exampleEn", "The briefing begins at nine.",
+                "exampleVi", "Cuoc hop tom tat bat dau luc chin gio.",
+                "level", "C1",
+                "synonyms", List.of("summary"),
+                "senses", List.of(Map.of(
+                        "part_of_speech", "noun", "meaning_vi", "a short meeting summary",
+                        "sub_category", "business", "example_en", "The briefing begins at nine.",
+                        "example_vi", "Cuoc hop tom tat bat dau luc chin gio.",
+                        "definition_en", "A short report for a meeting.",
+                        "synonyms", "summary|rundown", "antonyms", "silence")),
+                "releaseAt", "2026-12-01T00:00:00Z")));
+
+        Map<String, Object> imported = jdbc.queryForMap(
+                "SELECT word, meaning, example, level, set_id FROM vocabulary_items WHERE lemma = ?", word);
+        assertThat(imported).containsEntry("word", word)
+                .containsEntry("meaning", "a short meeting summary")
+                .containsEntry("level", "C1")
+                .containsEntry("set_id", setId);
+        assertThat(jdbc.queryForObject(
+                "SELECT count(*) FROM vocabulary_item_senses s JOIN vocabulary_items w ON w.id = s.vocabulary_item_id WHERE w.lemma = ?",
+                Integer.class, word)).isEqualTo(1);
+    }
+
+    @Test
+    void normalizesDuplicateSensesAndRelatedFormReferencesWhenCreatingAWord() {
+        String setId = "sense-rel-" + UUID.randomUUID().toString().substring(0, 8);
+        vocabularyService.createSet(new VocabularyService.CreateSetRequest(
+                setId, "Sense and relation normalization", "2026", "TEST", "PUBLISHED", null));
+        String relatedId = "related-" + UUID.randomUUID().toString().substring(0, 8);
+        vocabularyService.addWord(setId, new VocabularyService.CreateWordRequest(
+                relatedId, "planner", "", "Noun", "a person who plans", "EDITOR", false,
+                "The planner arrived.", "", "B2", null, null, null, null, null, null, null, null));
+
+        String wordId = "sense-main-" + UUID.randomUUID().toString().substring(0, 8);
+        var senses = List.of(
+                new VocabularyService.VocabularySenseInput("n.", "", "  plan   ", "", "", "scheme|outline", "chaos", ""),
+                new VocabularyService.VocabularySenseInput("Noun", "business", "Plan", "The plan works.",
+                        "ke hoach", "SCHEME; proposal", "confusion", ""));
+        vocabularyService.addWord(setId, new VocabularyService.CreateWordRequest(
+                wordId, "plan", "", "Noun", "fallback meaning", "EDITOR", false,
+                "", "", "B2", null, null, null, null, senses,
+                List.of(new VocabularyService.VocabularyRelatedFormInput(relatedId, "WORD_FAMILY"),
+                        new VocabularyService.VocabularyRelatedFormInput(relatedId, "INFLECTION")),
+                null, null));
+
+        var sense = vocabularyService.getWordsForSet(setId, null, true).stream()
+                .filter(word -> word.id().equals(wordId)).findFirst().orElseThrow().senses().getFirst();
+        assertThat(sense.partOfSpeech()).isEqualTo("Noun");
+        assertThat(sense.subCategory()).isEqualTo("business");
+        assertThat(sense.example()).isEqualTo("The plan works.");
+        assertThat(sense.synonyms()).contains("scheme", "outline", "proposal");
+        assertThat(sense.antonyms()).contains("chaos", "confusion");
+        assertThat(jdbc.queryForObject(
+                "SELECT count(*) FROM vocabulary_item_relations WHERE source_word_id = ? AND related_word_id = ?",
+                Integer.class, wordId, relatedId)).isEqualTo(1);
+        assertThat(jdbc.queryForObject(
+                "SELECT relation_type FROM vocabulary_item_relations WHERE source_word_id = ? AND related_word_id = ?",
+                String.class, wordId, relatedId)).isEqualTo("WORD_FAMILY");
+
+        jdbc.update("""
+                INSERT INTO vocabulary_item_senses
+                    (vocabulary_item_id, part_of_speech, sub_category, meaning, example, example_meaning, synonyms, antonyms, definition_en, order_index)
+                VALUES (?, 'n', '', ' PLAN ', '', '', 'outline, itinerary', 'disorder', '', 99)
+                """, wordId);
+        var deduplicated = vocabularyService.getWordsForSet(setId, null, true).stream()
+                .filter(word -> word.id().equals(wordId)).findFirst().orElseThrow().senses();
+        assertThat(deduplicated).hasSize(1);
+        assertThat(deduplicated.getFirst().synonyms()).contains("itinerary");
+        assertThat(deduplicated.getFirst().antonyms()).contains("disorder");
     }
 
     @Test

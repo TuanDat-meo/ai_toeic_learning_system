@@ -539,6 +539,41 @@ class QuestionBankAggregationIntegrationTest {
     }
 
     @Test
+    void reconcilesLegacyListeningNumericKeysAsMatchedAndUnmatchedWithoutMutation() {
+        String cardId = "legacy-reconcile-" + UUID.randomUUID().toString().substring(0, 8);
+        jdbc.update("""
+                INSERT INTO listening_dictation_cards
+                    (id, title, test_number, part, year, total_questions, status, publication_status)
+                VALUES (?, 'Legacy reconcile', 1, 'Part 2', '2026', 1, 'NOT_STARTED', 'DRAFT')
+                """, cardId);
+        jdbc.update("""
+                INSERT INTO listening_dictation_questions
+                    (card_id, question_index, part, question_text, audio_url, full_transcript, options, correct_answer)
+                VALUES (?, 0, 'Part 2', 'Where is the meeting?', '/reconcile.mp3', 'It is upstairs.',
+                        '{"A":"Upstairs","B":"Tomorrow"}'::jsonb, 'A')
+                """, cardId);
+        var source = aggregationService.extractListeningQuestions(cardId).getFirst();
+        var synced = aggregationService.sync(
+                QuestionBankAggregationService.SOURCE_LISTENING_DICTATION_CARD,
+                cardId, "Legacy reconcile", List.of(source));
+        long bankId = synced.syncedQuestionIds().getFirst();
+        jdbc.update("UPDATE toeic_question_bank SET source_item_key = '0' WHERE id = ?", bankId);
+
+        var report = aggregationService.reconcileListeningLegacyKeysDryRun();
+
+        assertThat(report.dryRun()).isTrue();
+        assertThat(report.matchedCount()).isGreaterThanOrEqualTo(1);
+        assertThat(report.items()).anySatisfy(item -> {
+            assertThat(item.bankQuestionId()).isEqualTo(bankId);
+            assertThat(item.legacySourceItemKey()).isEqualTo("0");
+            assertThat(item.matchStatus()).isEqualTo("MATCHED");
+            assertThat(item.matchedStableKey()).isEqualTo(source.sourceItemKey());
+        });
+        assertThat(jdbc.queryForObject("SELECT source_item_key FROM toeic_question_bank WHERE id = ?",
+                String.class, bankId)).isEqualTo("0");
+    }
+
+    @Test
     void backfillReportsDroppedRowsFromReadingListeningGrammarAndVocabularyAdapters() {
         String suffix = UUID.randomUUID().toString().substring(0, 8);
         String readingId = "adapter-read-" + suffix;
@@ -631,6 +666,35 @@ class QuestionBankAggregationIntegrationTest {
             assertThat(rejected.sourceQuestionKey()).contains(sessionId.toString());
             assertThat(rejected.reason()).isEqualTo("ANSWER_NOT_IN_OPTIONS");
         });
+    }
+
+    @Test
+    void backfillsValidGrammarQuestionsOnCommitAndHonorsPagingBounds() {
+        String suffix = UUID.randomUUID().toString().replace("-", "").substring(0, 10);
+        String topicId = "backfill-valid-" + suffix;
+        String code = "BV-" + suffix;
+        jdbc.update("""
+                INSERT INTO grammar_topics (id, code, title, status, difficulty, part, questions)
+                VALUES (?, ?, 'Valid backfill topic', 'PUBLISHED', 'MEDIUM', 'Part 5',
+                        '[{"id":"q1","questionText":"A valid grammar backfill question %s?",
+                          "options":{"A":"Yes","B":"No","C":"Maybe","D":"Never"},
+                          "correctAnswer":"A","explanation":"Test"}]'::jsonb)
+                """.formatted(suffix), topicId, code);
+
+        var dryRun = aggregationService.backfillOrigin("GRAMMAR", true, 0, -5, adminId);
+        assertThat(dryRun.dryRun()).isTrue();
+        assertThat(dryRun.totalSourcesScanned()).isEqualTo(1);
+        assertThat(dryRun.validQuestionsCount()).as("Backfill report: %s", dryRun).isEqualTo(1);
+        assertThat(dryRun.createdCount()).as("Backfill report: %s", dryRun).isEqualTo(1);
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM toeic_question_bank WHERE source_id = ?",
+                Integer.class, topicId)).isZero();
+
+        var committed = aggregationService.backfillOrigin("GRAMMAR", false, 1, 0, adminId);
+        assertThat(committed.createdCount()).isEqualTo(1);
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM toeic_question_bank WHERE source_id = ?",
+                Integer.class, topicId)).isEqualTo(1);
+        assertThat(aggregationService.backfillOrigin("GRAMMAR", true, 10, 5000, adminId)
+                .totalSourcesScanned()).isZero();
     }
 
     private void assertRejected(
@@ -1005,6 +1069,77 @@ class QuestionBankAggregationIntegrationTest {
                         .content("{\"vocabularyIds\":[\"" + wordAmb1 + "\"]}"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.successCount").value(1));
+    }
+
+    @Test
+    void stimulusUpdateAndLegacyGroupPreviewCoverMutableAndLegacyRows() {
+        long stimulusId = jdbc.queryForObject("""
+                INSERT INTO question_bank_stimuli (part, passage, passages)
+                VALUES ('PART_7', 'Old passage', '[{"title":"Old"}]'::jsonb)
+                RETURNING id
+                """, Long.class);
+
+        var updated = questionBankService.updateStimulus(stimulusId,
+                new QuestionBankService.StimulusUpdateRequest(
+                        " New passage ", " Bilingual text ", " https://audio.test/a.mp3 ",
+                        " https://image.test/a.png ", " Transcript ", " Translation ",
+                        List.of(Map.of("title", "Updated", "text", "New passage"))), adminId);
+        assertThat(updated.passage()).isEqualTo("New passage");
+        assertThat(updated.bilingualPassage()).isEqualTo("Bilingual text");
+        assertThat(updated.passages()).containsExactly(Map.of("title", "Updated", "text", "New passage"));
+        assertThat(updated.audioUrl()).isEqualTo("https://audio.test/a.mp3");
+
+        assertThatThrownBy(() -> questionBankService.updateStimulus(-1,
+                new QuestionBankService.StimulusUpdateRequest(null, null, null, null, null, null), adminId))
+                .isInstanceOf(ResponseStatusException.class)
+                .extracting(error -> ((ResponseStatusException) error).getStatusCode())
+                .isEqualTo(HttpStatus.NOT_FOUND);
+
+        int testId = Math.abs(UUID.randomUUID().hashCode());
+        jdbc.update("INSERT INTO mock_test_items (id, vol_id, title) VALUES (?, ?, ?)",
+                testId, "legacy-" + testId, "Legacy preview fixture");
+        long[] contiguous = {
+                insertLegacyQuestion("PART_3", "Same passage", "https://audio.test/shared.mp3"),
+                insertLegacyQuestion("PART_3", "Same passage", "https://audio.test/shared.mp3")
+        };
+        jdbc.update("INSERT INTO mock_test_question_links (test_id, question_id, question_num) VALUES (?, ?, 5), (?, ?, 6)",
+                testId, contiguous[0], testId, contiguous[1]);
+
+        long[] gapped = {
+                insertLegacyQuestion("PART_4", "Gapped passage", "https://audio.test/gap.mp3"),
+                insertLegacyQuestion("PART_4", "Gapped passage", "https://audio.test/gap.mp3")
+        };
+        jdbc.update("INSERT INTO mock_test_question_links (test_id, question_id, question_num) VALUES (?, ?, 10), (?, ?, 12)",
+                testId, gapped[0], testId, gapped[1]);
+
+        long[] noTest = {
+                insertLegacyQuestion("PART_6", "Unlinked passage", null),
+                insertLegacyQuestion("PART_6", "Unlinked passage", null)
+        };
+        var preview = questionBankService.previewLegacyGroupBackfill();
+        assertThat(preview.ungroupedQuestions()).isGreaterThanOrEqualTo(6);
+        assertThat(preview.certainGroups()).anySatisfy(group -> {
+            assertThat(group.questionIds()).containsExactly(contiguous[0], contiguous[1]);
+            assertThat(group.startNum()).isEqualTo(5);
+            assertThat(group.endNum()).isEqualTo(6);
+        });
+        assertThat(preview.uncertainGroups()).anySatisfy(group -> {
+            assertThat(group.questionIds()).containsExactly(gapped[0], gapped[1]);
+            assertThat(group.reason()).contains("liên tiếp");
+        });
+        assertThat(preview.uncertainGroups()).anySatisfy(group -> {
+            assertThat(group.questionIds()).containsExactly(noTest[0], noTest[1]);
+            assertThat(group.testId()).isNull();
+        });
+    }
+
+    private long insertLegacyQuestion(String part, String passage, String audioUrl) {
+        return jdbc.queryForObject("""
+                INSERT INTO toeic_question_bank
+                    (external_code, part, question_text, passage, audio_url, options, correct_answer)
+                VALUES (?, ?, 'Legacy preview question', ?, ?, '{}'::jsonb, 'A')
+                RETURNING id
+                """, Long.class, "legacy-preview-" + UUID.randomUUID(), part, passage, audioUrl);
     }
 
     @Test

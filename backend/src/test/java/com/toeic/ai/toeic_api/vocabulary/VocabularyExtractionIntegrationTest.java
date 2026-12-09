@@ -1,6 +1,7 @@
 package com.toeic.ai.toeic_api.vocabulary;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -14,6 +15,7 @@ import com.toeic.ai.toeic_api.mocktest.MockTestImportRequest;
 import com.toeic.ai.toeic_api.mocktest.MockTestService;
 import com.toeic.ai.toeic_api.mocktest.MockTestUpsertRequest;
 import com.toeic.ai.toeic_api.reading.ReadingService;
+import com.toeic.ai.toeic_api.listening.ListeningService;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -36,6 +38,9 @@ class VocabularyExtractionIntegrationTest {
     private ReadingService readingService;
 
     @Autowired
+    private ListeningService listeningService;
+
+    @Autowired
     private MockTestService mockTestService;
 
     @Autowired
@@ -43,6 +48,7 @@ class VocabularyExtractionIntegrationTest {
 
     private final List<String> createdReadingIds = new ArrayList<>();
     private final List<String> createdListeningCardIds = new ArrayList<>();
+    private final List<String> createdListeningUnitIds = new ArrayList<>();
     private final List<Integer> createdMockTestIds = new ArrayList<>();
     private final List<String> createdVocabSetIds = new ArrayList<>();
     private final List<String> createdWordIds = new ArrayList<>();
@@ -54,6 +60,9 @@ class VocabularyExtractionIntegrationTest {
         }
         for (String lId : createdListeningCardIds) {
             jdbc.update("DELETE FROM listening_dictation_cards WHERE id = ?", lId);
+        }
+        for (String unitId : createdListeningUnitIds) {
+            jdbc.update("DELETE FROM listening_part_units WHERE id = ?", unitId);
         }
         for (Integer mId : createdMockTestIds) {
             jdbc.update("DELETE FROM mock_test_question_links WHERE test_id = ?", mId);
@@ -143,6 +152,89 @@ class VocabularyExtractionIntegrationTest {
         assertThat(vocabularyService.listSetSummaries(null))
                 .extracting(set -> java.util.Objects.requireNonNull(set).id())
                 .doesNotContain(first.setId());
+    }
+
+    @Test
+    void reExtractsReadingSourcesAndRejectsMissingManualOrOrphanedSets() {
+        String suffix = UUID.randomUUID().toString().replace("-", "").substring(0, 10);
+        var card = readingService.createCard(Map.of(
+                "title", "Re-extract reading " + suffix,
+                "category", "part7",
+                "status", "draft",
+                "totalQuestions", 1,
+                "theory", Map.of("summary", "A short passage", "vocabList", List.of(
+                        Map.of("word", "reextract" + suffix, "pos", "v", "meaning", "extract again")))
+        ), null);
+        createdReadingIds.add(card.id());
+
+        String setId = jdbc.queryForObject(
+                "SELECT id FROM vocabulary_test_sets WHERE source_type = ? AND source_id = ?",
+                String.class, VocabularyExtractionService.SOURCE_READING_CARD, card.id());
+        createdVocabSetIds.add(setId);
+        var refreshed = extractionService.reExtractSourceSet(setId);
+        assertThat(refreshed.setId()).isEqualTo(setId);
+        assertThat(refreshed.createdWords()).isZero();
+        assertThat(refreshed.reusedWords()).isGreaterThanOrEqualTo(1);
+
+        assertThatThrownBy(() -> extractionService.reExtractSourceSet("missing-" + suffix))
+                .isInstanceOf(org.springframework.web.server.ResponseStatusException.class)
+                .extracting(error -> ((org.springframework.web.server.ResponseStatusException) error).getStatusCode().value())
+                .isEqualTo(404);
+
+        jdbc.update("UPDATE vocabulary_test_sets SET auto_generated = FALSE WHERE id = ?", setId);
+        assertThatThrownBy(() -> extractionService.reExtractSourceSet(setId))
+                .isInstanceOf(org.springframework.web.server.ResponseStatusException.class)
+                .extracting(error -> ((org.springframework.web.server.ResponseStatusException) error).getStatusCode().value())
+                .isEqualTo(400);
+        jdbc.update("UPDATE vocabulary_test_sets SET auto_generated = TRUE, source_status = 'ORPHANED' WHERE id = ?", setId);
+        assertThatThrownBy(() -> extractionService.reExtractSourceSet(setId))
+                .isInstanceOf(org.springframework.web.server.ResponseStatusException.class)
+                .extracting(error -> ((org.springframework.web.server.ResponseStatusException) error).getStatusCode().value())
+                .isEqualTo(400);
+    }
+
+    @Test
+    void reExtractsVocabularyFromListeningUnitSources() {
+        String suffix = UUID.randomUUID().toString().replace("-", "").substring(0, 10);
+        String lemma = "relisten" + suffix;
+        var unit = listeningService.createUnit(new ListeningService.ListeningUnitRequest(
+                "Part 2", "level", "Re-extract listening " + suffix, "550-650", 1,
+                "Listen for the key detail.", List.of("Listen for the key detail."),
+                List.of(Map.of("word", lemma, "pos", "noun", "meaning", "a repeated listening source")),
+                List.of(), "PUBLISHED"));
+        createdListeningUnitIds.add(unit.id());
+
+        String setId = jdbc.queryForObject(
+                "SELECT id FROM vocabulary_test_sets WHERE source_type = ? AND source_id = ?",
+                String.class, VocabularyExtractionService.SOURCE_LISTENING_UNIT, unit.id());
+        createdVocabSetIds.add(setId);
+        var refreshed = extractionService.reExtractSourceSet(setId);
+
+        assertThat(refreshed.setId()).isEqualTo(setId);
+        assertThat(refreshed.createdWords()).isZero();
+        assertThat(refreshed.reusedWords()).isGreaterThanOrEqualTo(1);
+    }
+
+    @Test
+    void reExtractsVocabularyFromListeningDictationCardQuestions() {
+        String suffix = UUID.randomUUID().toString().replace("-", "").substring(0, 10);
+        String lemma = "redictate" + suffix;
+        var card = listeningService.createCard(new ListeningService.ListeningCardRequest(
+                "Re-extract dictation " + suffix, 1, "Part 2", "2026", 1,
+                "/audio/re-extract-" + suffix + ".mp3", "The shipment arrives tomorrow.", null,
+                List.of(Map.of("question", "When does it arrive?", "vocabList",
+                        List.of(Map.of("word", lemma, "pos", "verb", "meaning", "to arrive again")))), "PUBLISHED"));
+        createdListeningCardIds.add(card.id());
+
+        String setId = jdbc.queryForObject(
+                "SELECT id FROM vocabulary_test_sets WHERE source_type = ? AND source_id = ?",
+                String.class, VocabularyExtractionService.SOURCE_LISTENING_CARD, card.id());
+        createdVocabSetIds.add(setId);
+        var refreshed = extractionService.reExtractSourceSet(setId);
+
+        assertThat(refreshed.setId()).isEqualTo(setId);
+        assertThat(refreshed.createdWords()).isZero();
+        assertThat(refreshed.reusedWords()).isGreaterThanOrEqualTo(1);
     }
 
     @Test
@@ -283,6 +375,33 @@ class VocabularyExtractionIntegrationTest {
         int afterSets = jdbc.queryForObject("SELECT count(*) FROM vocabulary_test_sets", Integer.class);
         assertThat(report.dryRun()).isTrue();
         assertThat(afterSets).isEqualTo(beforeSets);
+    }
+
+    @Test
+    void linksExistingWordsToAnotherSourceAndIgnoresBlankDuplicateAndMissingIds() {
+        var original = extractionService.extract(
+                VocabularyExtractionService.SOURCE_READING_CARD,
+                "existing-word-" + UUID.randomUUID().toString().substring(0, 8), "Original source",
+                List.of(new VocabularyExtractionService.ExtractedWord("reusableword", null, "Noun",
+                        "a reusable item", null, null, null)));
+        createdVocabSetIds.add(original.setId());
+        String wordId = jdbc.queryForObject(
+                "SELECT word_id FROM vocabulary_set_words WHERE set_id = ?", String.class, original.setId());
+        String secondSource = "existing-link-" + UUID.randomUUID().toString().substring(0, 8);
+
+        var linked = extractionService.extractExistingWords(
+                VocabularyExtractionService.SOURCE_LISTENING_CARD,
+                secondSource,
+                "Second source",
+                java.util.Arrays.asList(wordId, " ", null, wordId, "missing-word"));
+
+        createdVocabSetIds.add(linked.setId());
+        assertThat(linked.createdSet()).isTrue();
+        assertThat(linked.reusedWords()).isEqualTo(1);
+        assertThat(linked.createdWords()).isZero();
+        assertThat(jdbc.queryForObject(
+                "SELECT count(*) FROM vocabulary_set_words WHERE set_id = ? AND word_id = ? AND deleted_at IS NULL",
+                Integer.class, linked.setId(), wordId)).isEqualTo(1);
     }
 
     @Test

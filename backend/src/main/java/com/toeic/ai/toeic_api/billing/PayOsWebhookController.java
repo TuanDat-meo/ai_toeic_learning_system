@@ -2,6 +2,7 @@ package com.toeic.ai.toeic_api.billing;
 
 import java.util.Map;
 
+import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.JsonNode;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -18,6 +19,7 @@ import org.springframework.web.server.ResponseStatusException;
 public class PayOsWebhookController {
     private static final Logger log = LoggerFactory.getLogger(PayOsWebhookController.class);
 
+    private final ObjectMapper objectMapper = new ObjectMapper();
     private final PayOsPaymentService payOs;
     private final PaymentTransactionService transactions;
 
@@ -27,7 +29,8 @@ public class PayOsWebhookController {
     }
 
     @PostMapping
-    public ResponseEntity<Map<String, Object>> receive(@RequestBody JsonNode webhook) {
+    public ResponseEntity<Map<String, Object>> receive(@RequestBody Map<String, Object> payload) {
+        JsonNode webhook = objectMapper.valueToTree(payload);
         if (!payOs.verifyWebhook(webhook)) {
             log.warn("PayOS webhook rejected because its signature is invalid");
             throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Webhook PayOS không hợp lệ.");

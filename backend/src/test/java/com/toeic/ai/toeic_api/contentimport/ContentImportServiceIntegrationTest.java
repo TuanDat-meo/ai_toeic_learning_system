@@ -35,6 +35,135 @@ class ContentImportServiceIntegrationTest {
     private JdbcTemplate jdbcTemplate;
 
     @Test
+    void publishesQuestionImportIntoQuestionBankAndMarksItsSourceItem() {
+        String suffix = UUID.randomUUID().toString().replace("-", "").substring(0, 12);
+        var file = new MockMultipartFile("file", "questions.json", "application/json",
+                """
+                [{"part":"PART_5","questionText":"The manager ___ the report.","correctAnswer":"A",
+                  "skill":"Grammar","difficulty":"EASY","options":[{"id":"A","text":"reviews"},{"id":"B","text":"review"}],
+                  "code":"IMP-%s","explanation":"Singular subject."}]
+                """.formatted(suffix).getBytes(java.nio.charset.StandardCharsets.UTF_8));
+
+        var preview = importService.preview(ContentType.QUESTION, file, null);
+        assertThat(preview.batch().validCount()).isEqualTo(1);
+
+        var published = importService.publish(preview.batch().id(), null);
+
+        assertThat(published.publishedCount()).isEqualTo(1);
+        assertThat(jdbcTemplate.queryForObject(
+                "SELECT count(*) FROM toeic_question_bank WHERE external_code = ? AND origin = 'IMPORT'",
+                Integer.class, "IMP-" + suffix)).isEqualTo(1);
+        assertThat(jdbcTemplate.queryForObject(
+                "SELECT status FROM import_items WHERE import_batch_id = ?", String.class, preview.batch().id()))
+                .isEqualTo("PUBLISHED");
+    }
+
+    @Test
+    void publishesListeningImportAndSyncsItsCardAndQuestions() {
+        String suffix = java.util.UUID.randomUUID().toString().replace("-", "").substring(0, 12);
+        String cardId = "import-listening-" + suffix;
+        String title = "Imported listening card " + suffix;
+        var file = new MockMultipartFile("file", "listening.json", "application/json",
+                """
+                [{"id":"%s","recordType":"DICTATION","title":"%s","part":"PART_2",
+                  "transcript":"The meeting starts at noon.","audioUrl":"/media/import-%s.mp3",
+                  "question":"When does the meeting start?","correctAnswer":"A",
+                  "options":{"A":"At noon","B":"Tomorrow"},"difficulty":"MEDIUM"}]
+                """.formatted(cardId, title, suffix).getBytes(java.nio.charset.StandardCharsets.UTF_8));
+
+        var preview = importService.preview(ContentType.LISTENING, file, null);
+        assertThat(preview.batch().validCount()).isEqualTo(1);
+        var published = importService.publish(preview.batch().id(), null, true);
+
+        assertThat(published.publishedCount()).isEqualTo(1);
+        assertThat(jdbcTemplate.queryForObject(
+                "SELECT count(*) FROM listening_dictation_cards WHERE id = ? AND title = ?", Integer.class, cardId, title))
+                .isEqualTo(1);
+        assertThat(jdbcTemplate.queryForObject(
+                "SELECT count(*) FROM listening_dictation_questions WHERE card_id = ?", Integer.class, cardId))
+                .isEqualTo(1);
+        assertThat(jdbcTemplate.queryForObject(
+                "SELECT status FROM import_items WHERE import_batch_id = ?", String.class, preview.batch().id()))
+                .isEqualTo("PUBLISHED");
+    }
+
+    @Test
+    void rejectsInvalidPreviewInputsAndQuickVocabularyFileTypes() {
+        var empty = new MockMultipartFile("file", "empty.json", "application/json", new byte[0]);
+        var unsupported = new MockMultipartFile("file", "words.txt", "text/plain", "words".getBytes());
+
+        assertThatThrownBy(() -> importService.preview(null, empty, null))
+                .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> importService.preview(ContentType.VOCABULARY, empty, null))
+                .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> importService.parseVocabularyFile(empty))
+                .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> importService.parseVocabularyFile(unsupported))
+                .isInstanceOf(IllegalArgumentException.class);
+
+        var csv = new MockMultipartFile("file", "words.csv", "text/csv",
+                "word,meaning\napprove,chap thuan\n".getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        assertThat(importService.parseVocabularyFile(csv)).hasSize(1);
+    }
+
+    @Test
+    void listsAndFiltersImportBatchesAndAddsThenDeletesVocabularyPreviewRows() {
+        String word = "lifecycle-" + UUID.randomUUID();
+        var file = new MockMultipartFile("file", "vocabulary.json", "application/json",
+                "[{\"word\":\"%s\",\"meaning\":\"a lifecycle test\"}]"
+                        .formatted(word).getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        var preview = previewVocabulary(file);
+        UUID batchId = preview.batch().id();
+
+        assertThat(importService.listBatches(0)).extracting(ContentImportService.BatchSummary::id).contains(batchId);
+        assertThat(importService.listBatches(1000)).extracting(ContentImportService.BatchSummary::id).contains(batchId);
+        assertThat(importService.getBatch(batchId, -5, 10000, " all ", null).offset()).isZero();
+        assertThatThrownBy(() -> importService.getBatch(batchId, 0, 10, "UNKNOWN", null))
+                .isInstanceOf(ResponseStatusException.class)
+                .extracting(error -> ((ResponseStatusException) error).getStatusCode().value()).isEqualTo(400);
+        assertThatThrownBy(() -> importService.getBatch(batchId, 0, 10, null, null, "UNKNOWN"))
+                .isInstanceOf(ResponseStatusException.class)
+                .extracting(error -> ((ResponseStatusException) error).getStatusCode().value()).isEqualTo(400);
+        assertThatThrownBy(() -> importService.getBatch(UUID.randomUUID(), 0, 10))
+                .isInstanceOf(ResponseStatusException.class)
+                .extracting(error -> ((ResponseStatusException) error).getStatusCode().value()).isEqualTo(404);
+
+        var withAddedRow = importService.addVocabularyPreviewItem(batchId,
+                Map.of("word", "another-" + UUID.randomUUID(), "meaning", "another test meaning",
+                        "setName", "Test Vocabulary"));
+        assertThat(withAddedRow.batch().totalRecords()).isEqualTo(2);
+        UUID addedId = withAddedRow.items().stream().filter(item -> item.rowNumber() == 2)
+                .map(ContentImportService.PreviewItem::id).findFirst().orElseThrow();
+
+        var afterDelete = importService.deleteVocabularyPreviewItem(batchId, addedId);
+        assertThat(afterDelete.batch().totalRecords()).isEqualTo(1);
+        assertThatThrownBy(() -> importService.deleteVocabularyPreviewItem(batchId, addedId))
+                .isInstanceOf(ResponseStatusException.class)
+                .extracting(error -> ((ResponseStatusException) error).getStatusCode().value()).isEqualTo(404);
+    }
+
+    @Test
+    void deletingEditableImportBatchRemovesBatchAndItemsAndReportsMissingBatch() {
+        var preview = previewGrammar(new MockMultipartFile("file", "grammar.json", "application/json",
+                "[{\"code\":\"DEL1\",\"title\":\"Delete preview\",\"rule\":\"A\"}]"
+                        .getBytes(java.nio.charset.StandardCharsets.UTF_8)));
+        UUID batchId = preview.batch().id();
+        assertThat(jdbcTemplate.queryForObject(
+                "SELECT count(*) FROM import_items WHERE import_batch_id = ?", Integer.class, batchId)).isEqualTo(1);
+
+        importService.deleteBatch(batchId);
+
+        assertThat(jdbcTemplate.queryForObject(
+                "SELECT count(*) FROM import_batches WHERE id = ?", Integer.class, batchId)).isZero();
+        assertThat(jdbcTemplate.queryForObject(
+                "SELECT count(*) FROM import_items WHERE import_batch_id = ?", Integer.class, batchId)).isZero();
+        assertThatThrownBy(() -> importService.deleteBatch(batchId))
+                .isInstanceOf(ResponseStatusException.class)
+                .extracting(error -> ((ResponseStatusException) error).getStatusCode().value())
+                .isEqualTo(404);
+    }
+
+    @Test
     void importsLegacyGrammarSourceUsingTheDefaultSystemGroup() throws Exception {
         String suffix = java.util.UUID.randomUUID().toString().replace("-", "");
         String code = "CD" + suffix.substring(0, 12).toUpperCase(java.util.Locale.ROOT);

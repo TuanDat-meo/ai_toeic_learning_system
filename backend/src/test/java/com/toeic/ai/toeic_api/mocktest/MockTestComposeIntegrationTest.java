@@ -31,6 +31,7 @@ class MockTestComposeIntegrationTest {
 
     @Autowired private MockMvc mockMvc;
     @Autowired private JdbcTemplate jdbc;
+    @Autowired private MockTestComposeService composeService;
     private final ObjectMapper objectMapper = new ObjectMapper();
 
     private String adminEmail;
@@ -88,6 +89,28 @@ class MockTestComposeIntegrationTest {
                             .contentType(MediaType.APPLICATION_JSON).content(body501))
                     .andExpect(status().isBadRequest());
         }
+    }
+
+    @Test
+    void candidateSearchAppliesOptionalFiltersAndClampsPagingInBothLayouts() {
+        UUID batchId = UUID.randomUUID();
+
+        var flat = composeService.searchCandidates(
+                " part 5 ", "650-750", " grammar ", " manual ", UUID.randomUUID().toString(),
+                "used", " invoice ", " source-1 ", batchId, false, -2, 500);
+        assertThat(flat.groupByStimulus()).isFalse();
+        assertThat(flat.page()).isZero();
+        assertThat(flat.size()).isEqualTo(100);
+        assertThat(flat.totalPages()).isEqualTo(1);
+
+        var grouped = composeService.searchCandidates(
+                "PART_7", "ALL", "", "ALL", null, "unused", "meeting", null,
+                null, true, 2, 0);
+        assertThat(grouped.groupByStimulus()).isTrue();
+        assertThat(grouped.page()).isEqualTo(2);
+        assertThat(grouped.size()).isEqualTo(1);
+        assertThat(grouped.totalPages()).isEqualTo(1);
+        assertThat(grouped.groups()).isEmpty();
     }
 
     @Test
@@ -357,6 +380,42 @@ class MockTestComposeIntegrationTest {
                         .content("{\"targetStructure\":{\"PART_5\":1},\"seed\":123,\"preferUnused\":true}"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.previewOnly").value(true));
+    }
+
+    @Test
+    void autoSuggestUsesStimulusGroupsExclusionsAndBestPartialSubsetThenAllowsUnpublish() throws Exception {
+        List<Long> questionIds = seed200ApprovedQuestions("suggest-word-" + UUID.randomUUID());
+        var exact = composeService.autoSuggest(new MockTestComposeService.AutoSuggestRequest(
+                Map.of("PART_3", 6, "PART_5", 2), List.of(), "MEDIUM", true, 123L));
+        assertThat(exact.suggestedQuestions()).hasSize(8);
+        assertThat(exact.partSummaries()).filteredOn(summary -> summary.part().equals("PART_3"))
+                .singleElement().satisfies(summary -> {
+                    assertThat(summary.suggested()).isEqualTo(6);
+                    assertThat(summary.exactMatch()).isTrue();
+                });
+
+        Long excludedGroupMember = questionIds.stream().filter(id -> jdbc.queryForObject(
+                "SELECT part = 'PART_3' FROM toeic_question_bank WHERE id = ?", Boolean.class, id)).findFirst().orElseThrow();
+        var partial = composeService.autoSuggest(new MockTestComposeService.AutoSuggestRequest(
+                Map.of("PART_3", 2), List.of(excludedGroupMember), null, false, 7L));
+        assertThat(partial.suggestedQuestions()).isEmpty();
+        assertThat(partial.partSummaries()).filteredOn(summary -> summary.part().equals("PART_3"))
+                .singleElement().satisfies(summary -> assertThat(summary.exactMatch()).isFalse());
+
+        MvcResult draft = mockMvc.perform(post("/api/admin/mock-tests/compose/draft").with(csrf())
+                        .with(user(adminEmail).roles("ADMIN"))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"title":"Unpublish test %s","volId":"vol1","durationMinutes":15,
+                                 "targetStructure":{"PART_1":0,"PART_2":0,"PART_3":0,"PART_4":0,"PART_5":1,"PART_6":0,"PART_7":0},
+                                 "items":[{"questionId":%d}]}
+                                """.formatted(UUID.randomUUID(), questionIds.get(100))))
+                .andExpect(status().isCreated()).andReturn();
+        int testId = objectMapper.readTree(draft.getResponse().getContentAsString()).path("test").path("id").asInt();
+        mockMvc.perform(post("/api/admin/mock-tests/compose/" + testId + "/unpublish?expectedVersion=1")
+                        .with(csrf()).with(user(adminEmail).roles("ADMIN")))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.test.status").value("DRAFT"));
     }
 
     private List<Long> seed200ApprovedQuestions(String vocabWord) {

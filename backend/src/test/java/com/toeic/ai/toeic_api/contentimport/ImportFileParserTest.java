@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import java.io.ByteArrayOutputStream;
+import java.util.List;
 
 import org.apache.poi.xssf.usermodel.XSSFWorkbook;
 import org.junit.jupiter.api.Test;
@@ -574,5 +575,35 @@ class ImportFileParserTest {
         assertThat(data.path("questions")).hasSize(1);
         assertThat(data.path("theory").path("strategy").asText()).isEqualTo("Find the date");
         assertThat(data.path("vocabList")).hasSize(1);
+    }
+    @Test
+    void normalizesQuestionWorkbookHeadersAndConvertsSeparateOptions() throws Exception {
+        ByteArrayOutputStream output = new ByteArrayOutputStream();
+        try (XSSFWorkbook workbook = new XSSFWorkbook()) {
+            var sheet = workbook.createSheet("Questions");
+            var header = sheet.createRow(0);
+            List<String> headers = List.of("No", "Part", "Question", "Option A", "Option B", "Answer", "Skill");
+            for (int column = 0; column < headers.size(); column++) {
+                header.createCell(column).setCellValue(headers.get(column));
+            }
+            var row = sheet.createRow(1);
+            List<String> values = List.of("1", "Part 5", "They ___ early.", "arrive", "arrives", "A", "Grammar");
+            for (int column = 0; column < values.size(); column++) {
+                row.createCell(column).setCellValue(values.get(column));
+            }
+            workbook.write(output);
+        }
+        var file = new MockMultipartFile("file", "questions.xlsx",
+                "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", output.toByteArray());
+
+        var rows = parser.parse(file, ContentType.QUESTION);
+
+        assertThat(rows).hasSize(1);
+        var data = rows.getFirst().data();
+        assertThat(data.path("questionText").asText()).isEqualTo("They ___ early.");
+        assertThat(data.has("optionA")).isFalse();
+        assertThat(data.path("options")).hasSize(2);
+        assertThat(data.path("options").get(1).path("text").asText()).isEqualTo("arrives");
+        assertThat(data.path("part").asText()).isEqualTo("Part 5");
     }
 }

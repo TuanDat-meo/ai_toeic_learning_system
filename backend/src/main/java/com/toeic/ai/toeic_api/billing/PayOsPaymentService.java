@@ -1,6 +1,5 @@
 package com.toeic.ai.toeic_api.billing;
 
-import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.time.Duration;
@@ -188,13 +187,14 @@ public class PayOsPaymentService {
         Map<String, String> fields = new TreeMap<>();
         data.fields().forEachRemaining(entry -> fields.put(entry.getKey(), canonicalValue(entry.getValue())));
         String query = fields.entrySet().stream()
-                .map(entry -> encode(entry.getKey()) + "=" + encode(entry.getValue()))
+                .map(entry -> entry.getKey() + "=" + entry.getValue())
                 .collect(java.util.stream.Collectors.joining("&"));
         return hmacSha256(checksumKey, query);
     }
 
     private static String canonicalValue(JsonNode value) {
         if (value == null || value.isNull()) return "";
+        if (value.isTextual() && ("null".equals(value.asText()) || "undefined".equals(value.asText()))) return "";
         if (value.isContainerNode()) return value.toString();
         return value.asText();
     }
@@ -207,16 +207,6 @@ public class PayOsPaymentService {
         } catch (Exception ex) {
             throw new IllegalStateException("Không thể tạo chữ ký PayOS.", ex);
         }
-    }
-
-    private static String encode(String value) {
-        return URLEncoder.encode(value, StandardCharsets.UTF_8)
-                .replace("+", "%20")
-                .replace("%21", "!")
-                .replace("%27", "'")
-                .replace("%28", "(")
-                .replace("%29", ")")
-                .replace("%7E", "~");
     }
 
     private static String payOsDescription(long orderCode) {

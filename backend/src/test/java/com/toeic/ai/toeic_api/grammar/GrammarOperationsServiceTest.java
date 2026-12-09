@@ -152,4 +152,32 @@ class GrammarOperationsServiceTest {
         assertThat(result.get("rules")).isEqualTo(List.of(Map.of("id", "r1")));
         assertThat(result.get("questions")).isEqualTo(List.of(Map.of("question_id", "q1")));
     }
+
+    @Test
+    void validatesCachesAndCollectsFeedbackForAiExplanations() {
+        UUID actorId = UUID.randomUUID();
+        assertThatThrownBy(() -> service.cacheAiExplanation(actorId, null)).isInstanceOf(ResponseStatusException.class);
+        assertThatThrownBy(() -> service.cacheAiExplanation(actorId,
+                new GrammarOperationsService.AiExplanationRequest("", "A", "model", "v2", "content", 12, 0.01)))
+                .isInstanceOf(ResponseStatusException.class);
+
+        when(jdbc.queryForObject(anyString(), eq(Long.class), any(Object[].class))).thenReturn(42L);
+        var cached = service.cacheAiExplanation(actorId,
+                new GrammarOperationsService.AiExplanationRequest("q-1", "A", " ", " ", "Explanation", 12, 0.01));
+        assertThat(cached.id()).isEqualTo(42L);
+        assertThat(cached.model()).isEqualTo("UNKNOWN");
+        assertThat(cached.promptVersion()).isEqualTo("v1");
+        assertThat(cached.tokenCount()).isEqualTo(12);
+        verify(jdbc).update(org.mockito.ArgumentMatchers.contains("ON CONFLICT(question_id, selected_option, prompt_version)"),
+                eq("q-1"), eq("A"), eq("UNKNOWN"), eq("v1"), eq("Explanation"), eq(12), eq(0.01));
+
+        when(jdbc.queryForObject(anyString(), eq(Integer.class), eq(99L))).thenReturn(0);
+        assertThatThrownBy(() -> service.feedbackAiExplanation(99L, actorId,
+                new GrammarOperationsService.AiFeedbackRequest(true, false))).isInstanceOf(ResponseStatusException.class);
+        when(jdbc.queryForObject(anyString(), eq(Integer.class), eq(42L))).thenReturn(1);
+        assertThatThrownBy(() -> service.feedbackAiExplanation(42L, actorId, null)).isInstanceOf(ResponseStatusException.class);
+        service.feedbackAiExplanation(42L, actorId, new GrammarOperationsService.AiFeedbackRequest(true, true));
+        verify(jdbc).update(org.mockito.ArgumentMatchers.contains("ON CONFLICT(explanation_id, user_id)"),
+                eq(42L), eq(actorId), eq(true), eq(true));
+    }
 }
