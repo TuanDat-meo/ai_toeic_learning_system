@@ -360,9 +360,9 @@ public class SubscriptionService {
                     WHERE s.user_id = ? AND s.status = 'SCHEDULED'
                 )
                 UPDATE user_subscriptions s
-                SET start_at = q.base_at + make_interval(days => q.days_before),
+                SET start_at = q.base_at + make_interval(days => q.days_before::integer),
                     end_at = CASE WHEN q.lifetime THEN NULL
-                                  ELSE q.base_at + make_interval(days => q.days_through) END,
+                                  ELSE q.base_at + make_interval(days => q.days_through::integer) END,
                     updated_at = now()
                 FROM queue q
                 WHERE s.id = q.id
