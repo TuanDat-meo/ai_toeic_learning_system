@@ -31,12 +31,29 @@ public class MockTestController {
     @GetMapping("/api/mock-tests")
     public List<MockTestItem> listTests(@RequestParam(required = false) String volId, Authentication authentication) {
         UUID userId = extractUserId(authentication);
+        return mockTestService.listPublishedTests(volId, userId);
+    }
+
+    @GetMapping("/api/admin/mock-tests")
+    public List<MockTestItem> listAdminTests(@RequestParam(required = false) String volId, Authentication authentication) {
+        UUID userId = extractUserId(authentication);
         return mockTestService.listTests(volId, userId);
     }
 
     @GetMapping("/api/mock-tests/{testId}/questions")
     public List<MockTestQuestion> getQuestions(@PathVariable int testId) {
         return mockTestService.getTestQuestions(testId);
+    }
+
+    @PostMapping("/api/admin/mock-tests/import/check-duplicate")
+    public MockTestDuplicateCheckResponse checkImportDuplicate(@RequestBody MockTestImportRequest request) {
+        return mockTestService.checkImportDuplicates(request);
+    }
+
+    @PostMapping("/api/admin/mock-tests/import")
+    @ResponseStatus(HttpStatus.CREATED)
+    public MockTestImportResult importTest(@RequestBody MockTestImportRequest request) {
+        return mockTestService.importMockTest(request);
     }
 
     @PostMapping("/api/admin/mock-tests")
@@ -66,6 +83,53 @@ public class MockTestController {
     @GetMapping("/api/admin/mock-tests/submissions")
     public List<MockTestSubmissionDto> listSubmissions(@RequestParam(required = false) Integer testId) {
         return mockTestService.listAllSubmissions(testId);
+    }
+
+    @DeleteMapping("/api/admin/mock-tests/submissions/{submissionId}")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    public void deleteSubmission(@PathVariable UUID submissionId) {
+        mockTestService.deleteSubmission(submissionId);
+    }
+
+    @GetMapping("/api/mock-tests/collections")
+    public List<MockTestCollectionDto> listVisibleCollections() {
+        return mockTestService.listVisibleCollections();
+    }
+
+    @GetMapping("/api/admin/mock-tests/collections")
+    public List<MockTestCollectionDto> listAdminCollections() {
+        return mockTestService.listAllCollections();
+    }
+
+    @PostMapping("/api/admin/mock-tests/collections")
+    @ResponseStatus(HttpStatus.CREATED)
+    public MockTestCollectionDto createCollection(@RequestBody MockTestCollectionUpsertRequest request) {
+        return mockTestService.createCollection(request);
+    }
+
+    @PutMapping("/api/admin/mock-tests/collections/{id}")
+    public MockTestCollectionDto updateCollection(
+            @PathVariable String id,
+            @RequestBody MockTestCollectionUpsertRequest request) {
+        return mockTestService.updateCollection(id, request);
+    }
+
+    @DeleteMapping("/api/admin/mock-tests/collections/{id}")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    public void deleteCollection(
+            @PathVariable String id,
+            @RequestParam(required = false) String moveTestsToVolId) {
+        mockTestService.deleteCollection(id, moveTestsToVolId);
+    }
+
+    @GetMapping("/api/mock-tests/scoring-config")
+    public MockTestScoringConfigDto getScoringConfig() {
+        return mockTestService.getScoringConfig();
+    }
+
+    @PutMapping("/api/admin/mock-tests/scoring-config")
+    public MockTestScoringConfigDto updateScoringConfig(@RequestBody MockTestScoringConfigDto request) {
+        return mockTestService.updateScoringConfig(request);
     }
 
     private UUID extractUserId(Authentication authentication) {

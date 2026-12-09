@@ -76,6 +76,27 @@ public class ListeningService {
         }
     }
 
+    public String findDictationCardIdByTitleAndPart(String title, String part) {
+        if (title == null || title.isBlank() || part == null || part.isBlank()) {
+            return null;
+        }
+        String canonicalPart = canonicalPartLabel(part);
+        String cleanTitle = title.trim().replaceAll("\\s+", " ");
+        List<String> exact = jdbc.queryForList(
+                "SELECT id FROM listening_dictation_cards WHERE part = ? AND lower(trim(regexp_replace(title, '\\s+', ' ', 'g'))) = lower(?) LIMIT 1",
+                String.class, canonicalPart, cleanTitle);
+        if (!exact.isEmpty()) {
+            return exact.getFirst();
+        }
+        return null;
+    }
+
+    @Transactional
+    public void syncDictationCardFromMockTest(Map<String, Object> payload) {
+        if (payload == null) return;
+        upsertDictationCardFromJson(objectMapper.valueToTree(payload));
+    }
+
     private void upsertListeningUnitFromJson(JsonNode node) {
         String title = firstText(node, "title");
         if (title.isBlank()) return;
@@ -195,23 +216,30 @@ public class ListeningService {
                     String.class, title, year, part);
             if (!byTitle.isEmpty()) cardId = byTitle.getFirst();
         }
+        if (cardId == null) {
+            List<String> byTitleAndPart = jdbc.queryForList(
+                    "SELECT id FROM listening_dictation_cards WHERE lower(title) = lower(?) AND part = ? LIMIT 1",
+                    String.class, title, part);
+            if (!byTitleAndPart.isEmpty()) cardId = byTitleAndPart.getFirst();
+        }
 
+        String pubStatus = normalizePublicationStatus(firstText(node, "publicationStatus", "contentStatus", "status"));
         boolean isMultiQuestionPayload = node.path("questions").isArray() && !node.path("questions").isEmpty();
 
         if (cardId == null) {
             cardId = !requestedId.isBlank() ? clampId(requestedId) : UUID.randomUUID().toString();
             jdbc.update("""
-                    INSERT INTO listening_dictation_cards (id, title, test_number, part, year, total_questions, status)
-                    VALUES (?, ?, ?, ?, ?, ?, 'NOT_STARTED')
-                    """, cardId, title, testNumber, part, year, totalQuestions);
+                    INSERT INTO listening_dictation_cards (id, title, test_number, part, year, total_questions, status, publication_status)
+                    VALUES (?, ?, ?, ?, ?, ?, 'NOT_STARTED', ?)
+                    """, cardId, title, testNumber, part, year, totalQuestions, pubStatus);
             replaceQuestionsForCard(cardId, part, questions);
         } else {
             if (isMultiQuestionPayload) {
                 jdbc.update("""
                         UPDATE listening_dictation_cards
-                        SET title = ?, test_number = ?, part = ?, year = ?, total_questions = ?, updated_at = now()
+                        SET title = ?, test_number = ?, part = ?, year = ?, total_questions = ?, publication_status = ?, updated_at = now()
                         WHERE id = ?
-                        """, title, testNumber, part, year, totalQuestions, cardId);
+                        """, title, testNumber, part, year, totalQuestions, pubStatus, cardId);
                 replaceQuestionsForCard(cardId, part, questions);
             } else if (!questions.isEmpty()) {
                 // Single question row from CSV/JSON import -> append or update
