@@ -244,6 +244,16 @@ export async function fetchReadingCardDetails(cardId: string): Promise<ExerciseC
   return data ? mapReadingCard(data, { detailsLoaded: true }) : null;
 }
 
+export async function askReadingAi(question: string, context: string, revealAnswer: boolean): Promise<string> {
+  const response = await writeAuthRequest<{ reply: string }>("POST", "/api/reading/ai/ask", {
+    question,
+    context,
+    revealAnswer,
+  });
+  if (!response.reply) throw new Error("Trợ lý AI không trả về nội dung giải đáp.");
+  return response.reply;
+}
+
 export async function fetchAdminReadingCardDetails(cardId: string): Promise<ExerciseCardData | null> {
   const data = await apiRequest<unknown>(`/api/admin/reading/cards/${encodeURIComponent(cardId)}`);
   return data ? mapReadingCard(data, { detailsLoaded: true }) : null;

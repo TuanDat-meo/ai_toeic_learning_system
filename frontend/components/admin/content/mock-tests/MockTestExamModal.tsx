@@ -90,6 +90,7 @@ interface MockTestExamModalProps {
   formatTime: (sec: number) => string;
   onClose: () => void;
   onStartExamNow: (customParts?: string[], customMinutes?: number) => void;
+  onStartPracticeNow: (customParts?: string[], customMinutes?: number) => void;
   onSubmitExam: (effectiveQuestions?: PracticeQuestion[]) => void;
   onOpenQuestionGrid: () => void;
 }
@@ -122,6 +123,7 @@ export const MockTestExamModal: React.FC<MockTestExamModalProps> = ({
   formatTime,
   onClose,
   onStartExamNow,
+  onStartPracticeNow,
   onSubmitExam,
   onOpenQuestionGrid,
 }) => {
@@ -334,6 +336,20 @@ export const MockTestExamModal: React.FC<MockTestExamModalProps> = ({
     const duration = test.durationMinutes && test.durationMinutes > 0 ? test.durationMinutes : 120;
     setExamDurationType(duration >= 90 ? "120" : duration >= 45 ? "60" : "30");
     onStartExamNow(["Part 1", "Part 2", "Part 3", "Part 4", "Part 5", "Part 6", "Part 7"], duration);
+  };
+
+  const startFullPractice = () => {
+    setShowDetailedReview(false);
+    const parts = ["Part 1", "Part 2", "Part 3", "Part 4", "Part 5", "Part 6", "Part 7"];
+    const filtered = activeExamQuestions.filter((q) => parts.includes(normalizeToeicPart(q.part)));
+    if (filtered.length === 0) {
+      triggerToast("Đề thi này chưa có câu hỏi để luyện tập!");
+      return;
+    }
+    setExamQuestions(filtered);
+    setCurrentExamParts(parts);
+    setExamDurationType("120");
+    onStartPracticeNow(parts, 120);
   };
 
   const startListeningTest = () => {
@@ -663,7 +679,7 @@ export const MockTestExamModal: React.FC<MockTestExamModalProps> = ({
                       type="button"
                       onClick={() => {
                         if (item.id === "ALL") {
-                          startFullTest();
+                          startFullPractice();
                         } else {
                           const filtered = activeExamQuestions.filter((q) => normalizeToeicPart(q.part) === item.id);
                           if (filtered.length === 0) {
@@ -673,7 +689,7 @@ export const MockTestExamModal: React.FC<MockTestExamModalProps> = ({
                           setExamQuestions(filtered);
                           setCurrentExamParts([item.id]);
                           setExamDurationType("30");
-                          onStartExamNow([item.id], 30);
+                          onStartPracticeNow([item.id], 30);
                         }
                       }}
                       className="p-4 rounded-2xl bg-white border border-slate-200/90 hover:border-blue-400 hover:bg-blue-50/40 text-left transition shadow-2xs group cursor-pointer"

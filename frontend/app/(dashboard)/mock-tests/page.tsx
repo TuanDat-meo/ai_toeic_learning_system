@@ -200,6 +200,7 @@ export default function StudentMockTestsPage() {
   // State Thi thử (Exam Mode)
   const [examModalTest, setExamModalTest] = useState<TestItem | null>(null);
   const examModalTestRef = React.useRef<TestItem | null>(null);
+  const examQuotaFeatureRef = React.useRef<"MOCK_TEST_EXAM" | "MOCK_TEST_PRACTICE">("MOCK_TEST_EXAM");
   useEffect(() => {
     examModalTestRef.current = examModalTest;
   }, [examModalTest]);
@@ -220,7 +221,7 @@ export default function StudentMockTestsPage() {
     startExamNow: startControlledExam,
     advanceToReading,
     submitExam: handleSubmitExam,
-    restartExam: handleRestartExam,
+    restartExam: restartControlledExam,
     resetSession: resetExamSession,
   } = useMockTestExamController({
     activeQuestions: activeExamQuestions,
@@ -353,22 +354,47 @@ export default function StudentMockTestsPage() {
   const handleStartExamNow = async (customParts?: string[], customMinutes?: number) => {
     try {
       await consumeLearningFeature("MOCK_TEST_EXAM");
+      examQuotaFeatureRef.current = "MOCK_TEST_EXAM";
       startControlledExam(customParts, customMinutes);
     } catch (error) {
       triggerToast(error instanceof Error ? error.message : "Không thể bắt đầu thi thử.");
     }
   };
 
-  const handleOpenPractice = async (test: TestItem) => {
+  const handleStartTimedPracticeNow = async (customParts?: string[], customMinutes?: number) => {
     try {
       await consumeLearningFeature("MOCK_TEST_PRACTICE");
-      setPracticeModalTest(test);
-      setPracticeCurrentQIndex(0);
-      setPracticeAnswers({});
-      setPracticeChecked({});
-      setPracticeTimerSeconds(0);
+      examQuotaFeatureRef.current = "MOCK_TEST_PRACTICE";
+      startControlledExam(customParts, customMinutes);
+    } catch (error) {
+      triggerToast(error instanceof Error ? error.message : "Không thể bắt đầu luyện đề.");
+    }
+  };
+
+  const handleRestartExam = async () => {
+    try {
+      await consumeLearningFeature(examQuotaFeatureRef.current);
+      restartControlledExam();
+    } catch (error) {
+      triggerToast(error instanceof Error ? error.message : "Không thể bắt đầu lại bài thi thử.");
+    }
+  };
+
+  const handleOpenPractice = async (test: TestItem) => {
+    setPracticeModalTest(test);
+    setPracticeCurrentQIndex(0);
+    setPracticeAnswers({});
+    setPracticeChecked({});
+    setPracticeTimerSeconds(0);
+  };
+
+  const handleConsumePracticeQuota = async () => {
+    try {
+      await consumeLearningFeature("MOCK_TEST_PRACTICE");
+      return true;
     } catch (error) {
       triggerToast(error instanceof Error ? error.message : "Không thể bắt đầu luyện tập.");
+      return false;
     }
   };
 
@@ -397,7 +423,8 @@ export default function StudentMockTestsPage() {
         </div>
 
         <div className="flex flex-wrap items-center gap-2 self-start sm:self-auto">
-          <LearningQuotaBadge featureKey="MOCK_TEST" />
+          <LearningQuotaBadge featureKey="MOCK_TEST_EXAM" />
+          <LearningQuotaBadge featureKey="MOCK_TEST_PRACTICE" />
         </div>
       </header>
 
@@ -528,6 +555,7 @@ export default function StudentMockTestsPage() {
             setExamModalTest(null);
           }}
           onStartExamNow={handleStartExamNow}
+          onStartPracticeNow={handleStartTimedPracticeNow}
           onAdvanceToReading={() => advanceToReading()}
           onRestartExam={handleRestartExam}
           onSubmitExam={handleSubmitExam}
@@ -584,6 +612,7 @@ export default function StudentMockTestsPage() {
           isRedoMode={isRedoPracticeMode}
           playSfx={playPracticeSfx}
           triggerToast={triggerToast}
+          onConsumePracticeQuota={handleConsumePracticeQuota}
           onClose={() => {
             setIsRedoPracticeMode(false);
             setPracticeModalTest(null);
