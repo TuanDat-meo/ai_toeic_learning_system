@@ -46,6 +46,17 @@ const calculateDiscountPercent = (originalPrice: number, promotionalPrice: numbe
   originalPrice > 0 ? Math.round(((originalPrice - promotionalPrice) / originalPrice) * 1_000_000_000) / 10_000_000 : 0;
 const calculatePromotionalPrice = (originalPrice: number, discountPercent: number) =>
   Math.round(originalPrice * (1 - discountPercent / 100));
+const addCalendarMonths = (date: Date, months: number) => {
+  const result = new Date(date);
+  const dayOfMonth = result.getDate();
+  result.setDate(1);
+  result.setMonth(result.getMonth() + months);
+  const lastDayOfMonth = new Date(result.getFullYear(), result.getMonth() + 1, 0).getDate();
+  result.setDate(Math.min(dayOfMonth, lastDayOfMonth));
+  return result;
+};
+const formatDiscountLabel = (discount: number) =>
+  `${new Intl.NumberFormat("vi-VN", { maximumFractionDigits: 2 }).format(discount)}%`;
 
 const generatePlanCode = (name: string, plans: SubscriptionPlan[]) => {
   const base = name.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toUpperCase().replace(/Đ/g, "D")
@@ -185,6 +196,25 @@ export function AdminSubscriptionsView() {
     setFeatureErrors({});
     setDiscountPercent(calculateDiscountPercent(plan.originalPrice, plan.promotionalPrice));
     setEditingPlan(plan);
+  }
+
+  function setOfferEndFromStart(amount: number, unit: "DAYS" | "MONTHS") {
+    if (!editingPlan) return;
+    const startsAt = editingPlan.offerStartsAt ? new Date(editingPlan.offerStartsAt) : new Date();
+    const endsAt = new Date(startsAt);
+    if (unit === "DAYS") endsAt.setDate(endsAt.getDate() + amount);
+    else {
+      const clampedDate = addCalendarMonths(endsAt, amount);
+      endsAt.setTime(clampedDate.getTime());
+    }
+
+    setEditingPlan({
+      ...editingPlan,
+      offerStartsAt: editingPlan.offerStartsAt ?? startsAt.toISOString(),
+      offerEndsAt: endsAt.toISOString(),
+    });
+    clearFieldError("offerStartsAt");
+    clearFieldError("offerEndsAt");
   }
 
   function validatePlan(plan: Partial<SubscriptionPlan>) {
@@ -733,6 +763,18 @@ export function AdminSubscriptionsView() {
                     className={`h-9 w-full rounded-xl border px-3 text-xs outline-none focus:border-blue-500 ${fieldErrors.badgeTag ? "border-red-400" : "border-slate-200"}`}
                   />
                   <p id="plan-badge-error" role={fieldErrors.badgeTag ? "alert" : undefined} className="mt-1.5 min-h-4 text-[11px] text-red-600">{fieldErrors.badgeTag ?? ""}</p>
+                  {discountPercent > 0 ? (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setEditingPlan({ ...editingPlan, badgeTag: `Giảm ${formatDiscountLabel(discountPercent)}` });
+                        clearFieldError("badgeTag");
+                      }}
+                      className="mt-1 text-left text-[11px] font-medium text-blue-700 hover:text-blue-900"
+                    >
+                      Gợi ý nhãn: Giảm {formatDiscountLabel(discountPercent)} · Dùng nhãn này
+                    </button>
+                  ) : null}
                 </div>
               </div>
 
@@ -806,7 +848,29 @@ export function AdminSubscriptionsView() {
 
               {editingPlan.planCategory === "PROMOTION" ? <div className="grid gap-3 sm:grid-cols-2">
                 <div><label className="mb-1 block font-bold text-slate-800">Bắt đầu phát hành *</label><input type="datetime-local" aria-invalid={Boolean(fieldErrors.offerStartsAt)} aria-describedby={fieldErrors.offerStartsAt ? "plan-offer-start-error" : undefined} value={formatDateTimeLocal(editingPlan.offerStartsAt)} onChange={(e) => { setEditingPlan({ ...editingPlan, offerStartsAt: dateTimeLocalToIso(e.target.value) }); clearFieldError("offerStartsAt"); }} className={`h-9 w-full rounded-xl border px-3 text-xs outline-none focus:border-blue-500 ${fieldErrors.offerStartsAt ? "border-red-400" : "border-slate-200"}`} />{fieldErrors.offerStartsAt ? <p id="plan-offer-start-error" role="alert" className="mt-1.5 text-[11px] text-red-600">{fieldErrors.offerStartsAt}</p> : null}</div>
-                <div><label className="mb-1 block font-bold text-slate-800">Kết thúc phát hành *</label><input type="datetime-local" aria-invalid={Boolean(fieldErrors.offerEndsAt)} aria-describedby={fieldErrors.offerEndsAt ? "plan-offer-end-error" : undefined} value={formatDateTimeLocal(editingPlan.offerEndsAt)} onChange={(e) => { setEditingPlan({ ...editingPlan, offerEndsAt: dateTimeLocalToIso(e.target.value) }); clearFieldError("offerEndsAt"); }} className={`h-9 w-full rounded-xl border px-3 text-xs outline-none focus:border-blue-500 ${fieldErrors.offerEndsAt ? "border-red-400" : "border-slate-200"}`} />{fieldErrors.offerEndsAt ? <p id="plan-offer-end-error" role="alert" className="mt-1.5 text-[11px] text-red-600">{fieldErrors.offerEndsAt}</p> : null}</div>
+                <div>
+                  <label className="mb-1 block font-bold text-slate-800">Kết thúc phát hành *</label>
+                  <input type="datetime-local" aria-invalid={Boolean(fieldErrors.offerEndsAt)} aria-describedby={fieldErrors.offerEndsAt ? "plan-offer-end-error" : undefined} value={formatDateTimeLocal(editingPlan.offerEndsAt)} onChange={(e) => { setEditingPlan({ ...editingPlan, offerEndsAt: dateTimeLocalToIso(e.target.value) }); clearFieldError("offerEndsAt"); }} className={`h-9 w-full rounded-xl border px-3 text-xs outline-none focus:border-blue-500 ${fieldErrors.offerEndsAt ? "border-red-400" : "border-slate-200"}`} />
+                  <div className="mt-2 flex flex-wrap gap-1.5" aria-label="Chọn nhanh thời gian phát hành">
+                    {[
+                      { label: "30 ngày", amount: 30, unit: "DAYS" as const },
+                      { label: "90 ngày", amount: 90, unit: "DAYS" as const },
+                      { label: "5 tháng", amount: 5, unit: "MONTHS" as const },
+                      { label: "1 năm", amount: 12, unit: "MONTHS" as const },
+                    ].map((preset) => (
+                      <button
+                        key={preset.label}
+                        type="button"
+                        onClick={() => setOfferEndFromStart(preset.amount, preset.unit)}
+                        className="rounded-lg border border-violet-200 bg-violet-50 px-2 py-1 text-[10px] font-semibold text-violet-700 hover:bg-violet-100"
+                      >
+                        +{preset.label}
+                      </button>
+                    ))}
+                  </div>
+                  <p className="mt-1 text-[10px] text-slate-500">Tính từ ngày bắt đầu; nếu chưa chọn, lấy thời điểm hiện tại.</p>
+                  {fieldErrors.offerEndsAt ? <p id="plan-offer-end-error" role="alert" className="mt-1.5 text-[11px] text-red-600">{fieldErrors.offerEndsAt}</p> : null}
+                </div>
               </div> : null}
 
               <div>
