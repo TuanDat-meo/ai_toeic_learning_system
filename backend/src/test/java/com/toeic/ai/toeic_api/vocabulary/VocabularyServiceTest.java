@@ -98,7 +98,7 @@ class VocabularyServiceTest {
                 .thenReturn(List.of());
         assertThat(service.fillMissingAudioUrls(null)).isZero();
 
-        when(jdbc.query(contains("WHERE set_id = ?"), ArgumentMatchers.<RowMapper<Object>>any(), eq("set-01")))
+        when(jdbc.query(contains("AND sw.set_id = ?"), ArgumentMatchers.<RowMapper<Object>>any(), eq("set-01")))
                 .thenAnswer(inv -> {
                     RowMapper<?> rm = inv.getArgument(1);
                     ResultSet rs1 = mock(ResultSet.class);
@@ -149,8 +149,8 @@ class VocabularyServiceTest {
                 .isInstanceOf(ResponseStatusException.class);
 
         // Numeric setId, SET_ prefix, and ranges for category inference + senses array + existing word update
-        when(jdbc.query(contains("FROM vocabulary_items"), ArgumentMatchers.<RowMapper<String>>any(), anyString(), anyString()))
-                .thenReturn(List.of("existing-w"), List.of(), List.of(), List.of(), List.of());
+        when(jdbc.queryForList(contains("FROM vocabulary_items"), eq(String.class), anyString(), anyString(), anyString()))
+                .thenReturn(List.of("existing-w"), List.of());
 
         service.syncFromImportItem(mapper.valueToTree(Map.of(
                 "word", "budget",

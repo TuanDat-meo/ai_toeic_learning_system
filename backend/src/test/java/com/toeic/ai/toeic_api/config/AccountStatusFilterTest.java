@@ -25,6 +25,11 @@ class AccountStatusFilterTest {
     private final UserAccountService userAccountService = mock(UserAccountService.class);
     private final AccountStatusFilter filter = new AccountStatusFilter(userAccountService);
 
+    @org.junit.jupiter.api.BeforeEach
+    void setUp() {
+        SecurityContextHolder.clearContext();
+    }
+
     @AfterEach
     void tearDown() {
         SecurityContextHolder.clearContext();

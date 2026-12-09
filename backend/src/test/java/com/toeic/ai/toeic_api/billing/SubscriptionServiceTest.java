@@ -96,7 +96,7 @@ class SubscriptionServiceTest {
                 });
         assertThat(service.listSubscriptions()).hasSize(1);
 
-        when(jdbc.query(contains("WHERE user_id = ? AND status IN ('ACTIVE', 'SCHEDULED')"),
+        when(jdbc.query(contains("WHERE s.user_id = ? AND s.status IN ('ACTIVE', 'SCHEDULED')"),
                 ArgumentMatchers.<RowMapper<StudentSubscription>>any(), eq(userId)))
                 .thenAnswer(inv -> {
                     RowMapper<StudentSubscription> mapper = inv.getArgument(1);
@@ -108,13 +108,16 @@ class SubscriptionServiceTest {
                     when(rs.getTimestamp("end_at")).thenReturn(null);
                     when(rs.getBoolean("auto_renew")).thenReturn(false);
                     when(rs.getString("payment_method")).thenReturn("BANK_TRANSFER");
+                    when(rs.getString("plan_category")).thenReturn("PRO");
+                    when(rs.getString("ai_access_mode")).thenReturn("LIMITED");
+                    when(rs.getInt("max_ai_queries_per_day")).thenReturn(20);
                     return List.of(mapper.mapRow(rs, 0));
                 });
         StudentSubscription current = service.findCurrentSubscription(userId);
         assertThat(current).isNotNull();
         assertThat(current.endDate()).isNull();
 
-        when(jdbc.query(contains("WHERE user_id = ? AND status = 'SCHEDULED'"),
+        when(jdbc.query(contains("WHERE s.user_id = ? AND s.status = 'SCHEDULED'"),
                 ArgumentMatchers.<RowMapper<StudentSubscription>>any(), eq(userId)))
                 .thenAnswer(inv -> {
                     RowMapper<StudentSubscription> mapper = inv.getArgument(1);
@@ -126,6 +129,9 @@ class SubscriptionServiceTest {
                     when(rs.getTimestamp("end_at")).thenReturn(Timestamp.from(end));
                     when(rs.getBoolean("auto_renew")).thenReturn(true);
                     when(rs.getString("payment_method")).thenReturn("BANK_TRANSFER");
+                    when(rs.getString("plan_category")).thenReturn("PREMIUM");
+                    when(rs.getString("ai_access_mode")).thenReturn("UNLIMITED");
+                    when(rs.getInt("max_ai_queries_per_day")).thenReturn(0);
                     return List.of(mapper.mapRow(rs, 0));
                 });
         List<StudentSubscription> upcoming = service.listUpcomingSubscriptions(userId);
