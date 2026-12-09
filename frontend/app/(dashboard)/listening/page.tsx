@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useEffect, useState, useMemo, useCallback } from "react";
-import { Sparkles, Volume2, History, BarChart3, Clock, Target, ArrowRight, ChevronDown, ChevronUp } from "lucide-react";
+import { History, BarChart3, Clock, Target, ArrowRight, ChevronDown, ChevronUp } from "lucide-react";
 import { DictationCardData, LevelCategoryCardData } from "@/app/admin/content/listening/types";
 import { fetchListeningCards, fetchListeningUnits, fetchListeningAnalytics, type ListeningAnalyticsSummary, type ListeningRecommendationItem } from "@/lib/api/listening";
 import { StudentListeningDictationTab } from "@/components/listening/StudentListeningDictationTab";
@@ -20,7 +20,6 @@ export default function StudentListeningPage() {
   const [selectedYear, setSelectedYear] = useState<string>("ALL");
   const [quotaMessage, setQuotaMessage] = useState<string | null>(null);
   const [dataLoadError, setDataLoadError] = useState<string | null>(null);
-  const [unlockedActivityKeys, setUnlockedActivityKeys] = useState<Set<string>>(() => new Set());
   const [isHistoryModalOpen, setIsHistoryModalOpen] = useState(false);
   const [analyticsSummary, setAnalyticsSummary] = useState<ListeningAnalyticsSummary | null>(null);
   const [isAnalyticsExpanded, setIsAnalyticsExpanded] = useState(true);
@@ -34,21 +33,10 @@ export default function StudentListeningPage() {
 
   async function startActivity(
     featureKey: string,
-    activityKey: string,
-    skipConsume: boolean,
     open: () => void
   ) {
-    if (skipConsume || unlockedActivityKeys.has(activityKey)) {
-      open();
-      return;
-    }
     try {
       await consumeLearningFeature(featureKey);
-      setUnlockedActivityKeys((prev) => {
-        const next = new Set(prev);
-        next.add(activityKey);
-        return next;
-      });
       open();
     } catch (error) {
       setQuotaMessage(error instanceof Error ? error.message : "Không thể bắt đầu hoạt động học.");
@@ -60,8 +48,7 @@ export default function StudentListeningPage() {
       setQuotaMessage("Chủ điểm này chưa có câu hỏi để luyện tập.");
       return;
     }
-    const skipQuota = isRedo || (card.completedQuestions || 0) > 0;
-    void startActivity("LISTENING_PART_PRACTICE", `quiz-${card.id}`, skipQuota, () => {
+    void startActivity("LISTENING_PART_PRACTICE", () => {
       let cardToUse = card;
       if (isRedo) {
         const filtered = getRedoWrongQuestions(
@@ -374,8 +361,7 @@ export default function StudentListeningPage() {
       if (foundCard) {
         setActiveTab("dictation");
         const isRedo = rec.recommendedMode === "REDO_WRONG";
-        const skipQuota = isRedo || (foundCard.completedQuestions || 0) > 0;
-        void startActivity("LISTENING_DICTATION", `dictation-${foundCard.id}`, skipQuota, () => {
+        void startActivity("LISTENING_DICTATION", () => {
           let cardToUse = foundCard;
           if (isRedo) {
             const filtered = getRedoWrongQuestions(
@@ -683,8 +669,7 @@ export default function StudentListeningPage() {
           setVocabBagModalData={setVocabBagModalData}
           setTheoryModalData={setTheoryModalData}
           handleOpenDictationPractice={(card, startIndex = 0, isRedo = false) => {
-            const skipQuota = isRedo || (card.completedQuestions || 0) > 0;
-            void startActivity("LISTENING_DICTATION", `dictation-${card.id}`, skipQuota, () => {
+            void startActivity("LISTENING_DICTATION", () => {
               let cardToUse = card;
               if (isRedo) {
                 const filtered = getRedoWrongQuestions(

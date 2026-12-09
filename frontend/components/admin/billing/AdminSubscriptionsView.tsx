@@ -415,20 +415,78 @@ export function AdminSubscriptionsView() {
   function updateFeatureEntitlement(key: string, updates: Partial<PlanEntitlement>) {
     if (!editingPlan) return;
     const feature = featureCatalog.find((item) => item.key === key);
+    if (!feature) return;
     const current = editingPlan.entitlements?.[key] ?? {
       enabled: false,
-      limit: feature?.controlType === "METERED" ? 1 : null,
-      unit: feature?.allowedUnits[0] ?? null,
-      period: feature?.allowedPeriods.includes("DAY") ? "DAY" : feature?.allowedPeriods[0] ?? null,
+      limit: feature.controlType === "METERED" ? 1 : null,
+      unit: feature.allowedUnits[0] ?? null,
+      period: feature.allowedPeriods.includes("DAY") ? "DAY" : feature.allowedPeriods[0] ?? null,
       config: {},
     };
+    const entitlements = {
+      ...editingPlan.entitlements,
+      [key]: { ...current, ...updates },
+    };
+
+    const setFeatureEnabled = (featureKey: string, enabled: boolean) => {
+      const target = featureCatalog.find((item) => item.key === featureKey);
+      if (!target) return;
+      const existing = entitlements[featureKey] ?? {
+        enabled: false,
+        limit: target.controlType === "METERED" ? 1 : null,
+        unit: target.allowedUnits[0] ?? null,
+        period: target.allowedPeriods.includes("DAY") ? "DAY" : target.allowedPeriods[0] ?? null,
+        config: {},
+      };
+      entitlements[featureKey] = { ...existing, enabled };
+    };
+
+    if (feature?.parentFeatureKey && updates.enabled === true) {
+      let parentKey: string | null = feature.parentFeatureKey;
+      while (parentKey) {
+        const parent = featureCatalog.find((item) => item.key === parentKey);
+        if (!parent) break;
+        setFeatureEnabled(parent.key, true);
+        parentKey = parent.parentFeatureKey;
+      }
+    }
+
+    if (updates.enabled === true) {
+      const enableAvailableDescendants = (parentKey: string) => {
+        for (const child of featureCatalog.filter((item) => item.parentFeatureKey === parentKey)) {
+          if (!isFeatureAvailable(child)) continue;
+          setFeatureEnabled(child.key, true);
+          enableAvailableDescendants(child.key);
+        }
+      };
+      enableAvailableDescendants(key);
+    }
+
+    if (updates.enabled === false) {
+      const disableDescendants = (parentKey: string) => {
+        for (const child of featureCatalog.filter((item) => item.parentFeatureKey === parentKey)) {
+          setFeatureEnabled(child.key, false);
+          disableDescendants(child.key);
+        }
+      };
+      disableDescendants(key);
+    }
+
     setEditingPlan({
       ...editingPlan,
-      entitlements: {
-        ...editingPlan.entitlements,
-        [key]: { ...current, ...updates },
-      },
+      entitlements,
     });
+  }
+
+  function isFeatureAvailable(feature: LearningFeature) {
+    let current: LearningFeature | undefined = feature;
+    while (current) {
+      if (current.lifecycleStatus !== "AVAILABLE") return false;
+      current = current.parentFeatureKey
+        ? featureCatalog.find((item) => item.key === current?.parentFeatureKey)
+        : undefined;
+    }
+    return true;
   }
 
   function setAllFeatureEntitlements(enabled: boolean) {
@@ -445,7 +503,7 @@ export function AdminSubscriptionsView() {
             period: feature.allowedPeriods.includes("DAY") ? "DAY" : feature.allowedPeriods[0] ?? null,
             config: {},
           };
-          return [feature.key, { ...current, enabled }];
+          return [feature.key, { ...current, enabled: enabled && isFeatureAvailable(feature) }];
         })),
       },
     });
@@ -546,7 +604,7 @@ export function AdminSubscriptionsView() {
                         <td className="px-5 py-4"><div className="flex min-w-0 items-start gap-3"><span className={`mt-1 h-2.5 w-2.5 shrink-0 rounded-full ${plan.isPopular ? "bg-blue-600" : "bg-slate-300"}`} /><span className="min-w-0"><span className="block truncate text-sm font-semibold text-slate-900">{plan.name}{plan.isPopular ? <span className="ml-2 rounded-full bg-blue-50 px-2 py-0.5 text-[10px] font-semibold text-blue-700">Phổ biến</span> : null}</span><span className="mt-1 block font-mono text-xs text-slate-500">{plan.code}</span><span className={`mt-1 inline-flex rounded-full px-2 py-0.5 text-[10px] font-semibold ${plan.planCategory === "PROMOTION" ? "bg-violet-50 text-violet-700" : plan.planCategory === "PREMIUM" ? "bg-amber-50 text-amber-700" : plan.planCategory === "PRO" ? "bg-blue-50 text-blue-700" : "bg-slate-100 text-slate-600"}`}>{planCategoryLabels[plan.planCategory]}</span>{plan.badgeTag ? <span className="mt-1 block text-xs text-slate-500">{plan.badgeTag}</span> : null}</span></div></td>
                         <td className="px-4 py-4"><span className="block text-sm font-semibold text-slate-900">{formatVnd(plan.promotionalPrice)}</span>{plan.originalPrice > plan.promotionalPrice ? <span className="mt-1 block text-xs text-slate-400 line-through">{formatVnd(plan.originalPrice)}</span> : null}</td>
                         <td className="px-4 py-4"><span className="block text-sm text-slate-800">Thời hạn sử dụng</span><span className="mt-1 block text-xs text-slate-500">{plan.billingCycle === "LIFETIME" ? "Không hết hạn" : `${plan.durationDays} ngày từ lúc mua thành công`}</span>{plan.planCategory === "PROMOTION" && plan.offerStartsAt && plan.offerEndsAt ? <span className="mt-2 block max-w-[170px] text-[11px] leading-4 text-violet-700">Phát hành: {new Date(plan.offerStartsAt).toLocaleString("vi-VN")} – {new Date(plan.offerEndsAt).toLocaleString("vi-VN")}</span> : null}</td>
-                        <td className="px-4 py-4"><ul className="max-w-xs space-y-1 text-xs text-slate-600">{Object.entries(plan.entitlements ?? {}).filter(([, entitlement]) => entitlement.enabled).slice(0, 3).map(([key, entitlement]) => { const item = featureCatalog.find((feature) => feature.key === key); const usage = entitlement.limit == null ? "" : ` · ${entitlement.limit} ${entitlement.unit ?? ""}/${entitlement.period ?? ""}`; return <li key={`${plan.id}-${key}`} className="flex gap-1.5"><CheckCircle2 size={14} className="mt-0.5 shrink-0 text-emerald-600" /><span className="line-clamp-2">{item?.name ?? key}{usage}</span></li>; })}</ul>{Object.values(plan.entitlements ?? {}).filter((entitlement) => entitlement.enabled).length > 3 ? <span className="mt-1 block text-[11px] text-slate-400">+{Object.values(plan.entitlements ?? {}).filter((entitlement) => entitlement.enabled).length - 3} quyền lợi khác</span> : null}{Object.values(plan.entitlements ?? {}).every((entitlement) => !entitlement.enabled) ? <span className="text-xs text-slate-400">Chưa cấp quyền lợi</span> : null}</td>
+                        <td className="px-4 py-4"><ul className="max-w-xs space-y-1 text-xs text-slate-600">{Object.entries(plan.entitlements ?? {}).filter(([, entitlement]) => entitlement.enabled).slice(0, 3).map(([key, entitlement]) => { const item = featureCatalog.find((feature) => feature.key === key); const unit = entitlement.unit === "sessions" ? "lượt" : entitlement.unit ?? ""; const period = entitlement.period === "DAY" ? "ngày" : entitlement.period === "WEEK" ? "tuần" : entitlement.period === "MONTH" ? "tháng" : entitlement.period === "PLAN_TERM" ? "thời hạn gói" : ""; const hasQuotaUnit = Boolean(unit && period); const usage = hasQuotaUnit ? entitlement.limit == null ? ` · Không giới hạn ${unit}/${period}` : ` · ${entitlement.limit} ${unit}/${period}` : ""; return <li key={`${plan.id}-${key}`} className="flex gap-1.5"><CheckCircle2 size={14} className="mt-0.5 shrink-0 text-emerald-600" /><span className="line-clamp-2">{item?.name ?? key}{usage}</span></li>; })}</ul>{Object.values(plan.entitlements ?? {}).filter((entitlement) => entitlement.enabled).length > 3 ? <span className="mt-1 block text-[11px] text-slate-400">+{Object.values(plan.entitlements ?? {}).filter((entitlement) => entitlement.enabled).length - 3} quyền lợi khác</span> : null}{Object.values(plan.entitlements ?? {}).every((entitlement) => !entitlement.enabled) ? <span className="text-xs text-slate-400">Chưa cấp quyền lợi</span> : null}</td>
                         <td className="px-4 py-4 text-center text-sm font-semibold text-slate-800">{plan.purchaseCount.toLocaleString("vi-VN")}</td>
                         <td className="px-4 py-4 text-center"><span className={`inline-flex rounded-full border px-3 py-1.5 text-xs font-medium ${plan.status === "ACTIVE" ? "border-emerald-200 bg-emerald-50 text-emerald-700" : plan.status === "ARCHIVED" ? "border-slate-200 bg-slate-100 text-slate-600" : "border-amber-200 bg-amber-50 text-amber-700"}`}>{plan.status === "ACTIVE" ? "Đang phát hành" : plan.status === "ARCHIVED" ? "Đã lưu trữ" : "Bản nháp"}</span></td>
                         <td className="px-5 py-4"><div className="flex items-center justify-end gap-1"><button type="button" onClick={() => openEditPlanModal(plan)} title="Chỉnh sửa gói" aria-label={`Chỉnh sửa gói ${plan.name}`} className="flex h-9 w-9 items-center justify-center rounded-lg text-slate-400 transition hover:bg-blue-50 hover:text-blue-700"><Edit size={16} aria-hidden="true" /></button><button type="button" disabled={plan.purchaseCount > 0} onClick={() => setDeletingPlan(plan)} title={plan.purchaseCount > 0 ? "Gói đã có lượt mua, không thể xóa" : "Xóa gói"} aria-label={`Xóa gói ${plan.name}`} className="flex h-9 w-9 items-center justify-center rounded-lg text-slate-400 transition hover:bg-red-50 hover:text-red-700 disabled:cursor-not-allowed disabled:opacity-40"><Trash2 size={16} aria-hidden="true" /></button><button type="button" disabled={plan.status === "ARCHIVED"} onClick={() => void runAction(() => togglePlanStatus(plan))} className="ml-1 rounded-lg border border-slate-200 px-2.5 py-2 text-xs font-medium text-slate-600 hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-40">{plan.status === "ACTIVE" ? "Tạm dừng" : "Kích hoạt"}</button></div></td>
@@ -793,11 +851,13 @@ export function AdminSubscriptionsView() {
                 <label className="mb-3 flex w-fit cursor-pointer items-center gap-2 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 font-semibold text-slate-700">
                   <input
                     type="checkbox"
-                    checked={featureCatalog.length > 0 && featureCatalog.every((feature) => editingPlan.entitlements?.[feature.key]?.enabled)}
+                    checked={featureCatalog.some(isFeatureAvailable)
+                      && featureCatalog.filter(isFeatureAvailable).every((feature) => editingPlan.entitlements?.[feature.key]?.enabled)}
                     ref={(element) => {
                       if (element) {
-                        const selectedCount = featureCatalog.filter((feature) => editingPlan.entitlements?.[feature.key]?.enabled).length;
-                        element.indeterminate = selectedCount > 0 && selectedCount < featureCatalog.length;
+                        const selectableFeatures = featureCatalog.filter(isFeatureAvailable);
+                        const selectedCount = selectableFeatures.filter((feature) => editingPlan.entitlements?.[feature.key]?.enabled).length;
+                        element.indeterminate = selectedCount > 0 && selectedCount < selectableFeatures.length;
                       }
                     }}
                     onChange={(event) => setAllFeatureEntitlements(event.target.checked)}
@@ -892,7 +952,7 @@ export function AdminSubscriptionsView() {
                                 className={`h-9 w-full rounded-lg border bg-white px-2 text-xs font-normal ${featureErrors[`${feature.key}.unit`] ? "border-red-400" : "border-slate-200"}`}
                               >
                                 <option value="">Chọn đơn vị</option>
-                                {feature.allowedUnits.map((unit) => <option key={unit} value={unit}>{unit}</option>)}
+                                {feature.allowedUnits.map((unit) => <option key={unit} value={unit}>{unit === "sessions" ? "Lượt" : unit}</option>)}
                               </select>
                               <p id={`feature-${feature.key}-unit-error`} role={featureErrors[`${feature.key}.unit`] ? "alert" : undefined} className="mt-1 min-h-8 text-[11px] leading-4 text-red-600">
                                 {featureErrors[`${feature.key}.unit`] ?? ""}

@@ -102,6 +102,7 @@ interface MockTestPracticeModalProps {
   isRedoMode?: boolean;
   playSfx: (type: "correct" | "wrong" | "click") => void;
   triggerToast: (msg: string) => void;
+  onConsumePracticeQuota: () => Promise<boolean>;
   onClose: () => void;
 }
 
@@ -152,6 +153,7 @@ export const MockTestPracticeModal: React.FC<MockTestPracticeModalProps> = ({
   isRedoMode = false,
   playSfx,
   triggerToast,
+  onConsumePracticeQuota,
   onClose,
 }) => {
   // Chế độ cấu hình chọn Part luyện tập trước khi bắt đầu
@@ -211,11 +213,12 @@ export const MockTestPracticeModal: React.FC<MockTestPracticeModalProps> = ({
     }
   }, [filteredPracticeQuestions]);
 
-  const startFullPractice = () => {
+  const startFullPractice = async () => {
     if (filteredPracticeQuestions.length === 0) {
       triggerToast("Đề thi này chưa có câu hỏi!");
       return;
     }
+    if (!(await onConsumePracticeQuota())) return;
     setInternalQuestions(filteredPracticeQuestions);
     setSelectedPracticeParts(["Part 1", "Part 2", "Part 3", "Part 4", "Part 5", "Part 6", "Part 7"]);
     setPracticeCurrentQIndex(0);
@@ -225,13 +228,14 @@ export const MockTestPracticeModal: React.FC<MockTestPracticeModalProps> = ({
     setPracticeStarted(true);
   };
 
-  const startListeningPractice = () => {
+  const startListeningPractice = async () => {
     const parts = ["Part 1", "Part 2", "Part 3", "Part 4"];
     const filtered = filteredPracticeQuestions.filter((q) => parts.includes(normalizeToeicPart(q.part)));
     if (filtered.length === 0) {
       triggerToast("Không có câu hỏi Listening trong danh sách hiện tại!");
       return;
     }
+    if (!(await onConsumePracticeQuota())) return;
     setInternalQuestions(filtered);
     setSelectedPracticeParts(parts);
     setPracticeCurrentQIndex(0);
@@ -241,13 +245,14 @@ export const MockTestPracticeModal: React.FC<MockTestPracticeModalProps> = ({
     setPracticeStarted(true);
   };
 
-  const startReadingPractice = () => {
+  const startReadingPractice = async () => {
     const parts = ["Part 5", "Part 6", "Part 7"];
     const filtered = filteredPracticeQuestions.filter((q) => parts.includes(normalizeToeicPart(q.part)));
     if (filtered.length === 0) {
       triggerToast("Không có câu hỏi Reading trong danh sách hiện tại!");
       return;
     }
+    if (!(await onConsumePracticeQuota())) return;
     setInternalQuestions(filtered);
     setSelectedPracticeParts(parts);
     setPracticeCurrentQIndex(0);
@@ -257,7 +262,7 @@ export const MockTestPracticeModal: React.FC<MockTestPracticeModalProps> = ({
     setPracticeStarted(true);
   };
 
-  const startCustomPartsPractice = () => {
+  const startCustomPartsPractice = async () => {
     if (selectedPracticeParts.length === 0) {
       triggerToast("Vui lòng chọn ít nhất một Part để bắt đầu!");
       return;
@@ -268,6 +273,7 @@ export const MockTestPracticeModal: React.FC<MockTestPracticeModalProps> = ({
       triggerToast("Chưa có câu hỏi cho các Part đã chọn!");
       return;
     }
+    if (!(await onConsumePracticeQuota())) return;
     setInternalQuestions(filtered);
     setPracticeCurrentQIndex(0);
     setPracticeAnswers({});
@@ -396,7 +402,7 @@ export const MockTestPracticeModal: React.FC<MockTestPracticeModalProps> = ({
 
                       <button
                         type="button"
-                        onClick={startFullPractice}
+                        onClick={() => void startFullPractice()}
                         className="w-full py-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white font-bold text-xs sm:text-sm inline-flex items-center justify-center gap-1.5 transition shadow-xs cursor-pointer active:scale-95"
                       >
                         <Play className="w-4 h-4 fill-white ml-0.5" />
@@ -430,7 +436,7 @@ export const MockTestPracticeModal: React.FC<MockTestPracticeModalProps> = ({
                       <button
                         type="button"
                         disabled={listeningAvailableCount === 0}
-                        onClick={startListeningPractice}
+                        onClick={() => void startListeningPractice()}
                         className="w-full py-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 disabled:opacity-45 disabled:cursor-not-allowed text-white font-bold text-xs sm:text-sm inline-flex items-center justify-center gap-1.5 transition shadow-xs cursor-pointer active:scale-95"
                       >
                         <Play className="w-4 h-4 fill-white ml-0.5" />
@@ -464,7 +470,7 @@ export const MockTestPracticeModal: React.FC<MockTestPracticeModalProps> = ({
                       <button
                         type="button"
                         disabled={readingAvailableCount === 0}
-                        onClick={startReadingPractice}
+                        onClick={() => void startReadingPractice()}
                         className="w-full py-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 disabled:opacity-45 disabled:cursor-not-allowed text-white font-bold text-xs sm:text-sm inline-flex items-center justify-center gap-1.5 transition shadow-xs cursor-pointer active:scale-95"
                       >
                         <Play className="w-4 h-4 fill-white ml-0.5" />
@@ -498,7 +504,7 @@ export const MockTestPracticeModal: React.FC<MockTestPracticeModalProps> = ({
 
                     <button
                       type="button"
-                      onClick={startCustomPartsPractice}
+                      onClick={() => void startCustomPartsPractice()}
                       className="px-5 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white font-extrabold text-xs sm:text-sm inline-flex items-center gap-1.5 transition shadow-md hover:shadow-lg cursor-pointer active:scale-95"
                     >
                       <Play className="w-4 h-4 fill-white" />
@@ -623,16 +629,23 @@ export const MockTestPracticeModal: React.FC<MockTestPracticeModalProps> = ({
                       type="button"
                       onClick={() => {
                         if (item.id === "ALL") {
-                          startFullPractice();
+                          void startFullPractice();
                         } else {
                           const normSelected = normalizeToeicPart(item.id);
                           const filtered = filteredPracticeQuestions.filter((q) => normalizeToeicPart(q.part) === normSelected);
-                          setInternalQuestions(filtered.length > 0 ? filtered : filteredPracticeQuestions);
-                          setSelectedPracticeParts([item.id]);
-                          setPracticeCurrentQIndex(0);
-                          setPracticeAnswers({});
-                          setPracticeChecked({});
-                          setPracticeStarted(true);
+                          if (filtered.length === 0) {
+                            triggerToast(`Đề thi này chưa có câu hỏi thuộc ${item.id}!`);
+                            return;
+                          }
+                          void (async () => {
+                            if (!(await onConsumePracticeQuota())) return;
+                            setInternalQuestions(filtered);
+                            setSelectedPracticeParts([item.id]);
+                            setPracticeCurrentQIndex(0);
+                            setPracticeAnswers({});
+                            setPracticeChecked({});
+                            setPracticeStarted(true);
+                          })();
                         }
                       }}
                       className="p-4 rounded-2xl bg-white border border-slate-200/90 hover:border-blue-400 hover:bg-blue-50/40 text-left transition shadow-2xs group cursor-pointer"

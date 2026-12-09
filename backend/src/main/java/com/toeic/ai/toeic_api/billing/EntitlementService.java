@@ -4,7 +4,7 @@ import java.sql.Timestamp;
 import java.time.Instant;
 import java.time.temporal.TemporalAdjusters;
 import java.time.DayOfWeek;
-import java.time.ZoneOffset;
+import java.time.ZoneId;
 import java.util.Map;
 import java.util.ArrayList;
 import java.util.HashSet;
@@ -25,6 +25,7 @@ import org.springframework.web.server.ResponseStatusException;
 public class EntitlementService {
     private static final TypeReference<Map<String, PlanEntitlement>> ENTITLEMENTS = new TypeReference<>() { };
     private static final Instant OPEN_ENDED_PERIOD = Instant.parse("9999-12-31T23:59:59Z");
+    private static final ZoneId QUOTA_ZONE = ZoneId.of("Asia/Ho_Chi_Minh");
     private final JdbcTemplate jdbc;
     private final ObjectMapper mapper = new ObjectMapper();
 
@@ -266,16 +267,18 @@ public class EntitlementService {
             Instant now = Instant.now();
             return switch (period) {
                 case "DAY" -> {
-                    var start = now.atZone(ZoneOffset.UTC).toLocalDate().atStartOfDay(ZoneOffset.UTC);
+                    var start = now.atZone(QUOTA_ZONE).toLocalDate().atStartOfDay(QUOTA_ZONE);
                     yield new Period(start.toInstant(), start.plusDays(1).toInstant());
                 }
                 case "WEEK" -> {
-                    var start = now.atZone(ZoneOffset.UTC).with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY))
-                            .toLocalDate().atStartOfDay(ZoneOffset.UTC);
+                    var start = now.atZone(QUOTA_ZONE)
+                            .with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY))
+                            .toLocalDate().atStartOfDay(QUOTA_ZONE);
                     yield new Period(start.toInstant(), start.plusWeeks(1).toInstant());
                 }
                 case "MONTH" -> {
-                    var start = now.atZone(ZoneOffset.UTC).withDayOfMonth(1).toLocalDate().atStartOfDay(ZoneOffset.UTC);
+                    var start = now.atZone(QUOTA_ZONE).withDayOfMonth(1)
+                            .toLocalDate().atStartOfDay(QUOTA_ZONE);
                     yield new Period(start.toInstant(), start.plusMonths(1).toInstant());
                 }
                 case "PLAN_TERM" -> new Period(startAt, endAt == null ? OPEN_ENDED_PERIOD : endAt);

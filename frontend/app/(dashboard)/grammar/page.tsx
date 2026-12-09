@@ -15,6 +15,7 @@ import {
 } from "lucide-react";
 import { GrammarTopicItem } from "@/app/admin/content/grammar/types";
 import { LearningQuotaBadge } from "@/components/billing/LearningQuotaBadge";
+import { consumeLearningFeature } from "@/lib/api/billing";
 import {
   getGrammarTopics,
   saveGrammarProgress,
@@ -48,6 +49,7 @@ export default function StudentGrammarPage() {
   // Live dynamic stats
   const [dueReviewsCount, setDueReviewsCount] = useState<number>(0);
   const [repeatedErrorCount, setRepeatedErrorCount] = useState<number>(0);
+  const [quotaError, setQuotaError] = useState<string | null>(null);
 
   const loadTopics = useCallback(async () => {
     try {
@@ -82,6 +84,13 @@ export default function StudentGrammarPage() {
   }, [loadTopics]);
 
   const startTopicQuiz = async (topic: GrammarTopicItem, startIndex = 0, isRedoWrong = false) => {
+    setQuotaError(null);
+    try {
+      await consumeLearningFeature("GRAMMAR_QUIZ");
+    } catch (err) {
+      setQuotaError(err instanceof Error ? err.message : "Không thể xác minh hạn mức ngữ pháp.");
+      return;
+    }
     setCustomPracticeSession(null);
     setActiveTopicForQuiz(topic);
     setQuizStartIndex(startIndex);
@@ -89,7 +98,14 @@ export default function StudentGrammarPage() {
     setQuizActive(true);
   };
 
-  const handleLaunchAdvancedPractice = (config: GrammarPracticeLaunchConfig) => {
+  const handleLaunchAdvancedPractice = async (config: GrammarPracticeLaunchConfig) => {
+    setQuotaError(null);
+    try {
+      await consumeLearningFeature("GRAMMAR_QUIZ");
+    } catch (err) {
+      setQuotaError(err instanceof Error ? err.message : "Không thể xác minh hạn mức ngữ pháp.");
+      return;
+    }
     setCustomPracticeSession(config);
     setActiveTopicForQuiz(config.activeTopic);
     setQuizStartIndex(0);
@@ -264,6 +280,12 @@ export default function StudentGrammarPage() {
           >
             Thử lại
           </button>
+        </div>
+      )}
+
+      {quotaError && (
+        <div role="alert" className="rounded-2xl border border-rose-200 bg-rose-50 p-4 text-sm text-rose-700">
+          Không thể bắt đầu luyện tập: {quotaError}
         </div>
       )}
 

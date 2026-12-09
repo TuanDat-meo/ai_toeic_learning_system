@@ -196,7 +196,8 @@ export default function StudentReadingPage() {
         </div>
 
         <div className="flex flex-wrap items-center gap-2 self-start sm:self-auto">
-          <LearningQuotaBadge featureKey="READING_PRACTICE" />
+          <LearningQuotaBadge featureKey="READING" />
+          <LearningQuotaBadge featureKey="READING_AI_ASK" />
         </div>
       </header>
 
@@ -347,6 +348,7 @@ export default function StudentReadingPage() {
           playSfx={playSfx}
           showToast={showToast}
           showTimer={true}
+          enableReadingAi
         />
       )}
     </div>
