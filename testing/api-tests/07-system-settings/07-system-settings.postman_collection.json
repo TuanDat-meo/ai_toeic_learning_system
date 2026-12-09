@@ -1,0 +1,511 @@
+{
+  "info": {
+    "_postman_id": "toeic-ai-07-system-settings",
+    "name": "TOEIC AI - 07. System Settings & Optimistic Locking",
+    "description": "Kiem tra doc/ghi System Settings, dong bo /api/settings/public, chong ghi de phien ban cu (409 Conflict) va tu dong khoi phuc cau hinh goc.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "event": [
+    {
+      "listen": "prerequest",
+      "script": {
+        "type": "text/javascript",
+        "exec": [
+          "const baseUrl = pm.environment.get('baseUrl') || 'http://localhost:8080';",
+          "const isAnon = pm.request.headers.has('X-Test-Anonymous');",
+          "if (isAnon) pm.request.headers.remove('X-Test-Anonymous');",
+          "const skipCsrf = pm.request.headers.has('X-Skip-Csrf');",
+          "if (skipCsrf) {",
+          "  pm.request.headers.remove('X-Skip-Csrf');",
+          "  pm.request.headers.remove('X-CSRF-TOKEN');",
+          "}",
+          "const method = (pm.request.method || 'GET').toUpperCase();",
+          "const urlStr = pm.request.url ? pm.request.url.toString() : '';",
+          "const isAuthBoundary = /\\/api\\/auth\\/(login|logout|logout-all|me)(\\?|$)/.test(urlStr);",
+          "function sendWithFreshCsrf(clearBoundAfter) {",
+          "  pm.sendRequest({ url: `${baseUrl}/api/auth/csrf`, method: 'GET' }, function (err, res) {",
+          "    if (!err && res && res.code === 200) {",
+          "      try {",
+          "        const data = res.json();",
+          "        if (data && data.token) {",
+          "          const hdr = data.headerName || 'X-CSRF-TOKEN';",
+          "          pm.environment.set('csrfToken', data.token);",
+          "          pm.environment.set('csrfHeaderName', hdr);",
+          "          pm.environment.set('csrfSessionBound', clearBoundAfter ? '0' : '1');",
+          "          pm.request.headers.upsert({ key: hdr, value: data.token });",
+          "        }",
+          "      } catch (e) {}",
+          "    }",
+          "  });",
+          "}",
+          "function injectCsrf(forceRefresh) {",
+          "  if (!skipCsrf && ['POST', 'PUT', 'PATCH', 'DELETE'].includes(method) && !urlStr.includes('/api/webhooks/sepay')) {",
+          "    const cached = pm.environment.get('csrfToken');",
+          "    const bound = pm.environment.get('csrfSessionBound') === '1';",
+          "    if (!forceRefresh && !isAuthBoundary && bound && cached) {",
+          "      const hdr = pm.environment.get('csrfHeaderName') || 'X-CSRF-TOKEN';",
+          "      pm.request.headers.upsert({ key: hdr, value: cached });",
+          "    } else {",
+          "      sendWithFreshCsrf(isAuthBoundary);",
+          "    }",
+          "  }",
+          "}",
+          "if (isAnon) {",
+          "  pm.environment.set('csrfSessionBound', '0');",
+          "  const jar = pm.cookies.jar();",
+          "  jar.clear(baseUrl, function () { injectCsrf(true); });",
+          "} else {",
+          "  injectCsrf(false);",
+          "}"
+        ]
+      }
+    }
+  ],
+  "item": [
+    {
+      "name": "[POS] 01. Public Settings Readable Without Login -> 200",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Status 200', () => pm.response.to.have.status(200));",
+              "pm.test('Has systemName & defaultTargetScore', () => {",
+              "  const d = pm.response.json();",
+              "  pm.expect(d).to.have.property('systemName');",
+              "  pm.expect(d).to.have.property('defaultTargetScore');",
+              "});"
+            ]
+          }
+        }
+      ],
+      "protocolProfileBehavior": {
+        "disableCookieJar": true
+      },
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "X-Test-Anonymous",
+            "value": "1"
+          }
+        ],
+        "url": {
+          "raw": "{{baseUrl}}/api/settings/public",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "api",
+            "settings",
+            "public"
+          ]
+        }
+      }
+    },
+    {
+      "name": "[SETUP] 02. Login Student",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Student login returns 200 OK', () => pm.response.to.have.status(200));",
+              "const d = pm.response.json();",
+              "pm.test('User role is STUDENT', () => pm.expect(d.role).to.eql('STUDENT'));",
+              "pm.environment.set('studentUserId', d.id);"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json; charset=utf-8"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"email\": \"{{studentEmail}}\",\n  \"password\": \"{{studentPassword}}\"\n}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        },
+        "url": {
+          "raw": "{{baseUrl}}/api/auth/login",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "api",
+            "auth",
+            "login"
+          ]
+        }
+      }
+    },
+    {
+      "name": "[NEG] 03. Student Reads Admin Settings -> 403",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Forbidden 403', () => pm.response.to.have.status(403));"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": {
+          "raw": "{{baseUrl}}/api/admin/settings",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "api",
+            "admin",
+            "settings"
+          ]
+        }
+      }
+    },
+    {
+      "name": "[SETUP] 04. Login Admin",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Admin login returns 200 OK', () => pm.response.to.have.status(200));",
+              "const d = pm.response.json();",
+              "pm.test('User role is ADMIN', () => pm.expect(d.role).to.eql('ADMIN'));",
+              "pm.environment.set('adminUserId', d.id);"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json; charset=utf-8"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"email\": \"{{adminEmail}}\",\n  \"password\": \"{{adminPassword}}\"\n}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        },
+        "url": {
+          "raw": "{{baseUrl}}/api/auth/login",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "api",
+            "auth",
+            "login"
+          ]
+        }
+      }
+    },
+    {
+      "name": "[POS] 05. Admin Reads & Snapshots Current Settings -> 200",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Status 200', () => pm.response.to.have.status(200));",
+              "const s = pm.response.json();",
+              "pm.environment.set('origSystemSettingsJson', JSON.stringify(s));",
+              "pm.environment.set('settingsCurrentVersion', String(s.version));"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": {
+          "raw": "{{baseUrl}}/api/admin/settings",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "api",
+            "admin",
+            "settings"
+          ]
+        }
+      }
+    },
+    {
+      "name": "[NEG] 06. Admin Updates Settings with Stale expectedVersion -> 409",
+      "event": [
+        {
+          "listen": "prerequest",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "const orig = JSON.parse(pm.environment.get('origSystemSettingsJson'));",
+              "const stalePayload = Object.assign({}, orig, { expectedVersion: Math.max(0, Number(orig.version) - 1) });",
+              "if (Number(orig.version) === 0) stalePayload.expectedVersion = 99999;",
+              "pm.environment.set('settingsStaleBody', JSON.stringify(stalePayload));"
+            ]
+          }
+        },
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Optimistic lock conflict returns 409', () => pm.response.to.have.status(409));"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "PUT",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json; charset=utf-8"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{{settingsStaleBody}}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        },
+        "url": {
+          "raw": "{{baseUrl}}/api/admin/settings",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "api",
+            "admin",
+            "settings"
+          ]
+        }
+      }
+    },
+    {
+      "name": "[NEG] 07. Admin Updates Settings with Invalid dailyStudyMinutes (25) -> 400",
+      "event": [
+        {
+          "listen": "prerequest",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "const orig = JSON.parse(pm.environment.get('origSystemSettingsJson'));",
+              "const badPayload = Object.assign({}, orig, { dailyStudyMinutes: 25, expectedVersion: Number(orig.version) });",
+              "pm.environment.set('settingsBadBody', JSON.stringify(badPayload));"
+            ]
+          }
+        },
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Unsupported study minutes rejected 400', () => pm.response.to.have.status(400));"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "PUT",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json; charset=utf-8"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{{settingsBadBody}}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        },
+        "url": {
+          "raw": "{{baseUrl}}/api/admin/settings",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "api",
+            "admin",
+            "settings"
+          ]
+        }
+      }
+    },
+    {
+      "name": "[POS] 08. Admin Updates Settings -> 200",
+      "event": [
+        {
+          "listen": "prerequest",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "const orig = JSON.parse(pm.environment.get('origSystemSettingsJson'));",
+              "const testScore = orig.defaultTargetScore === 750 ? 700 : 750;",
+              "pm.environment.set('expectedTestTargetScore', String(testScore));",
+              "const updPayload = Object.assign({}, orig, { defaultTargetScore: testScore, expectedVersion: Number(orig.version) });",
+              "pm.environment.set('settingsUpdateBody', JSON.stringify(updPayload));"
+            ]
+          }
+        },
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Updated 200', () => pm.response.to.have.status(200));",
+              "pm.environment.set('settingsNextVersion', String(pm.response.json().version));"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "PUT",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json; charset=utf-8"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{{settingsUpdateBody}}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        },
+        "url": {
+          "raw": "{{baseUrl}}/api/admin/settings",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "api",
+            "admin",
+            "settings"
+          ]
+        }
+      }
+    },
+    {
+      "name": "[POS] 09. Verify /api/settings/public Reflects Update -> 200",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Status 200', () => pm.response.to.have.status(200));",
+              "pm.test('Public target score matches updated value', () => pm.expect(pm.response.json().defaultTargetScore).to.eql(Number(pm.environment.get('expectedTestTargetScore'))));"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": {
+          "raw": "{{baseUrl}}/api/settings/public",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "api",
+            "settings",
+            "public"
+          ]
+        }
+      }
+    },
+    {
+      "name": "[CLEANUP] 10. Restore Original System Settings Snapshot -> 200",
+      "event": [
+        {
+          "listen": "prerequest",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "const orig = JSON.parse(pm.environment.get('origSystemSettingsJson'));",
+              "const restorePayload = Object.assign({}, orig, { expectedVersion: Number(pm.environment.get('settingsNextVersion')) });",
+              "pm.environment.set('settingsRestoreBody', JSON.stringify(restorePayload));"
+            ]
+          }
+        },
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Original settings restored cleanly 200', () => pm.response.to.have.status(200));"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "PUT",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json; charset=utf-8"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{{settingsRestoreBody}}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        },
+        "url": {
+          "raw": "{{baseUrl}}/api/admin/settings",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "api",
+            "admin",
+            "settings"
+          ]
+        }
+      }
+    }
+  ]
+}

@@ -148,6 +148,7 @@ public class SePayTransactionSyncService {
                 SELECT count(*)
                 FROM payment_transactions
                 WHERE payment_method = 'BANK_TRANSFER'
+                  AND payment_provider = 'SEPAY'
                   AND status IN ('PENDING', 'REVIEW_REQUIRED', 'EXPIRED')
                   AND created_at > now() - INTERVAL '24 hours'
                 """, Integer.class);

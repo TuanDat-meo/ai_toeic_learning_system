@@ -1,0 +1,863 @@
+{
+  "info": {
+    "_postman_id": "toeic-ai-11-billing-transactions-and-checkout",
+    "name": "TOEIC AI - 11. Payment Transactions, Checkout & SePay",
+    "description": "Kiem tra API Giao dich thanh toan, dong bo SePay, validation tao don checkout & bao mat Webhook (khong lam ban bang giao dich deploy).",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "event": [
+    {
+      "listen": "prerequest",
+      "script": {
+        "type": "text/javascript",
+        "exec": [
+          "const baseUrl = pm.environment.get('baseUrl') || 'http://localhost:8080';",
+          "const isAnon = pm.request.headers.has('X-Test-Anonymous');",
+          "if (isAnon) pm.request.headers.remove('X-Test-Anonymous');",
+          "const skipCsrf = pm.request.headers.has('X-Skip-Csrf');",
+          "if (skipCsrf) {",
+          "  pm.request.headers.remove('X-Skip-Csrf');",
+          "  pm.request.headers.remove('X-CSRF-TOKEN');",
+          "}",
+          "const method = (pm.request.method || 'GET').toUpperCase();",
+          "const urlStr = pm.request.url ? pm.request.url.toString() : '';",
+          "const isAuthBoundary = /\\/api\\/auth\\/(login|logout|logout-all|me)(\\?|$)/.test(urlStr);",
+          "function sendWithFreshCsrf(clearBoundAfter) {",
+          "  pm.sendRequest({ url: `${baseUrl}/api/auth/csrf`, method: 'GET' }, function (err, res) {",
+          "    if (!err && res && res.code === 200) {",
+          "      try {",
+          "        const data = res.json();",
+          "        if (data && data.token) {",
+          "          const hdr = data.headerName || 'X-CSRF-TOKEN';",
+          "          pm.environment.set('csrfToken', data.token);",
+          "          pm.environment.set('csrfHeaderName', hdr);",
+          "          pm.environment.set('csrfSessionBound', clearBoundAfter ? '0' : '1');",
+          "          pm.request.headers.upsert({ key: hdr, value: data.token });",
+          "        }",
+          "      } catch (e) {}",
+          "    }",
+          "  });",
+          "}",
+          "function injectCsrf(forceRefresh) {",
+          "  if (!skipCsrf && ['POST', 'PUT', 'PATCH', 'DELETE'].includes(method) && !urlStr.includes('/api/webhooks/sepay')) {",
+          "    const cached = pm.environment.get('csrfToken');",
+          "    const bound = pm.environment.get('csrfSessionBound') === '1';",
+          "    if (!forceRefresh && !isAuthBoundary && bound && cached) {",
+          "      const hdr = pm.environment.get('csrfHeaderName') || 'X-CSRF-TOKEN';",
+          "      pm.request.headers.upsert({ key: hdr, value: cached });",
+          "    } else {",
+          "      sendWithFreshCsrf(isAuthBoundary);",
+          "    }",
+          "  }",
+          "}",
+          "if (isAnon) {",
+          "  pm.environment.set('csrfSessionBound', '0');",
+          "  const jar = pm.cookies.jar();",
+          "  jar.clear(baseUrl, function () { injectCsrf(true); });",
+          "} else {",
+          "  injectCsrf(false);",
+          "}"
+        ]
+      }
+    }
+  ],
+  "item": [
+    {
+      "name": "[SETUP] 00. Clear Session (Logout) for Anonymous Tests",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Session cleared (200/204)', () => pm.expect([200, 204]).to.include(pm.response.code));"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [],
+        "url": {
+          "raw": "{{baseUrl}}/api/auth/logout",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "api",
+            "auth",
+            "logout"
+          ]
+        }
+      }
+    },
+    {
+      "name": "[NEG] 01. Anonymous GET /api/admin/billing/transactions -> 401",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Unauthorized 401', () => pm.response.to.have.status(401));"
+            ]
+          }
+        }
+      ],
+      "protocolProfileBehavior": {
+        "disableCookieJar": true
+      },
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "X-Test-Anonymous",
+            "value": "1"
+          }
+        ],
+        "url": {
+          "raw": "{{baseUrl}}/api/admin/billing/transactions",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "api",
+            "admin",
+            "billing",
+            "transactions"
+          ]
+        }
+      }
+    },
+    {
+      "name": "[SETUP] 02. Login Demo Student",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Student login returns 200 OK', () => pm.response.to.have.status(200));",
+              "const d = pm.response.json();",
+              "pm.test('User role is STUDENT', () => pm.expect(d.role).to.eql('STUDENT'));",
+              "pm.environment.set('studentUserId', d.id);"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json; charset=utf-8"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"email\": \"{{studentEmail}}\",\n  \"password\": \"{{studentPassword}}\"\n}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        },
+        "url": {
+          "raw": "{{baseUrl}}/api/auth/login",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "api",
+            "auth",
+            "login"
+          ]
+        }
+      }
+    },
+    {
+      "name": "[NEG] 03. Student Reads Admin Transactions -> 403",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Forbidden 403', () => pm.response.to.have.status(403));"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": {
+          "raw": "{{baseUrl}}/api/admin/billing/transactions",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "api",
+            "admin",
+            "billing",
+            "transactions"
+          ]
+        }
+      }
+    },
+    {
+      "name": "[NEG] 04. Student Triggers SePay Sync -> 403",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Forbidden 403', () => pm.response.to.have.status(403));"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [],
+        "url": {
+          "raw": "{{baseUrl}}/api/admin/billing/transactions/sync-sepay",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "api",
+            "admin",
+            "billing",
+            "transactions",
+            "sync-sepay"
+          ]
+        }
+      }
+    },
+    {
+      "name": "[POS] 05. Student Picks Plan ID for Checkout Test -> 200",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Status 200', () => pm.response.to.have.status(200));",
+              "const list = pm.response.json();",
+              "pm.test('Has >= 1 plan available', () => pm.expect(list).to.be.an('array').that.is.not.empty);",
+              "const chosen = list.find(p => p.planCategory !== 'FREE') || list[0];",
+              "pm.environment.set('paidPlanId', chosen.id);",
+              "pm.environment.set('chosenPlanIsFree', String(chosen.planCategory === 'FREE'));"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": {
+          "raw": "{{baseUrl}}/api/learning-plans",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "api",
+            "learning-plans"
+          ]
+        }
+      }
+    },
+    {
+      "name": "[NEG] 06. Student Checkout Missing planId -> 400",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Missing planId rejected 400', () => pm.response.to.have.status(400));"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json; charset=utf-8"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        },
+        "url": {
+          "raw": "{{baseUrl}}/api/billing/orders",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "api",
+            "billing",
+            "orders"
+          ]
+        }
+      }
+    },
+    {
+      "name": "[POS/ENV] 07. Student Checkout When VietQR Unconfigured on Deploy -> 503",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Returns 503 (unconfigured VietQR), 409 (FREE plan), or 201', () => pm.expect([201, 409, 503]).to.include(pm.response.code));"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json; charset=utf-8"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"planId\": \"{{paidPlanId}}\"\n}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        },
+        "url": {
+          "raw": "{{baseUrl}}/api/billing/orders",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "api",
+            "billing",
+            "orders"
+          ]
+        }
+      }
+    },
+    {
+      "name": "[SETUP] 08. Login Admin",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Admin login returns 200 OK', () => pm.response.to.have.status(200));",
+              "const d = pm.response.json();",
+              "pm.test('User role is ADMIN', () => pm.expect(d.role).to.eql('ADMIN'));",
+              "pm.environment.set('adminUserId', d.id);"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json; charset=utf-8"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"email\": \"{{adminEmail}}\",\n  \"password\": \"{{adminPassword}}\"\n}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        },
+        "url": {
+          "raw": "{{baseUrl}}/api/auth/login",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "api",
+            "auth",
+            "login"
+          ]
+        }
+      }
+    },
+    {
+      "name": "[NEG] 09. Admin Calls Student-Only Checkout Route -> 403",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Student-only checkout rejects Admin 403', () => pm.response.to.have.status(403));"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json; charset=utf-8"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"planId\": \"{{paidPlanId}}\"\n}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        },
+        "url": {
+          "raw": "{{baseUrl}}/api/billing/orders",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "api",
+            "billing",
+            "orders"
+          ]
+        }
+      }
+    },
+    {
+      "name": "[POS] 10. Admin Lists Payment Transactions -> 200",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Status 200', () => pm.response.to.have.status(200));",
+              "pm.test('Returns array', () => pm.expect(pm.response.json()).to.be.an('array'));"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": {
+          "raw": "{{baseUrl}}/api/admin/billing/transactions",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "api",
+            "admin",
+            "billing",
+            "transactions"
+          ]
+        }
+      }
+    },
+    {
+      "name": "[POS] 11. Admin Checks SePay Integration Status -> 200",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Status 200', () => pm.response.to.have.status(200));",
+              "pm.test('Has webhookEndpointPath', () => pm.expect(pm.response.json().webhookEndpointPath).to.eql('/api/webhooks/sepay'));"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": {
+          "raw": "{{baseUrl}}/api/admin/billing/transactions/sepay-status",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "api",
+            "admin",
+            "billing",
+            "transactions",
+            "sepay-status"
+          ]
+        }
+      }
+    },
+    {
+      "name": "[POS] 12. Admin Triggers SePay Sync -> 200",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Status 200', () => pm.response.to.have.status(200));",
+              "pm.test('Has sync & transactions keys', () => {",
+              "  const d = pm.response.json();",
+              "  pm.expect(d).to.have.property('transactions');",
+              "  pm.expect(d).to.have.property('sync');",
+              "});"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [],
+        "url": {
+          "raw": "{{baseUrl}}/api/admin/billing/transactions/sync-sepay",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "api",
+            "admin",
+            "billing",
+            "transactions",
+            "sync-sepay"
+          ]
+        }
+      }
+    },
+    {
+      "name": "[NEG] 13. Admin Records Transaction Incomplete Body -> 400",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Invalid transaction body rejected 400', () => pm.response.to.have.status(400));"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json; charset=utf-8"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"transactionCode\": \"BAD-TX\"\n}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        },
+        "url": {
+          "raw": "{{baseUrl}}/api/admin/billing/transactions",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "api",
+            "admin",
+            "billing",
+            "transactions"
+          ]
+        }
+      }
+    },
+    {
+      "name": "[NEG] 14. Admin Confirms Non-Existent Transaction -> 409",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Missing transaction conflict 409', () => pm.response.to.have.status(409));"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "PATCH",
+        "header": [],
+        "url": {
+          "raw": "{{baseUrl}}/api/admin/billing/transactions/00000000-0000-0000-0000-000000000099/confirm",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "api",
+            "admin",
+            "billing",
+            "transactions",
+            "00000000-0000-0000-0000-000000000099",
+            "confirm"
+          ]
+        }
+      }
+    },
+    {
+      "name": "[NEG] 15. Admin Fails Non-Existent Transaction -> 409",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Missing transaction conflict 409', () => pm.response.to.have.status(409));"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "PATCH",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json; charset=utf-8"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"reason\": \"Test non-existent\"\n}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        },
+        "url": {
+          "raw": "{{baseUrl}}/api/admin/billing/transactions/00000000-0000-0000-0000-000000000099/fail",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "api",
+            "admin",
+            "billing",
+            "transactions",
+            "00000000-0000-0000-0000-000000000099",
+            "fail"
+          ]
+        }
+      }
+    },
+    {
+      "name": "[NEG] 16. Admin Refunds Non-Existent Transaction -> 409",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Missing transaction refund conflict 409', () => pm.response.to.have.status(409));"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "PATCH",
+        "header": [],
+        "url": {
+          "raw": "{{baseUrl}}/api/admin/billing/transactions/00000000-0000-0000-0000-000000000099/refund",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "api",
+            "admin",
+            "billing",
+            "transactions",
+            "00000000-0000-0000-0000-000000000099",
+            "refund"
+          ]
+        }
+      }
+    },
+    {
+      "name": "[NEG] 17. SePay Webhook Unauthenticated / Unconfigured -> 401/503",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Webhook protected (401/503)', () => pm.expect([401, 503]).to.include(pm.response.code));"
+            ]
+          }
+        }
+      ],
+      "protocolProfileBehavior": {
+        "disableCookieJar": true
+      },
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "X-Test-Anonymous",
+            "value": "1"
+          },
+          {
+            "key": "X-Skip-Csrf",
+            "value": "1"
+          },
+          {
+            "key": "Content-Type",
+            "value": "application/json; charset=utf-8"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"id\": 1,\n  \"transferType\": \"in\",\n  \"transferAmount\": 199000\n}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        },
+        "url": {
+          "raw": "{{baseUrl}}/api/webhooks/sepay",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "api",
+            "webhooks",
+            "sepay"
+          ]
+        }
+      }
+    },
+    {
+      "name": "[SETUP] 18. Switch to Student for Order QR/Check Checks",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Student login returns 200 OK', () => pm.response.to.have.status(200));",
+              "const d = pm.response.json();",
+              "pm.test('User role is STUDENT', () => pm.expect(d.role).to.eql('STUDENT'));",
+              "pm.environment.set('studentUserId', d.id);"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json; charset=utf-8"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"email\": \"{{studentEmail}}\",\n  \"password\": \"{{studentPassword}}\"\n}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        },
+        "url": {
+          "raw": "{{baseUrl}}/api/auth/login",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "api",
+            "auth",
+            "login"
+          ]
+        }
+      }
+    },
+    {
+      "name": "[NEG] 19. Student Refresh QR on Missing Order -> 409/503",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Missing order or unconfigured QR (409/503)', () => pm.expect([409, 503]).to.include(pm.response.code));"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [],
+        "url": {
+          "raw": "{{baseUrl}}/api/billing/orders/00000000-0000-0000-0000-000000000099/qr",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "api",
+            "billing",
+            "orders",
+            "00000000-0000-0000-0000-000000000099",
+            "qr"
+          ]
+        }
+      }
+    },
+    {
+      "name": "[NEG] 20. Student Checks Missing Order Status -> 404",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Missing order returns 404', () => pm.response.to.have.status(404));"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [],
+        "url": {
+          "raw": "{{baseUrl}}/api/billing/orders/00000000-0000-0000-0000-000000000099/check",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "api",
+            "billing",
+            "orders",
+            "00000000-0000-0000-0000-000000000099",
+            "check"
+          ]
+        }
+      }
+    }
+  ]
+}

@@ -60,7 +60,10 @@ public class StudentCheckoutController {
     @PostMapping("/{id}/check")
     public StudentOrderCheckResponse checkStatus(@PathVariable UUID id, Authentication authentication) {
         var student = users.findManagedUser(authentication.getName());
-        SePayTransactionSyncService.SePaySyncResult syncResult = sePaySync == null
+        SePayTransactionSyncService.SePaySyncResult syncResult = transactions.isPayOsEnabled()
+                ? new SePayTransactionSyncService.SePaySyncResult(false, true, 0, 0,
+                        "Đang chờ xác nhận webhook PayOS.", java.time.Instant.now())
+                : sePaySync == null
                 ? new SePayTransactionSyncService.SePaySyncResult(false, false, 0, 0,
                         "Hệ thống đang chờ webhook xác nhận hoặc Admin đối soát.", java.time.Instant.now())
                 : sePaySync.syncPendingNow();
@@ -77,7 +80,7 @@ public class StudentCheckoutController {
                 ? "Đã xác nhận thanh toán thành công và kích hoạt gói học."
                 : syncResult.apiSyncConfigured()
                         ? "Chưa thấy giao dịch khớp từ SePay cho đơn này. Đơn đã chuyển sang Cần kiểm tra thanh toán để Admin đối soát hoặc bạn đợi thêm giây lát nếu vừa chuyển khoản."
-                        : "Chưa nhận được tín hiệu ngân hàng tự động. Yêu cầu kiểm tra giao dịch đã được gửi tới Admin để đối soát sao kê (hoặc hệ thống sẽ tự kích hoạt ngay khi Webhook SePay báo về).";
+                        : "Chưa nhận được tín hiệu thanh toán tự động. Yêu cầu kiểm tra giao dịch đã được gửi tới Admin để đối soát hoặc hệ thống sẽ tự kích hoạt khi nhà cung cấp thanh toán xác nhận.";
         return new StudentOrderCheckResponse(
                 tx,
                 activeSub,

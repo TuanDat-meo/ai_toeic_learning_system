@@ -62,13 +62,14 @@ public class SecurityConfig {
                 .userDetailsService(userAccountService)
                 .securityContext(context -> context.securityContextRepository(contextRepository))
                 .cors(cors -> cors.configurationSource(corsConfigurationSource))
-                .csrf(csrf -> csrf.ignoringRequestMatchers("/api/webhooks/sepay"))
+                .csrf(csrf -> csrf.ignoringRequestMatchers("/api/webhooks/sepay", "/api/webhooks/payos"))
                 .exceptionHandling(exceptions -> exceptions.defaultAuthenticationEntryPointFor(
                         new HttpStatusEntryPoint(HttpStatus.UNAUTHORIZED),
                         request -> request.getServletPath().startsWith("/api/")))
                 .authorizeHttpRequests(authorize -> authorize
                         .requestMatchers(HttpMethod.OPTIONS, "/**").permitAll()
                         .requestMatchers(HttpMethod.GET, "/api/settings/public").permitAll()
+                        .requestMatchers(HttpMethod.POST, "/api/webhooks/sepay", "/api/webhooks/payos").permitAll()
                         .requestMatchers(HttpMethod.GET, "/api/media-assets/**").permitAll()
                         .requestMatchers(HttpMethod.GET, "/api/community/**").permitAll()
                         .requestMatchers(HttpMethod.POST, "/api/mock-tests/submit").hasRole("STUDENT")
