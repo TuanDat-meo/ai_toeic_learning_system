@@ -4,10 +4,18 @@ export interface AdminAlertBreakdown {
   pendingReportsCount: number;
   unreadSupportNotifsCount: number;
   unreadUserNotifsCount: number;
+  unreadBillingNotifsCount: number;
   unreadOtherNotifsCount: number;
   supportBadgeCount: number;
   userBadgeCount: number;
+  billingBadgeCount: number;
   totalAlertCount: number;
+}
+
+/** Định dạng số đếm huy hiệu thông báo đồng nhất (tối đa 99+ khi >= 100). */
+export function formatBadgeCount(count: number): string {
+  if (!Number.isFinite(count) || count <= 0) return "0";
+  return count > 99 ? "99+" : String(Math.trunc(count));
 }
 
 /** Kiểm tra thông báo hệ thống có liên quan đến tài khoản người dùng mới hay không. */
@@ -20,6 +28,14 @@ export function isSupportNotification(n: AppNotification): boolean {
   return (
     n.type === "SUPPORT_REPORT_NEW" ||
     (n.linkUrl || "").startsWith("/admin/support/reports")
+  );
+}
+
+/** Kiểm tra thông báo có liên quan đến giao dịch thanh toán cần Admin đối soát hay không. */
+export function isBillingNotification(n: AppNotification): boolean {
+  return (
+    n.type === "PAYMENT_REVIEW_REQUIRED" ||
+    (n.linkUrl || "").startsWith("/admin/billing/transactions")
   );
 }
 
@@ -46,8 +62,14 @@ export function computeAdminAlertBreakdown(
   const unreadUserNotifsCount = nonOverlapUnread.filter(
     isUserRegistrationNotification
   ).length;
+  const unreadBillingNotifsCount = nonOverlapUnread.filter(
+    isBillingNotification
+  ).length;
   const unreadOtherNotifsCount = nonOverlapUnread.filter(
-    (n) => !isSupportNotification(n) && !isUserRegistrationNotification(n)
+    (n) =>
+      !isSupportNotification(n) &&
+      !isUserRegistrationNotification(n) &&
+      !isBillingNotification(n)
   ).length;
 
   const listNonOverlapTotal = nonOverlapUnread.length;
@@ -61,9 +83,11 @@ export function computeAdminAlertBreakdown(
     pendingReportsCount: pendingReports.length,
     unreadSupportNotifsCount,
     unreadUserNotifsCount,
+    unreadBillingNotifsCount,
     unreadOtherNotifsCount,
     supportBadgeCount: pendingReports.length + unreadSupportNotifsCount,
     userBadgeCount: unreadUserNotifsCount,
+    billingBadgeCount: unreadBillingNotifsCount,
     totalAlertCount: pendingReports.length + effectiveNonOverlapTotal,
   };
 }

@@ -11,6 +11,7 @@ import java.util.UUID;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -18,6 +19,8 @@ import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
+
+import com.toeic.ai.toeic_api.notification.NotificationService;
 
 @Service
 public class PaymentTransactionService {
@@ -40,14 +43,25 @@ public class PaymentTransactionService {
     private final JdbcTemplate jdbc;
     private final SubscriptionService subscriptions;
     private final VietQrPaymentService vietQr;
+    private final NotificationService notifications;
 
     public PaymentTransactionService(
             JdbcTemplate jdbc,
             SubscriptionService subscriptions,
             VietQrPaymentService vietQr) {
+        this(jdbc, subscriptions, vietQr, null);
+    }
+
+    @Autowired
+    public PaymentTransactionService(
+            JdbcTemplate jdbc,
+            SubscriptionService subscriptions,
+            VietQrPaymentService vietQr,
+            NotificationService notifications) {
         this.jdbc = jdbc;
         this.subscriptions = subscriptions;
         this.vietQr = vietQr;
+        this.notifications = notifications;
     }
 
     public List<PaymentTransaction> listTransactions() {
@@ -243,7 +257,42 @@ public class PaymentTransactionService {
                     "Giao dịch không tồn tại hoặc không thể xác nhận ở trạng thái hiện tại.");
         }
         subscriptions.activatePaidSubscription(id);
-        return findById(id);
+        PaymentTransaction updatedTransaction = findById(id);
+        if (notifications != null && updatedTransaction != null) {
+            notifications.markPaymentReviewNotificationsRead(updatedTransaction.orderCode());
+        }
+        return updatedTransaction;
+    }
+
+    @Transactional
+    public void requestManualReview(UUID transactionId, UUID userId) {
+        jdbc.update("""
+                UPDATE payment_transactions
+                SET status = 'REVIEW_REQUIRED',
+                    note = CASE
+                        WHEN COALESCE(note, '') LIKE '%Học viên đã báo đã chuyển khoản%' THEN note
+                        ELSE CONCAT_WS(E'\\n', NULLIF(note, ''), 'Học viên đã báo đã chuyển khoản; đang chờ tín hiệu SePay hoặc Admin đối soát sao kê.')
+                    END,
+                    updated_at = now()
+                WHERE id = ? AND user_id = ?
+                  AND payment_method = 'BANK_TRANSFER'
+                  AND status IN ('PENDING', 'EXPIRED')
+                """, transactionId, userId);
+
+        if (notifications != null) {
+            List<PaymentTransaction> matches = jdbc.query(
+                    SELECT_COLUMNS + " WHERE t.id = ? AND t.user_id = ?",
+                    this::mapTransaction,
+                    transactionId,
+                    userId);
+            if (!matches.isEmpty()) {
+                PaymentTransaction tx = matches.getFirst();
+                if ("REVIEW_REQUIRED".equals(tx.status())) {
+                    notifications.notifyAdminsPaymentReviewRequired(
+                            tx.orderCode(), tx.userName(), tx.userEmail(), tx.planName(), tx.amount());
+                }
+            }
+        }
     }
 
     @Transactional
@@ -262,7 +311,11 @@ public class PaymentTransactionService {
             throw new ResponseStatusException(HttpStatus.CONFLICT,
                     "Giao dịch không tồn tại hoặc không thể chuyển sang thất bại ở trạng thái hiện tại.");
         }
-        return findById(id);
+        PaymentTransaction updatedTransaction = findById(id);
+        if (notifications != null && updatedTransaction != null) {
+            notifications.markPaymentReviewNotificationsRead(updatedTransaction.orderCode());
+        }
+        return updatedTransaction;
     }
 
     @Transactional
@@ -325,6 +378,15 @@ public class PaymentTransactionService {
                 """, timestamp(transferAt == null ? receivedAt : transferAt), match.id(), transferAmount);
             if (updated == 0) return false;
             subscriptions.activatePaidSubscription(match.id());
+            if (notifications != null) {
+                List<String> codes = jdbc.query(
+                        "SELECT order_code FROM payment_transactions WHERE id = ?",
+                        (rs, row) -> rs.getString("order_code"),
+                        match.id());
+                if (!codes.isEmpty()) {
+                    notifications.markPaymentReviewNotificationsRead(codes.getFirst());
+                }
+            }
             return true;
         }
 

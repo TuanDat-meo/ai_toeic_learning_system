@@ -95,6 +95,60 @@ public class NotificationService {
     }
 
     @Transactional
+    public void notifyAdminsPaymentReviewRequired(
+            String orderCode,
+            String userName,
+            String userEmail,
+            String planName,
+            long amount) {
+        if (orderCode == null || orderCode.isBlank()) {
+            return;
+        }
+        String trimmedCode = orderCode.trim();
+        Boolean alreadyPending = jdbc.queryForObject("""
+                SELECT EXISTS (
+                    SELECT 1 FROM notifications
+                    WHERE type = 'PAYMENT_REVIEW_REQUIRED'
+                      AND reference_id = ?
+                      AND is_read = false
+                )
+                """, Boolean.class, trimmedCode);
+        if (Boolean.TRUE.equals(alreadyPending)) {
+            return;
+        }
+        List<UUID> adminIds = jdbc.query(
+                "SELECT id FROM users WHERE role = 'ADMIN' AND status = 'ACTIVE'",
+                (rs, rowNum) -> rs.getObject("id", UUID.class)
+        );
+        String displayUser = (userName != null && !userName.isBlank()) ? userName.trim() : "Học viên";
+        String displayEmail = (userEmail != null && !userEmail.isBlank()) ? " (" + userEmail.trim() + ")" : "";
+        String displayPlan = (planName != null && !planName.isBlank()) ? planName.trim() : "gói học";
+        String formattedAmount = String.format("%,d", amount).replace(',', '.');
+        String title = "Yêu cầu đối soát chuyển khoản: #" + trimmedCode;
+        String message = displayUser + displayEmail + " vừa báo đã chuyển " + formattedAmount
+                + " đ cho " + displayPlan + ". Vui lòng kiểm tra sao kê ngân hàng trước khi duyệt.";
+        for (UUID adminId : adminIds) {
+            createNotification(
+                    adminId,
+                    "PAYMENT_REVIEW_REQUIRED",
+                    title,
+                    message,
+                    "/admin/billing/transactions",
+                    trimmedCode);
+        }
+    }
+
+    @Transactional
+    public void markPaymentReviewNotificationsRead(String orderCode) {
+        if (orderCode != null && !orderCode.isBlank()) {
+            jdbc.update(
+                    "UPDATE notifications SET is_read = true WHERE reference_id = ? AND type = 'PAYMENT_REVIEW_REQUIRED'",
+                    orderCode.trim()
+            );
+        }
+    }
+
+    @Transactional
     public void markAsRead(UUID id, UUID userId) {
         int updated = jdbc.update(
                 "UPDATE notifications SET is_read = true WHERE id = ? AND user_id = ?",
