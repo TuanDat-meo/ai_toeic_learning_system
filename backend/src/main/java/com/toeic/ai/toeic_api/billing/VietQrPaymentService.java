@@ -97,7 +97,7 @@ public class VietQrPaymentService {
         return new StudentCheckoutResponse(
                 transaction.id().toString(), transaction.orderCode(), transaction.planName(),
                 transaction.amount(), transaction.status(), bankCode, accountNumber, accountName,
-                reference, qrImageUrl, expiresAt);
+                reference, qrImageUrl, expiresAt, null, "SEPAY");
     }
 
     public void requireConfigured() {
