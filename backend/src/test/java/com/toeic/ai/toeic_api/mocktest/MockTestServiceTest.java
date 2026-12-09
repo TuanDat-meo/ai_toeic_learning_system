@@ -180,6 +180,108 @@ class MockTestServiceTest {
         assertTrue(questions.get(1).vocabList().isEmpty());
     }
 
+    @Test
+    void rejectsNullDifficultyAndMapsHardDifficulty() {
+        assertThrows(ResponseStatusException.class, () -> service.createTest(
+                new MockTestUpsertRequest("vol1", "Title", null, null, 60, "DRAFT", List.of())));
+
+        MockTestItem expected = new MockTestItem(43, "vol1", "Hard Test", "Khó",
+                "Desc", 120, 0, null, null, null, "DRAFT", null, List.of(), List.of());
+        when(jdbc.queryForObject(anyString(), eq(Integer.class), eq("vol1"), eq("Hard Test"),
+                eq("HARD"), eq("Desc"), eq(120), eq("DRAFT"), eq("[]"))).thenReturn(43);
+        when(jdbc.query(anyString(), ArgumentMatchers.<RowMapper<MockTestItem>>any(), isNull()))
+                .thenReturn(List.of(expected));
+
+        assertEquals(expected, service.createTest(
+                new MockTestUpsertRequest("vol1", "Hard Test", "Khó", "Desc", 120, "DRAFT", List.of())));
+    }
+
+    @Test
+    void mapsAllSubmissionsHistoryAttemptsAndTestSummaries() throws Exception {
+        UUID attemptId = UUID.randomUUID();
+        UUID userId = UUID.randomUUID();
+        java.time.Instant completedAt = java.time.Instant.parse("2026-05-01T10:00:00Z");
+
+        when(jdbc.query(startsWith("SELECT a.id"), ArgumentMatchers.<RowMapper<MockTestSubmissionDto>>any()))
+                .thenAnswer(inv -> {
+                    RowMapper<MockTestSubmissionDto> mapper = inv.getArgument(1);
+                    ResultSet rs = mock(ResultSet.class);
+                    when(rs.getObject("id", UUID.class)).thenReturn(attemptId);
+                    when(rs.getInt("test_id")).thenReturn(42);
+                    when(rs.getString("test_title")).thenReturn("ETS Test 1");
+                    when(rs.getString("vol_id")).thenReturn("vol1");
+                    when(rs.getObject("user_id", UUID.class)).thenReturn(userId);
+                    when(rs.getString("student_name")).thenReturn("Student");
+                    when(rs.getString("student_email")).thenReturn("student@test.com");
+                    when(rs.getInt("score")).thenReturn(850);
+                    when(rs.getInt("listening_score")).thenReturn(450);
+                    when(rs.getInt("reading_score")).thenReturn(400);
+                    when(rs.getInt("correct_count")).thenReturn(170);
+                    when(rs.getInt("total_count")).thenReturn(200);
+                    when(rs.getInt("duration_seconds")).thenReturn(6500);
+                    when(rs.getTimestamp("completed_at")).thenReturn(java.sql.Timestamp.from(completedAt));
+                    return List.of(mapper.mapRow(rs, 0));
+                });
+
+        List<MockTestSubmissionDto> submissions = service.listAllSubmissions(null);
+        assertEquals(1, submissions.size());
+        assertEquals(850, submissions.getFirst().score());
+
+        when(jdbc.query(startsWith("SELECT id, test_id, score"),
+                ArgumentMatchers.<RowMapper<MockTestAttempt>>any(), eq(42), eq(userId)))
+                .thenAnswer(inv -> {
+                    RowMapper<MockTestAttempt> mapper = inv.getArgument(1);
+                    ResultSet rs = mock(ResultSet.class);
+                    when(rs.getObject("id", UUID.class)).thenReturn(attemptId);
+                    when(rs.getInt("test_id")).thenReturn(42);
+                    when(rs.getInt("score")).thenReturn(850);
+                    when(rs.getInt("listening_score")).thenReturn(450);
+                    when(rs.getInt("reading_score")).thenReturn(400);
+                    when(rs.getInt("correct_count")).thenReturn(170);
+                    when(rs.getInt("total_count")).thenReturn(200);
+                    when(rs.getInt("duration_seconds")).thenReturn(6500);
+                    when(rs.getTimestamp("completed_at")).thenReturn(java.sql.Timestamp.from(completedAt));
+                    return List.of(mapper.mapRow(rs, 0));
+                });
+
+        when(jdbc.query(startsWith("SELECT t.id"), ArgumentMatchers.<RowMapper<MockTestItem>>any(), eq(userId)))
+                .thenAnswer(inv -> {
+                    RowMapper<MockTestItem> mapper = inv.getArgument(1);
+                    ResultSet easy = mock(ResultSet.class);
+                    when(easy.getInt("id")).thenReturn(42);
+                    when(easy.getObject("score")).thenReturn(850);
+                    when(easy.getInt("score")).thenReturn(850);
+                    when(easy.getObject("listening_score")).thenReturn(450);
+                    when(easy.getInt("listening_score")).thenReturn(450);
+                    when(easy.getObject("reading_score")).thenReturn(400);
+                    when(easy.getInt("reading_score")).thenReturn(400);
+                    when(easy.getObject("avg_score")).thenReturn(850.0);
+                    when(easy.getDouble("avg_score")).thenReturn(850.0);
+                    when(easy.getInt("attempt_count")).thenReturn(1);
+                    when(easy.getString("vol_id")).thenReturn("vol1");
+                    when(easy.getString("title")).thenReturn("Easy Test");
+                    when(easy.getString("difficulty")).thenReturn("EASY");
+                    when(easy.getString("description")).thenReturn("Desc");
+                    when(easy.getInt("duration_minutes")).thenReturn(120);
+                    when(easy.getInt("total_questions")).thenReturn(200);
+                    when(easy.getString("status")).thenReturn("PUBLISHED");
+                    when(easy.getString("completed_at")).thenReturn("2026-05-01");
+                    when(easy.getString("key_vocab")).thenReturn("[{\"word\":\"agenda\"}]");
+
+                    ResultSet hard = mock(ResultSet.class);
+                    org.mockito.Mockito.lenient().when(hard.getInt("id")).thenReturn(43);
+                    org.mockito.Mockito.lenient().when(hard.getString("difficulty")).thenReturn("HARD");
+                    org.mockito.Mockito.lenient().when(hard.getString("key_vocab")).thenReturn("");
+                    return List.of(mapper.mapRow(easy, 0), mapper.mapRow(hard, 1));
+                });
+
+        List<MockTestItem> items = service.listTests(null, userId);
+        assertEquals(2, items.size());
+        assertEquals("Dễ", items.getFirst().difficulty());
+        assertEquals(1, items.getFirst().historyAttempts().size());
+        assertEquals("Khó", items.get(1).difficulty());
+    }
+
     private MockTestUpsertRequest request(String status) {
         return new MockTestUpsertRequest(
                 "vol2", "Practice 1", "Trung bình", "Instructions", 90, status, List.of());

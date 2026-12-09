@@ -126,4 +126,84 @@ class UserAccountServiceTest {
 
         verify(jdbc).update(contains("session_version = session_version + 1"), eq("student@example.test"));
     }
+
+    @Test
+    void listsUsersUpdatesProfileCreatesGoogleAccountsAndDisablesOtherUsers() throws Exception {
+        Instant createdAt = Instant.parse("2026-05-01T00:00:00Z");
+        when(jdbc.query(contains("FROM users ORDER BY created_at DESC"), org.mockito.ArgumentMatchers.<RowMapper<ManagedUser>>any()))
+                .thenAnswer(inv -> {
+                    RowMapper<ManagedUser> rm = inv.getArgument(1);
+                    ResultSet rs = mock(ResultSet.class);
+                    when(rs.getObject("id", UUID.class)).thenReturn(userId);
+                    when(rs.getString("email")).thenReturn("student@example.test");
+                    when(rs.getString("full_name")).thenReturn("Student");
+                    when(rs.getString("role")).thenReturn("STUDENT");
+                    when(rs.getString("status")).thenReturn("ACTIVE");
+                    when(rs.getTimestamp("created_at")).thenReturn(java.sql.Timestamp.from(createdAt));
+                    return List.of(rm.mapRow(rs, 0));
+                });
+        assertThat(service.listManagedUsers()).hasSize(1);
+
+        // updateCurrentUserProfile + ensureEmailAvailable conflict + findManagedUser(UUID) RowMapper
+        when(jdbc.queryForObject(contains("WHERE lower(email) = lower(?)"),
+                org.mockito.ArgumentMatchers.<RowMapper<ManagedUser>>any(), eq("student@example.test")))
+                .thenReturn(user);
+        when(jdbc.queryForObject(contains("AND id <> ?"), eq(Integer.class), eq("taken@example.test"), eq(userId)))
+                .thenReturn(1);
+        assertThatThrownBy(() -> service.updateCurrentUserProfile("student@example.test", "New Name", "taken@example.test"))
+                .isInstanceOf(IllegalArgumentException.class);
+
+        when(jdbc.queryForObject(contains("AND id <> ?"), eq(Integer.class), eq("new@example.test"), eq(userId)))
+                .thenReturn(0);
+        when(jdbc.queryForObject(contains("WHERE id = ?"), org.mockito.ArgumentMatchers.<RowMapper<ManagedUser>>any(), eq(userId)))
+                .thenAnswer(inv -> {
+                    RowMapper<ManagedUser> rm = inv.getArgument(1);
+                    ResultSet rs = mock(ResultSet.class);
+                    when(rs.getObject("id", UUID.class)).thenReturn(userId);
+                    when(rs.getString("email")).thenReturn("new@example.test");
+                    when(rs.getString("full_name")).thenReturn("New Name");
+                    when(rs.getString("role")).thenReturn("STUDENT");
+                    when(rs.getString("status")).thenReturn("ACTIVE");
+                    when(rs.getTimestamp("created_at")).thenReturn(java.sql.Timestamp.from(createdAt));
+                    return rm.mapRow(rs, 0);
+                });
+        ManagedUser updatedProfile = service.updateCurrentUserProfile("student@example.test", " New Name ", "NEW@example.test");
+        assertThat(updatedProfile.email()).isEqualTo("new@example.test");
+
+        // updateManagedUser with new password + disableManagedUser
+        when(encoder.encode("StrongPass1!")).thenReturn("encoded-pass");
+        service.updateManagedUser(userId, "New Name", "new@example.test", "StrongPass1!", "TEACHER", "ACTIVE", "admin@example.test");
+        verify(jdbc).update(contains("password_hash = ?"), eq("new@example.test"), eq("New Name"), eq("encoded-pass"), eq("TEACHER"), eq("ACTIVE"), eq(userId));
+
+        service.disableManagedUser(userId, "admin@example.test");
+        verify(jdbc).update(contains("SET status = 'DISABLED'"), eq(userId));
+
+        // createManagedUser (ADMIN -> no free subscription)
+        when(jdbc.queryForObject(contains("SELECT count(*) FROM users WHERE lower(email) = lower(?)"), eq(Integer.class), eq("admin2@example.test")))
+                .thenReturn(0);
+        when(jdbc.queryForObject(contains("WHERE lower(email) = lower(?)"),
+                org.mockito.ArgumentMatchers.<RowMapper<ManagedUser>>any(), eq("admin2@example.test")))
+                .thenReturn(new ManagedUser(UUID.randomUUID(), "admin2@example.test", "Admin2", "ADMIN", "ACTIVE", createdAt));
+        assertThat(service.createManagedUser("Admin2", "admin2@example.test", "StrongPass1!", "ADMIN").role()).isEqualTo("ADMIN");
+
+        // findOrCreateGoogleAccount (creates new + locked account rejection)
+        UserDetails enabled = User.withUsername("g@example.test").password("h").roles("STUDENT").build();
+        UserDetails locked = User.withUsername("locked@example.test").password("h").roles("STUDENT").disabled(true).build();
+        when(jdbc.queryForObject(contains("SELECT count(*) FROM users WHERE lower(email) = lower(?)"), eq(Integer.class), eq("g@example.test")))
+                .thenReturn(0, 0);
+        when(jdbc.queryForObject(contains("WHERE lower(email) = lower(?)"),
+                org.mockito.ArgumentMatchers.<RowMapper<ManagedUser>>any(), eq("g@example.test")))
+                .thenReturn(user);
+        when(jdbc.query(anyString(), org.mockito.ArgumentMatchers.<RowMapper<UserDetails>>any(), eq("g@example.test")))
+                .thenReturn(List.of(enabled));
+        when(encoder.encode(anyString())).thenReturn("gen-hash");
+        assertThat(service.findOrCreateGoogleAccount("Google User", "g@example.test").isEnabled()).isTrue();
+
+        when(jdbc.queryForObject(contains("SELECT count(*) FROM users WHERE lower(email) = lower(?)"), eq(Integer.class), eq("locked@example.test")))
+                .thenReturn(1);
+        when(jdbc.query(anyString(), org.mockito.ArgumentMatchers.<RowMapper<UserDetails>>any(), eq("locked@example.test")))
+                .thenReturn(List.of(locked));
+        assertThatThrownBy(() -> service.findOrCreateGoogleAccount("Locked", "locked@example.test"))
+                .isInstanceOf(IllegalArgumentException.class);
+    }
 }

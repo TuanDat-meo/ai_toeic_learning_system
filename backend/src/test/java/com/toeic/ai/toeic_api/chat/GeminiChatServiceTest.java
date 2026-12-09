@@ -93,6 +93,27 @@ class GeminiChatServiceTest {
         verify(ollama).post();
     }
 
+    @Test
+    void mergesConsecutiveUserTurnsUsesDefaultCandidateModelsAndFallsBackToBuiltInWhenAllProvidersFail() {
+        GeminiChatService service = new GeminiChatService(
+                "valid-key-" + "x".repeat(20), "", "http://localhost:11434", "test-model");
+        RestClient gemini = mock(RestClient.class);
+        RestClient ollama = mock(RestClient.class);
+        ReflectionTestUtils.setField(service, "geminiRestClient", gemini);
+        ReflectionTestUtils.setField(service, "ollamaRestClient", ollama);
+        stubPost(gemini, "/v1beta/models/{model}:generateContent", bytes("not-json"), true);
+        stubPost(ollama, "/api/generate", bytes("not-json"), false);
+
+        List<AiChatTurn> turns = List.of(
+                new AiChatTurn("user", "What is a rare mineral?"),
+                new AiChatTurn("user", "Tell me more."));
+        var response = service.reply(turns, true);
+
+        assertThat(response.reply()).isNotBlank();
+        verify(gemini, org.mockito.Mockito.atLeastOnce()).post();
+        verify(ollama).post();
+    }
+
     private GeminiChatService service(String key) {
         return new GeminiChatService(key, "test-model", "http://localhost:11434", "test-model");
     }

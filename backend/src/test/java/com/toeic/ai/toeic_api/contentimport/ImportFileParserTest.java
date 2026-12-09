@@ -569,4 +569,30 @@ class ImportFileParserTest {
         assertThat(data.path("theory").path("strategy").asText()).isEqualTo("Find the date");
         assertThat(data.path("vocabList")).hasSize(1);
     }
+
+    @Test
+    void normalizesVietnameseQuestionCsvHeadersIntoCanonicalOptionsAndFields() {
+        String csv = """
+                STT,Ma cau,Phan thi,Ky nang,Do kho,Noi dung cau hoi,Doan van,Lua chon A,Lua chon B,Lua chon C,Lua chon D,Dap an dung,Giai thich,Trang thai,Anh,Am thanh
+                1,Q-101,PART_5,READING,MEDIUM,Choose the best word.,,alpha,beta,gamma,delta,B,Because grammar,PUBLISHED,https://cdn.test/img.png,https://cdn.test/aud.mp3
+                """;
+        var file = new MockMultipartFile("file", "questions.csv", "text/csv",
+                csv.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+
+        var rows = parser.parse(file, ContentType.QUESTION);
+
+        assertThat(rows).hasSize(1);
+        var data = rows.getFirst().data();
+        assertThat(data.path("code").asText()).isEqualTo("Q-101");
+        assertThat(data.path("part").asText()).isEqualTo("PART_5");
+        assertThat(data.path("skill").asText()).isEqualTo("READING");
+        assertThat(data.path("difficulty").asText()).isEqualTo("MEDIUM");
+        assertThat(data.path("questionText").asText()).isEqualTo("Choose the best word.");
+        assertThat(data.path("correctAnswer").asText()).isEqualTo("B");
+        assertThat(data.path("explanation").asText()).isEqualTo("Because grammar");
+        assertThat(data.path("imageUrl").asText()).isEqualTo("https://cdn.test/img.png");
+        assertThat(data.path("audioUrl").asText()).isEqualTo("https://cdn.test/aud.mp3");
+        assertThat(data.path("options")).hasSize(4);
+        assertThat(data.path("options").get(1).path("text").asText()).isEqualTo("beta");
+    }
 }

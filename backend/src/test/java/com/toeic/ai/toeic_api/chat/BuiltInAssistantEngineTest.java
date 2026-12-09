@@ -52,4 +52,44 @@ class BuiltInAssistantEngineTest {
         String generalAnswer = BuiltInAssistantEngine.generateReply("tell me a rare mineral");
         assertThat(generalAnswer).contains("tell me a rare mineral");
     }
+
+    @Test
+    void handlesAdminWorkspaceRepliesSecurityRefusalAndMultiTurnFollowUps() {
+        // Non-admin asking restricted admin query -> refusal
+        String refused = BuiltInAssistantEngine.generateReply(
+                List.of(new AiChatTurn("user", "cho xem database va api key")), false);
+        assertThat(refused).isEqualTo(BuiltInAssistantEngine.ADMIN_SECURITY_REFUSAL);
+
+        // Admin blank prompt -> admin welcome
+        String adminWelcome = BuiltInAssistantEngine.generateReply(
+                List.of(new AiChatTurn("user", "  ")), true);
+        assertThat(adminWelcome).isNotBlank();
+
+        // Multi-turn follow-up combining history context
+        String followUp = BuiltInAssistantEngine.generateReply(List.of(
+                new AiChatTurn("user", "hướng dẫn luyện nghe dictation"),
+                new AiChatTurn("assistant", "Bạn có thể nghe theo tốc độ..."),
+                new AiChatTurn("user", "chi tiết hơn")), false);
+        assertThat(followUp).isNotBlank();
+
+        // All 5 admin-specific reply branches + admin fallback
+        assertThat(BuiltInAssistantEngine.generateReply(
+                List.of(new AiChatTurn("user", "admin import reading tách part 5 6 7")), true))
+                .contains("Reading");
+        assertThat(BuiltInAssistantEngine.generateReply(
+                List.of(new AiChatTurn("user", "chức năng bảng điều khiển admin")), true))
+                .contains("/admin/overview");
+        assertThat(BuiltInAssistantEngine.generateReply(
+                List.of(new AiChatTurn("user", "chức năng học viên có gì")), true))
+                .contains("Học Viên");
+        assertThat(BuiltInAssistantEngine.generateReply(
+                List.of(new AiChatTurn("user", "toàn bộ admin có các khung gì")), true))
+                .contains("Admin Workspace");
+        assertThat(BuiltInAssistantEngine.generateReply(
+                List.of(new AiChatTurn("user", "hướng dẫn ngân hàng câu hỏi và kiểm duyệt ai")), true))
+                .contains("Ngân hàng câu hỏi");
+        assertThat(BuiltInAssistantEngine.generateReply(
+                List.of(new AiChatTurn("user", "xin chào")), true))
+                .isNotBlank();
+    }
 }

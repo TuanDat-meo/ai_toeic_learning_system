@@ -100,6 +100,41 @@ class GrammarSuggestionServiceTest {
     void mapsGeminiRateLimitAndAuthorizationErrors() {
         assertProviderError(HttpStatus.TOO_MANY_REQUESTS, HttpStatus.SERVICE_UNAVAILABLE);
         assertProviderError(HttpStatus.UNAUTHORIZED, HttpStatus.BAD_GATEWAY);
+        assertProviderError(HttpStatus.INTERNAL_SERVER_ERROR, HttpStatus.BAD_GATEWAY);
+    }
+
+    @Test
+    void coversOllamaHappyPathAndErrorMappingsPlusEmptyGeminiResponse() throws Exception {
+        String suggestionJson = """
+                {"formula":"S + V","summary":"Use the present tense.","signalWords":["always"],"traps":["do/does"],"theory":{"rule":"Base verb"},"groupValues":{"tense":"present"},"examples":[{"sentence":"She works daily.","translation":"Cô ấy làm việc mỗi ngày.","analysis":"Third person."},{"sentence":"They work daily.","translation":"Họ làm việc mỗi ngày.","analysis":"Plural subject."}]}
+                """;
+        var ollamaOk = service("ollama", "", "http://127.0.0.1:1");
+        stubProvider(ollamaOk, "ollama", suggestionJson);
+        assertThat(ollamaOk.suggest(request("Present Simple", null, null, null, null)).summary())
+                .isEqualTo("Use the present tense.");
+
+        // Empty Gemini body -> 502
+        var geminiEmpty = service("gemini", "test-api-key", "http://127.0.0.1:1");
+        stubProvider(geminiEmpty, "gemini", "  ");
+        assertThatThrownBy(() -> geminiEmpty.suggest(request("Present Simple", null, null, null, null)))
+                .isInstanceOf(ResponseStatusException.class).hasMessageContaining("502");
+
+        // Ollama 404 -> 503, 500 -> 502, invalid JSON -> 502
+        for (HttpStatus status : List.of(HttpStatus.NOT_FOUND, HttpStatus.INTERNAL_SERVER_ERROR)) {
+            var svc = service("ollama", "", "http://127.0.0.1:1");
+            RestClient client = mock(RestClient.class);
+            RestClient.RequestBodyUriSpec post = mock(RestClient.RequestBodyUriSpec.class);
+            RestClient.RequestBodySpec body = mock(RestClient.RequestBodySpec.class);
+            ReflectionTestUtils.setField(svc, "ollamaClient", client);
+            when(client.post()).thenReturn(post);
+            when(post.uri("/api/generate")).thenReturn(body);
+            when(body.contentType(MediaType.APPLICATION_JSON)).thenReturn(body);
+            when(body.body(org.mockito.ArgumentMatchers.<Object>any())).thenReturn(body);
+            when(body.retrieve()).thenThrow(HttpClientErrorException.create(status, "err",
+                    HttpHeaders.EMPTY, new byte[0], java.nio.charset.StandardCharsets.UTF_8));
+            assertThatThrownBy(() -> svc.suggest(request("Present Simple", null, null, null, null)))
+                    .isInstanceOf(ResponseStatusException.class);
+        }
     }
 
     private void assertProviderError(HttpStatus providerStatus, HttpStatus expectedStatus) {

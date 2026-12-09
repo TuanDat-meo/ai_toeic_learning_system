@@ -70,4 +70,54 @@ class ChatServiceTest {
         when(jdbc.query(anyString(), any(RowMapper.class), eq(threadId))).thenReturn(List.of());
         assertThat(service.supportMessages(threadId, userId, true)).isEmpty();
     }
+
+    @Test
+    void coversHeartbeatDiscussionMessagesSupportRepliesAndThreadsMapping() throws Exception {
+        service.heartbeat(userId);
+        verify(jdbc).update(contains("chat_presence"), eq(userId));
+
+        UUID msgId = UUID.randomUUID();
+        java.time.Instant now = java.time.Instant.parse("2026-05-01T10:00:00Z");
+        when(jdbc.query(contains("room_type='DISCUSSION'"), any(RowMapper.class)))
+                .thenAnswer(inv -> {
+                    RowMapper<ChatMessage> rm = inv.getArgument(1);
+                    java.sql.ResultSet rs = mock(java.sql.ResultSet.class);
+                    when(rs.getObject("id", UUID.class)).thenReturn(msgId);
+                    when(rs.getObject("thread_id", UUID.class)).thenReturn(null);
+                    when(rs.getObject("sender_id", UUID.class)).thenReturn(userId);
+                    when(rs.getString("sender_name")).thenReturn("Student");
+                    when(rs.getString("sender_role")).thenReturn("STUDENT");
+                    when(rs.getString("content")).thenReturn("Hi");
+                    when(rs.getObject("reply_to_id", UUID.class)).thenReturn(null);
+                    when(rs.getString("reply_sender_name")).thenReturn(null);
+                    when(rs.getString("reply_content")).thenReturn(null);
+                    when(rs.getTimestamp("created_at")).thenReturn(java.sql.Timestamp.from(now));
+                    return new java.util.ArrayList<>(List.of(rm.mapRow(rs, 0)));
+                });
+        assertThat(service.discussionMessages()).hasSize(1);
+
+        when(jdbc.queryForObject(contains("chat_support_threads"), eq(Integer.class), eq(threadId))).thenReturn(1);
+        when(jdbc.queryForObject(contains("SELECT count(*) FROM chat_messages"), eq(Integer.class),
+                eq(msgId), eq("SUPPORT"), eq(threadId))).thenReturn(1);
+        ChatMessage saved = new ChatMessage(msgId, threadId, userId, "Admin", "ADMIN", "Hello", msgId, "Student", "Hi", now);
+        when(jdbc.queryForObject(contains("WHERE m.id=?"), any(RowMapper.class), any(UUID.class))).thenReturn(saved);
+
+        assertThat(service.sendSupport(threadId, userId, true, "Hello")).isEqualTo(saved);
+        assertThat(service.sendSupport(threadId, userId, true, "Hello", msgId)).isEqualTo(saved);
+
+        when(jdbc.query(contains("FROM chat_support_threads t"), any(RowMapper.class)))
+                .thenAnswer(inv -> {
+                    RowMapper<ChatThread> rm = inv.getArgument(1);
+                    java.sql.ResultSet rs = mock(java.sql.ResultSet.class);
+                    when(rs.getObject("id", UUID.class)).thenReturn(threadId);
+                    when(rs.getObject("user_id", UUID.class)).thenReturn(userId);
+                    when(rs.getString("full_name")).thenReturn("Student");
+                    when(rs.getString("email")).thenReturn("s@test.com");
+                    when(rs.getString("status")).thenReturn("OPEN");
+                    when(rs.getString("last_message")).thenReturn("Hello");
+                    when(rs.getTimestamp("updated_at")).thenReturn(null);
+                    return List.of(rm.mapRow(rs, 0));
+                });
+        assertThat(service.threads()).hasSize(1);
+    }
 }
