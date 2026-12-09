@@ -292,6 +292,134 @@ class VocabularyAdminIntegrationTest {
     }
 
     @Test
+    void listsWordsWithCombinedFiltersAndClampsPageParameters() {
+        var result = adminService.listWords(" draft ", true, true, true,
+                " set-filter ", " reading_card ", true, true, " keyword ", -4, 500);
+
+        assertThat(result.page()).isZero();
+        assertThat(result.size()).isEqualTo(100);
+        assertThat(result.totalPages()).isEqualTo(1);
+        assertThat(result.items()).isEmpty();
+    }
+
+    @Test
+    void listWordIdsCombinesFiltersAndPatchWordNormalizesEditableFields() {
+        var extracted = extractionService.extract(
+                VocabularyExtractionService.SOURCE_READING_CARD,
+                "ids-patch-" + UUID.randomUUID().toString().substring(0, 8), "IDs and patch",
+                List.of(
+                        new VocabularyExtractionService.ExtractedWord("adaptable", null, "Adjective", "able to adapt", null, null, null),
+                        new VocabularyExtractionService.ExtractedWord("adaptation", null, "Noun", "a change", null, null, null)));
+        List<String> ids = jdbc.queryForList(
+                "SELECT word_id FROM vocabulary_set_words WHERE set_id = ? ORDER BY order_index",
+                String.class, extracted.setId());
+
+        var all = adminService.listWordIds(null, null, null, null, null, null, null, null, null);
+        assertThat(all.wordIds()).containsAll(ids);
+        var filtered = adminService.listWordIds(" draft ", true, true, true, extracted.setId(), " reading ",
+                false, false, " ADAPT ");
+        assertThat(filtered.wordIds()).containsExactlyInAnyOrderElementsOf(ids);
+        assertThat(filtered.totalMatched()).isEqualTo(2);
+        assertThat(filtered.truncated()).isFalse();
+
+        var patched = adminService.patchWord(ids.get(0), new VocabularyAdminService.PatchWordRequest(
+                null, null, "  Adaptable Pro  ", "  /ə/ ", " adjective ", "  able to change  ",
+                "  This is adaptable. ", "  Điều chỉnh được.  ", " b2 ", " https://audio.test/a.mp3 ",
+                " us ", "  adapt; adapts  "), adminId);
+        assertThat(patched.word()).isEqualTo("Adaptable Pro");
+        assertThat(patched.meaning()).isEqualTo("able to change");
+        assertThat(jdbc.queryForMap("SELECT lemma, pos_norm, level, audio_region FROM vocabulary_items WHERE id = ?", ids.get(0)))
+                .containsEntry("lemma", "adaptable pro")
+                .containsEntry("pos_norm", "adjective")
+                .containsEntry("level", "B2")
+                .containsEntry("audio_region", "US");
+    }
+
+    @Test
+    void patchWordRejectsInvalidRequestIdStatusAndMissingWords() {
+        var valid = new VocabularyAdminService.PatchWordRequest(null, null, null, null, null, null, null, null, null, null, null, null);
+        assertThatThrownBy(() -> adminService.patchWord("absent", valid, adminId))
+                .isInstanceOf(ResponseStatusException.class)
+                .extracting(ex -> ((ResponseStatusException) ex).getStatusCode().value()).isEqualTo(404);
+        assertThatThrownBy(() -> adminService.patchWord("some-id", null, adminId))
+                .isInstanceOf(ResponseStatusException.class)
+                .extracting(ex -> ((ResponseStatusException) ex).getStatusCode().value()).isEqualTo(400);
+        assertThatThrownBy(() -> adminService.patchWord("some-id", new VocabularyAdminService.PatchWordRequest(
+                "different-id", null, null, null, null, null, null, null, null, null, null, null), adminId))
+                .isInstanceOf(ResponseStatusException.class)
+                .extracting(ex -> ((ResponseStatusException) ex).getStatusCode().value()).isEqualTo(400);
+    }
+
+    @Test
+    void patchSetNormalizesAllowedStatusesAndRejectsUnknownStatus() {
+        String setId = "status-" + UUID.randomUUID().toString().substring(0, 8);
+        vocabularyService.createSet(new VocabularyService.CreateSetRequest(
+                setId, "Status set", "2026", "MANUAL", "DRAFT", null));
+
+        assertThat(adminService.patchSet(setId,
+                new VocabularyAdminService.PatchSetRequest(null, " published ", null, null, null, null, null, null), adminId)
+                .status()).isEqualTo("PUBLISHED");
+        assertThat(adminService.patchSet(setId,
+                new VocabularyAdminService.PatchSetRequest(null, "archived", null, null, null, null, null, null), adminId)
+                .status()).isEqualTo("ARCHIVED");
+        assertThatThrownBy(() -> adminService.patchSet(setId,
+                new VocabularyAdminService.PatchSetRequest(null, "paused", null, null, null, null, null, null), adminId))
+                .isInstanceOf(ResponseStatusException.class)
+                .extracting(ex -> ((ResponseStatusException) ex).getStatusCode().value()).isEqualTo(400);
+    }
+
+    @Test
+    void listsSetsWithNormalizedAndIgnoredOriginFilters() {
+        var result = adminService.listSets(java.util.Arrays.asList(null, "ALL", "  ", " IMPORT "),
+                " draft ", " active ", false, " example ", false, -2, 500);
+
+        assertThat(result.page()).isZero();
+        assertThat(result.size()).isEqualTo(100);
+        assertThat(result.totalPages()).isGreaterThanOrEqualTo(1);
+    }
+
+    @Test
+    void addsWordsToSetAndReportsSkippedAndMissingWords() {
+        var extraction = extractionService.extract(
+                VocabularyExtractionService.SOURCE_READING_CARD,
+                "r-add-" + UUID.randomUUID().toString().substring(0, 8), "Add words",
+                List.of(new VocabularyExtractionService.ExtractedWord("transferable", null, "Adjective",
+                        "can be transferred", null, null, null)));
+        String wordId = jdbc.queryForObject(
+                "SELECT word_id FROM vocabulary_set_words WHERE set_id = ?", String.class, extraction.setId());
+        String targetSet = "add-" + UUID.randomUUID().toString().substring(0, 8);
+        vocabularyService.createSet(new VocabularyService.CreateSetRequest(
+                targetSet, "Target Set", "2026", "TEST", "PUBLISHED", null));
+
+        var first = adminService.addWordsToSet(targetSet, List.of(wordId, "missing-word"), adminId);
+        var second = adminService.addWordsToSet(targetSet, List.of(wordId), adminId);
+
+        assertThat(first.successCount()).isEqualTo(1);
+        assertThat(first.failedCount()).isEqualTo(1);
+        assertThat(second.skippedCount()).isEqualTo(1);
+        assertThat(jdbc.queryForObject(
+                "SELECT word_count FROM vocabulary_test_sets WHERE id = ?", Integer.class, targetSet)).isEqualTo(1);
+    }
+
+    @Test
+    void rejectsDraftWordsAndReportsUnknownIds() {
+        var extraction = extractionService.extract(
+                VocabularyExtractionService.SOURCE_READING_CARD,
+                "r-reject-" + UUID.randomUUID().toString().substring(0, 8), "Reject words",
+                List.of(new VocabularyExtractionService.ExtractedWord("rejectable", null, "Noun",
+                        "a test item", null, null, null)));
+        String wordId = jdbc.queryForObject(
+                "SELECT word_id FROM vocabulary_set_words WHERE set_id = ?", String.class, extraction.setId());
+
+        var result = adminService.rejectWords(List.of(wordId, "missing-word"), adminId);
+
+        assertThat(result.successCount()).isEqualTo(1);
+        assertThat(result.failedCount()).isEqualTo(1);
+        assertThat(jdbc.queryForObject(
+                "SELECT deleted_at FROM vocabulary_items WHERE id = ?", java.sql.Timestamp.class, wordId)).isNotNull();
+    }
+
+    @Test
     void mergedWordIdResolvesToKeepIdForStudentAndAdminAndRestoreReturns409() {
         String setId = "mres-" + UUID.randomUUID().toString().substring(0, 8);
         vocabularyService.createSet(new VocabularyService.CreateSetRequest(setId, "Resolve Set", "2026", "TEST", "PUBLISHED", null));
