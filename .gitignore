@@ -43,9 +43,10 @@ export_*.rar
 *.rar
 *.zip
 
-# Test automation artifacts
-testing/e2e-selenium/reports/
+# Test automation artifacts (keep HTML reports trackable, ignore screenshots and caches)
+testing/e2e-selenium/reports/screenshots/
 testing/e2e-selenium/**/__pycache__/
 .pytest_cache/
 **/.pytest_cache/
-testing/api-tests/reports/
+testing/api-tests/reports/*
+!testing/api-tests/reports/*.html

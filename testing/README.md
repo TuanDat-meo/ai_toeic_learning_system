@@ -16,7 +16,9 @@ testing/
 ```powershell
 .\testing\api-tests\run-api-tests.ps1 -Target deploy -AdminEmail "<email>" -AdminPassword "<pass>"
 ```
-- Báo cáo HTML xuất tại: `testing/api-tests/reports/`
+- Báo cáo HTML kết quả chạy (đã lọc bỏ mật khẩu/token bảo mật, mở trực tiếp bằng trình duyệt sau khi pull):
+  - `testing/api-tests/reports/newman-report-deploy-all.html`
+  - `testing/api-tests/reports/newman-report-deploy-new-13-19.html`
 
 ---
 
@@ -31,6 +33,6 @@ $env:E2E_ADMIN_PASSWORD="<mat-khau-admin-that>"
 $env:HEADLESS="1"
 pytest tests -v --tb=short
 ```
-- Báo cáo HTML xuất tại:
+- Báo cáo HTML kết quả chạy (**111/111 Passed**, mở bằng trình duyệt sau khi pull):
   - `testing/e2e-selenium/reports/selenium-dashboard.html`
   - `testing/e2e-selenium/reports/selenium-report.html`
