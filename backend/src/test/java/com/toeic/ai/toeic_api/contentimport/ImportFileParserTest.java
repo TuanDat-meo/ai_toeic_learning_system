@@ -585,6 +585,24 @@ class ImportFileParserTest {
                 """;
         var file = new MockMultipartFile("file", "questions.csv", "text/csv",
                 csv.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+
+        var rows = parser.parse(file, ContentType.QUESTION);
+
+        assertThat(rows).hasSize(1);
+        var data = rows.getFirst().data();
+        assertThat(data.path("code").asText()).isEqualTo("Q-101");
+        assertThat(data.path("part").asText()).isEqualTo("PART_5");
+        assertThat(data.path("skill").asText()).isEqualTo("READING");
+        assertThat(data.path("difficulty").asText()).isEqualTo("MEDIUM");
+        assertThat(data.path("questionText").asText()).isEqualTo("Choose the best word.");
+        assertThat(data.path("correctAnswer").asText()).isEqualTo("B");
+        assertThat(data.path("explanation").asText()).isEqualTo("Because grammar");
+        assertThat(data.path("imageUrl").asText()).isEqualTo("https://cdn.test/img.png");
+        assertThat(data.path("audioUrl").asText()).isEqualTo("https://cdn.test/aud.mp3");
+        assertThat(data.path("options")).hasSize(4);
+        assertThat(data.path("options").get(1).path("text").asText()).isEqualTo("beta");
+    }
+
     @Test
     void normalizesQuestionWorkbookHeadersAndConvertsSeparateOptions() throws Exception {
         ByteArrayOutputStream output = new ByteArrayOutputStream();
@@ -609,16 +627,11 @@ class ImportFileParserTest {
 
         assertThat(rows).hasSize(1);
         var data = rows.getFirst().data();
-        assertThat(data.path("code").asText()).isEqualTo("Q-101");
-        assertThat(data.path("part").asText()).isEqualTo("PART_5");
-        assertThat(data.path("skill").asText()).isEqualTo("READING");
-        assertThat(data.path("difficulty").asText()).isEqualTo("MEDIUM");
-        assertThat(data.path("questionText").asText()).isEqualTo("Choose the best word.");
-        assertThat(data.path("correctAnswer").asText()).isEqualTo("B");
-        assertThat(data.path("explanation").asText()).isEqualTo("Because grammar");
-        assertThat(data.path("imageUrl").asText()).isEqualTo("https://cdn.test/img.png");
-        assertThat(data.path("audioUrl").asText()).isEqualTo("https://cdn.test/aud.mp3");
-        assertThat(data.path("options")).hasSize(4);
-        assertThat(data.path("options").get(1).path("text").asText()).isEqualTo("beta");
+        assertThat(data.path("part").asText()).isEqualTo("Part 5");
+        assertThat(data.path("skill").asText()).isEqualTo("Grammar");
+        assertThat(data.path("questionText").asText()).isEqualTo("They ___ early.");
+        assertThat(data.path("correctAnswer").asText()).isEqualTo("A");
+        assertThat(data.path("options")).hasSize(2);
+        assertThat(data.path("options").get(0).path("text").asText()).isEqualTo("arrive");
     }
 }

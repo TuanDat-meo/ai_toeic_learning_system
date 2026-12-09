@@ -769,7 +769,7 @@ class DocumentContentRecognizerTest {
         assertThatThrownBy(() -> aiRecognizer.recognize(ContentType.VOCABULARY, "some raw text", "Extract words", Map.of()))
                 .isInstanceOf(org.springframework.web.server.ResponseStatusException.class);
     }
-}
+
     @Test
     void recognizesReadingQuestionSectionsAndMetadataAliases() {
         String text = """

@@ -255,6 +255,9 @@ class GrammarOperationsServiceTest {
         assertThatThrownBy(() -> service.createRevision(actorId, null)).isInstanceOf(ResponseStatusException.class);
         assertThatThrownBy(() -> service.createImportBatch(actorId, new GrammarOperationsService.ImportBatchRequest(" ", "file.csv")))
                 .isInstanceOf(ResponseStatusException.class);
+    }
+
+    @Test
     void validatesCachesAndCollectsFeedbackForAiExplanations() {
         UUID actorId = UUID.randomUUID();
         assertThatThrownBy(() -> service.cacheAiExplanation(actorId, null)).isInstanceOf(ResponseStatusException.class);
