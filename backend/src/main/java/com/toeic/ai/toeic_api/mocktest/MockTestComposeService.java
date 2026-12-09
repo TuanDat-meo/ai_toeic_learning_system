@@ -1168,7 +1168,7 @@ public class MockTestComposeService {
         }
         if (linkedVocabularyId != null && !linkedVocabularyId.isBlank()) {
             where.append(" AND EXISTS (SELECT 1 FROM question_bank_vocabulary qv WHERE qv.question_id = ")
-                    .append(alias).append(".id AND qv.vocabulary_id = ?::uuid AND qv.deleted_at IS NULL) ");
+                    .append(alias).append(".id AND qv.vocabulary_id = ? AND qv.deleted_at IS NULL) ");
             params.add(linkedVocabularyId.trim());
         }
         if ("used".equalsIgnoreCase(usage)) {

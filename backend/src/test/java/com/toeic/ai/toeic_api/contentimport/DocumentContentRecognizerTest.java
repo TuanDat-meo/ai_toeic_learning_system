@@ -84,6 +84,22 @@ class DocumentContentRecognizerTest {
     }
 
     @Test
+    void handlesEmptyJsonAndUnsupportedRecognitionInputsWithoutCallingGemini() {
+        assertThat(recognizer.recognize(ContentType.GRAMMAR, " \n ")).isEmpty();
+        assertThat(recognizer.recognize(ContentType.VOCABULARY,
+                "[{\"word\":\"abundance\",\"meaning\":\"plenty\"}]"))
+                .containsExactly(Map.of("word", "abundance", "meaning", "plenty"));
+
+        assertThatThrownBy(() -> recognizer.recognize(ContentType.VOCABULARY, "abundance plenty",
+                "", Map.of("unknown", "Column")))
+                .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> recognizer.recognize(ContentType.VOCABULARY, "abundance plenty",
+                "", Map.of("word", "x".repeat(101))))
+                .isInstanceOf(IllegalArgumentException.class);
+        assertThat(recognizer.recognize(ContentType.MOCK_TEST, "test text")).isEmpty();
+    }
+
+    @Test
     void parsesNumberedVocabularyRowsWithInlinePartOfSpeechAndIpa() {
         String text = """
                 Danh sách từ vựng TOEIC
@@ -449,6 +465,54 @@ class DocumentContentRecognizerTest {
     }
 
     @Test
+    void parsesParenthesizedGrammarChoicesLevelsAndMultipleTopics() {
+        var recognized = recognizer.recognize(ContentType.GRAMMAR, """
+                Level 2: Application
+                Topic 1: Verb Agreement
+                Question 1. The manager ___ every report.
+                (A) review
+                (B) reviews
+                (C) reviewed
+                (D) reviewing
+                Answer: B
+                Explanation: A singular subject uses the third-person form.
+                Topic 2: Verb Tenses
+                Q2. They ___ the office yesterday.
+                A) visit
+                B) visited
+                C) visits
+                D) visiting
+                -> C
+                """);
+
+        assertThat(recognized).hasSize(2);
+        @SuppressWarnings("unchecked")
+        List<Map<String, Object>> firstQuestions = (List<Map<String, Object>>) recognized.get(0).get("gradedQuestions");
+        assertThat(firstQuestions).hasSize(1);
+        assertThat(firstQuestions.getFirst().get("correctAnswer")).isEqualTo("B");
+        assertThat(firstQuestions.getFirst().get("level")).isEqualTo("Level 2: application");
+        @SuppressWarnings("unchecked")
+        Map<String, String> firstOptions = (Map<String, String>) firstQuestions.getFirst().get("options");
+        assertThat(firstOptions).containsEntry("B", "reviews");
+        @SuppressWarnings("unchecked")
+        List<Map<String, Object>> secondQuestions = (List<Map<String, Object>>) recognized.get(1).get("gradedQuestions");
+        assertThat(secondQuestions).hasSize(1);
+        assertThat(secondQuestions.getFirst().get("correctAnswer")).isEqualTo("C");
+    }
+
+    @Test
+    void parsesTabDelimitedVocabularyAndRejectsRowsWithoutEnglishWord() {
+        var recognized = recognizer.recognize(ContentType.VOCABULARY, """
+                1\tallocate\tv.\t/ˈæləkeɪt/\tphân bổ
+                benefit | n. | /ˈbenɪfɪt/ | lợi ích
+                """);
+
+        assertThat(recognized).hasSize(2);
+        assertThat(recognized).extracting(item -> item.get("word")).containsExactly("allocate", "benefit");
+        assertThat(recognized.getFirst()).containsEntry("pos", "v.").containsEntry("ipa", "/ˈæləkeɪt/");
+    }
+
+    @Test
     void parsesGrammarQATableFormat() {
         String text = """
                 CHUYÊN ĐỀ 2
@@ -704,5 +768,83 @@ class DocumentContentRecognizerTest {
                         org.springframework.http.MediaType.APPLICATION_JSON));
         assertThatThrownBy(() -> aiRecognizer.recognize(ContentType.VOCABULARY, "some raw text", "Extract words", Map.of()))
                 .isInstanceOf(org.springframework.web.server.ResponseStatusException.class);
+    }
+}
+    @Test
+    void recognizesReadingQuestionSectionsAndMetadataAliases() {
+        String text = """
+                [title] Office notice
+                [part] Part 7
+                [tag] workplace
+                [passage]
+                The office will open at nine.
+                [passage vi]
+                Van phong mo cua luc chin gio.
+                [vocabulary]
+                - schedule /ˈskedʒuːl/ (n): timetable
+                Question 1. When does the office open?
+                (A) At eight.
+                (B) At nine.
+                (C) At ten.
+                (D) At eleven.
+                Answer: B
+                Explanation: The notice states nine.
+                Translation: Van phong mo luc may gio?
+                Vocabulary: notice (n): announcement
+                """;
+
+        var recognized = recognizer.recognize(ContentType.READING, text);
+
+        assertThat(recognized).hasSize(1);
+        var card = recognized.getFirst();
+        assertThat(card).containsEntry("title", "Office notice")
+                .containsEntry("part", "PART_7")
+                .containsEntry("tag", "workplace");
+        assertThat(card.get("content").toString()).contains("open at nine");
+        assertThat(card.get("passageTextVi").toString()).contains("Van phong");
+        @SuppressWarnings("unchecked")
+        var questions = (List<Map<String, Object>>) card.get("questions");
+        assertThat(questions).hasSize(1);
+        assertThat(questions.getFirst()).containsEntry("correctAnswer", "B")
+                .containsEntry("explanation", "The notice states nine.")
+                .containsEntry("bilingual", "Van phong mo luc may gio?");
+        @SuppressWarnings("unchecked")
+        var questionOptions = (Map<String, String>) questions.getFirst().get("options");
+        assertThat(questionOptions).containsEntry("B", "At nine.");
+        @SuppressWarnings("unchecked")
+        var questionVocab = (List<Map<String, Object>>) questions.getFirst().get("vocabList");
+        assertThat(questionVocab).hasSize(1);
+        assertThat(questionVocab.getFirst().get("word")).isEqualTo("notice");
+        @SuppressWarnings("unchecked")
+        var passageVocab = (List<Map<String, Object>>) card.get("vocabList");
+        assertThat(passageVocab).hasSize(1);
+        assertThat(passageVocab.getFirst().get("word")).isEqualTo("schedule");
+    }
+
+    @Test
+    void infersReadingPartFromQuestionCount() {
+        var recognized = recognizer.recognize(ContentType.READING, """
+                Question 1. Choose a word.
+                (A) one
+                (B) two
+                Answer: A
+                Question 2. Choose another word.
+                (A) three
+                (B) four
+                Answer: B
+                """);
+
+        assertThat(recognized).hasSize(1);
+        assertThat(recognized.getFirst()).containsEntry("part", "PART_7");
+        assertThat(recognized.getFirst().get("questions")).asList().hasSize(2);
+    }
+
+    @Test
+    void keepsPlainReadingTextWhenNoQuestionOrPassageMarkerExists() {
+        var recognized = recognizer.recognize(ContentType.READING, "A short article without section labels.");
+
+        assertThat(recognized).hasSize(1);
+        assertThat(recognized.getFirst()).containsEntry("title", "A short article without section labels.")
+                .containsEntry("content", "A short article without section labels.");
     }
 }

@@ -186,6 +186,43 @@ class ListeningContentLifecycleIntegrationTest {
     }
 
     @Test
+    void syncsListeningUnitAliasesMergesFlatQuestionsAndAvoidsDuplicateQuestions() throws Exception {
+        String suffix = java.util.UUID.randomUUID().toString();
+        String unitId = "sync-unit-" + suffix;
+        String title = TITLE_PREFIX + "unit-sync-" + suffix;
+        var mapper = new com.fasterxml.jackson.databind.ObjectMapper();
+        service.syncFromImportItem(mapper.readTree("""
+                {"id":"%s","mode":"UNIT","type":"level","title":"%s","part":"3",
+                 "targetLevel":"550-650","totalQuestions":1,"explanation":"Listen for details.",
+                 "rules":[" First rule ","", "Second rule"],
+                 "vocabBag":[{"word":"meeting","meaning":"cuộc họp"}],
+                 "questions":[{"question":"Where?","fullTranscript":"The meeting is upstairs."},
+                              {"question":"When?","transcript":"At noon."}]}
+                """.formatted(unitId, title)));
+
+        var initial = service.listAdminUnits().stream().filter(unit -> unit.id().equals(unitId)).findFirst().orElseThrow();
+        assertThat(initial.part()).isEqualTo("Part 3");
+        assertThat(initial.type()).isEqualTo("level");
+        assertThat(initial.totalQuestions()).isEqualTo(2);
+        assertThat(initial.rules()).containsExactly("First rule", "Second rule");
+        assertThat(initial.questions()).hasSize(2);
+        assertThat(initial.vocabBag()).hasSize(1);
+
+        var flat = mapper.readTree("""
+                {"id":"%s","title":"%s","part":"Part 3","type":"level",
+                 "question":"Who is speaking?","fullTranscript":"An assistant is speaking."}
+                """.formatted(unitId, title));
+        service.syncFromImportItem(flat);
+        service.syncFromImportItem(flat);
+
+        var merged = service.listAdminUnits().stream().filter(unit -> unit.id().equals(unitId)).findFirst().orElseThrow();
+        assertThat(merged.questions()).hasSize(3);
+        assertThat(merged.totalQuestions()).isEqualTo(3);
+        assertThat(merged.questions()).anySatisfy(question ->
+                assertThat(question.get("fullTranscript")).isEqualTo("An assistant is speaking."));
+    }
+
+    @Test
     void returnsAdminAnalyticsForEmptyAndWeakListeningPerformance() {
         var empty = service.getAdminAnalyticsAndRecommendations();
         assertThat(empty.partBreakdown()).hasSize(4);

@@ -5,6 +5,8 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import java.util.UUID;
 import java.util.List;
+import java.time.LocalDate;
+import com.fasterxml.jackson.databind.ObjectMapper;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -564,6 +566,58 @@ class VocabularyLearningServiceIntegrationTest {
         assertThat(dashboard.totalWords()).isGreaterThanOrEqualTo(1);
         assertThat(dashboard.dailyStudyMinutesGoal()).isEqualTo(30);
         assertThat(dashboard.streakDays()).isZero();
+    }
+
+    @Test
+    void calculatesCurrentConsecutiveLearningDayStreak() {
+        jdbc.update("""
+                INSERT INTO vocabulary_learning_events
+                    (id, user_id, word_id, request_id, activity_type, question_type, student_answer,
+                     correct_answer, is_correct, response_time_ms, attempted_at)
+                VALUES (?, ?, ?, ?, 'PRACTICE', 'ENGLISH_TO_VIETNAMESE', 'invoice', 'invoice', true, 100,
+                        ((now() AT TIME ZONE 'Asia/Ho_Chi_Minh')::date - INTERVAL '1 day') AT TIME ZONE 'Asia/Ho_Chi_Minh')
+                """, UUID.randomUUID(), studentId, wordId, UUID.randomUUID());
+
+        assertThat(vocabularyService.getStudentDashboard(studentId).streakDays()).isEqualTo(1);
+
+        jdbc.update("""
+                INSERT INTO vocabulary_learning_events
+                    (id, user_id, word_id, request_id, activity_type, question_type, student_answer,
+                     correct_answer, is_correct, response_time_ms, attempted_at)
+                VALUES (?, ?, ?, ?, 'PRACTICE', 'ENGLISH_TO_VIETNAMESE', 'invoice', 'invoice', true, 100,
+                        ((now() AT TIME ZONE 'Asia/Ho_Chi_Minh')::date - INTERVAL '2 days') AT TIME ZONE 'Asia/Ho_Chi_Minh')
+                """, UUID.randomUUID(), studentId, wordId, UUID.randomUUID());
+
+        assertThat(vocabularyService.getStudentDashboard(studentId).streakDays()).isEqualTo(2);
+    }
+
+    @Test
+    void syncsVocabularyImportAliasesSensesAndDuplicateMeanings() throws Exception {
+        String importedSet = "sync-vocab-" + UUID.randomUUID();
+        ObjectMapper mapper = new ObjectMapper();
+        var payload = mapper.readTree("""
+                {"word":"allocate","meaning":"","setId":"%s","pos":"verb","exampleEn":"They allocate funds.",
+                 "meaningSource":"MINHQND","senses":[
+                   {"part_of_speech":"verb","meaning_vi":"assign resources","example_en":"Allocate funds."},
+                   {"pos":"verb","definition_en":"to distribute resources"}],
+                 "synonyms":["assign","apportion"]}
+                """.formatted(importedSet));
+
+        vocabularyService.syncFromImportItem(payload);
+
+        String createdId = jdbc.queryForObject("SELECT id FROM vocabulary_items WHERE word = 'allocate'", String.class);
+        assertThat(jdbc.queryForObject("SELECT meaning FROM vocabulary_items WHERE id = ?", String.class, createdId))
+                .isEqualTo("assign resources");
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM vocabulary_item_senses WHERE vocabulary_item_id = ?",
+                Integer.class, createdId)).isEqualTo(2);
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM vocabulary_item_relations WHERE source_word_id = ?",
+                Integer.class, createdId)).isZero();
+
+        vocabularyService.syncFromImportItem(mapper.readTree("""
+                {"word":"allocate","meaning":"distribute","setId":"%s","pos":"verb","duplicateResolution":"CREATE_NEW"}
+                """.formatted(importedSet)));
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM vocabulary_items WHERE word = 'allocate'", Integer.class))
+                .isEqualTo(2);
     }
 
     @Test

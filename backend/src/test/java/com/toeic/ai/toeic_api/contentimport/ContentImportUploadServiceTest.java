@@ -106,6 +106,45 @@ class ContentImportUploadServiceTest {
     }
 
     @Test
+    void extractsMarkdownTextWithoutCallingOcr() {
+        var markdown = new MockMultipartFile("file", "lesson.md", "text/markdown",
+                "# Grammar lesson\nSubject and verb.".getBytes(java.nio.charset.StandardCharsets.UTF_8));
+
+        assertThat(service.extractTextOnly(ContentType.GRAMMAR, markdown))
+                .isEqualTo("# Grammar lesson\nSubject and verb.");
+        verify(s3Client, never()).putObject(any(PutObjectRequest.class), any(RequestBody.class));
+    }
+
+    @Test
+    void mapsOcrUnavailableResponseAndMissingTextToServiceErrors() {
+        RestClient.Builder unavailableBuilder = RestClient.builder();
+        MockRestServiceServer unavailableServer = MockRestServiceServer.bindTo(unavailableBuilder).build();
+        var unavailableService = new ContentImportUploadService(
+                s3Client, unavailableBuilder.build(), "toeic-content", "https://cdn.example.com", "http://ocr.example");
+        unavailableServer.expect(requestTo("http://ocr.example/extract"))
+                .andRespond(org.springframework.test.web.client.response.MockRestResponseCreators.withStatus(
+                        org.springframework.http.HttpStatus.SERVICE_UNAVAILABLE));
+        var pdf = new MockMultipartFile("file", "scan.pdf", "application/pdf", new byte[] { 1, 2, 3 });
+        assertThatThrownBy(() -> unavailableService.extractTextOnly(ContentType.READING, pdf))
+                .isInstanceOf(org.springframework.web.server.ResponseStatusException.class)
+                .extracting(error -> ((org.springframework.web.server.ResponseStatusException) error).getStatusCode())
+                .isEqualTo(org.springframework.http.HttpStatus.SERVICE_UNAVAILABLE);
+        unavailableServer.verify();
+
+        RestClient.Builder invalidBuilder = RestClient.builder();
+        MockRestServiceServer invalidServer = MockRestServiceServer.bindTo(invalidBuilder).build();
+        var invalidService = new ContentImportUploadService(
+                s3Client, invalidBuilder.build(), "toeic-content", "https://cdn.example.com", "http://ocr.example");
+        invalidServer.expect(requestTo("http://ocr.example/extract"))
+                .andRespond(withSuccess("{}", MediaType.APPLICATION_JSON));
+        assertThatThrownBy(() -> invalidService.extractTextOnly(ContentType.READING, pdf))
+                .isInstanceOf(org.springframework.web.server.ResponseStatusException.class)
+                .extracting(error -> ((org.springframework.web.server.ResponseStatusException) error).getStatusCode())
+                .isEqualTo(org.springframework.http.HttpStatus.BAD_GATEWAY);
+        invalidServer.verify();
+    }
+
+    @Test
     void detectsWordDocumentRenamedWithPdfExtensionAndExtractsItWithoutOcr() throws Exception {
         byte[] docxBytes;
         try (var document = new XWPFDocument(); var output = new java.io.ByteArrayOutputStream()) {
