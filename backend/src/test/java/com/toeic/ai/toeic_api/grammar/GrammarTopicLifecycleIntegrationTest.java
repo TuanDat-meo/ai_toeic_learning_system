@@ -25,6 +25,39 @@ class GrammarTopicLifecycleIntegrationTest {
     @Autowired
     private JdbcTemplate jdbc;
 
+    @Test
+    void persistsWordFamilyLinksAndRejectsInvalidOrDuplicateLinks() {
+        String suffix = UUID.randomUUID().toString().replace("-", "").substring(0, 16);
+        String wordId = "word-family-" + suffix;
+        jdbc.update("""
+                INSERT INTO vocabulary_items (id, word, part_of_speech, meaning, approval_status)
+                VALUES (?, 'rapid', 'Adjective', 'Fast', 'APPROVED')
+                """, wordId);
+        var links = List.of(Map.<String, Object>of("vocabularyItemId", wordId, "partOfSpeech", "Adjective"));
+        var req = new GrammarService.CreateGrammarTopicRequest(
+                "WF-" + suffix, "Word family test", "Word family test", null, null,
+                "Part 5", "ALL", "DRAFT", "Word family topic", "", null, null,
+                "parts_of_speech", null, List.of("Part 5"), "MEDIUM", Map.of(), Map.of(),
+                links, List.of(), List.of(), List.of(), List.of(), null);
+
+        var topic = grammarService.createTopic(req);
+
+        assertThat(jdbc.queryForObject("SELECT part_of_speech FROM grammar_topic_vocabulary_words WHERE topic_id = ?",
+                String.class, topic.id())).isEqualTo("Adjective");
+        assertThatThrownBy(() -> grammarService.createTopic(new GrammarService.CreateGrammarTopicRequest(
+                "WF-DUP-" + suffix, "Duplicate word family", "Duplicate word family", null, null,
+                "Part 5", "ALL", "DRAFT", "Word family topic", "", null, null,
+                "parts_of_speech", null, List.of("Part 5"), "MEDIUM", Map.of(), Map.of(),
+                List.of(links.getFirst(), links.getFirst()), List.of(), List.of(), List.of(), List.of(), null)))
+                .isInstanceOf(ResponseStatusException.class);
+        assertThatThrownBy(() -> grammarService.createTopic(new GrammarService.CreateGrammarTopicRequest(
+                "WF-BAD-" + suffix, "Bad word family", "Bad word family", null, null,
+                "Part 5", "ALL", "DRAFT", "Word family topic", "", null, null,
+                "other", null, List.of("Part 5"), "MEDIUM", Map.of(), Map.of(),
+                links, List.of(), List.of(), List.of(), List.of(), null)))
+                .isInstanceOf(ResponseStatusException.class);
+    }
+
     @AfterEach
     void cleanUpFixtures() {
         jdbc.update("DELETE FROM grammar_topics WHERE code LIKE 'COV-IMPORT-%'");
@@ -109,6 +142,30 @@ class GrammarTopicLifecycleIntegrationTest {
     }
 
     @Test
+    void blocksPublishingImportedAndLicensedQuestionsUntilReviewMetadataIsPresent() {
+        String topicId = createTopic("Review metadata");
+        for (String sourceType : List.of("AI_ASSISTED", "IMPORTED", "LICENSED")) {
+            jdbc.update("UPDATE grammar_topics SET status = 'DRAFT', questions = (" +
+                    "SELECT jsonb_agg(jsonb_build_object(" +
+                    "'id', 'review-' || ? || '-' || qn, 'part', 'Part 5', " +
+                    "'questionText', 'Select the correct answer for reviewed question ' || qn || '.', " +
+                    "'options', jsonb_build_object('A','one','B','two','C','three','D','four'), " +
+                    "'correctAnswer','A', 'explanation','This explanation is long enough to publish this question.', " +
+                    "'sourceType', ?, 'reviewerId', ?, 'licenseNote', ?)) " +
+                    "FROM generate_series(1, 10) qn) WHERE id = ?",
+                    sourceType.toLowerCase(), sourceType,
+                    "LICENSED".equals(sourceType) ? "reviewer-1" : "",
+                    "LICENSED".equals(sourceType) ? "" : "source note", topicId);
+
+            assertThatThrownBy(() -> grammarService.bulkUpdateStatus(List.of(topicId), "PUBLISHED"))
+                    .isInstanceOf(ResponseStatusException.class)
+                    .satisfies(error -> assertThat(((ResponseStatusException) error).getStatusCode())
+                            .isEqualTo(HttpStatus.BAD_REQUEST));
+            assertThat(statusOf(topicId)).isEqualTo("DRAFT");
+        }
+    }
+
+    @Test
     void allowsBulkReturningTopicToDraftEvenWhenQuestionContentIsInvalid() {
         String topicId = createTopic("Draft with invalid question");
         jdbc.update("""
@@ -189,6 +246,111 @@ class GrammarTopicLifecycleIntegrationTest {
                         null));
 
         assertThat(topic.formula()).isEmpty();
+    }
+
+    @Test
+    void rejectsGrammarTopicsWithInvalidMetadataPartsAndExamples() {
+        String suffix = UUID.randomUUID().toString().replace("-", "").substring(0, 12);
+        var base = validCreateRequest("VALIDATION-" + suffix);
+
+        assertInvalidTopic(copyTopic(base, base.titleVi(), base.titleEn(), base.part(), base.targetScore(), base.status(),
+                " ", base.formula(), base.grammarGroup(), null, base.toeicParts(), base.difficulty(),
+                base.theory(), base.metadata(), base.wordFamilyWords(), base.examples()));
+        assertInvalidTopic(copyTopic(base, base.titleVi(), base.titleEn(), base.part(), "invalid", base.status(),
+                base.summary(), base.formula(), base.grammarGroup(), null, base.toeicParts(), base.difficulty(),
+                base.theory(), base.metadata(), base.wordFamilyWords(), base.examples()));
+        assertInvalidTopic(copyTopic(base, base.titleVi(), base.titleEn(), base.part(), base.targetScore(), "LIVE",
+                base.summary(), base.formula(), base.grammarGroup(), null, base.toeicParts(), base.difficulty(),
+                base.theory(), base.metadata(), base.wordFamilyWords(), base.examples()));
+        assertInvalidTopic(copyTopic(base, base.titleVi(), base.titleEn(), base.part(), base.targetScore(), base.status(),
+                base.summary(), base.formula(), base.grammarGroup(), null, base.toeicParts(), "EXTREME",
+                base.theory(), base.metadata(), base.wordFamilyWords(), base.examples()));
+        assertInvalidTopic(copyTopic(base, base.titleVi(), base.titleEn(), "Part 9", base.targetScore(), base.status(),
+                base.summary(), base.formula(), base.grammarGroup(), null, base.toeicParts(), base.difficulty(),
+                base.theory(), base.metadata(), base.wordFamilyWords(), base.examples()));
+        assertInvalidTopic(copyTopic(base, base.titleVi(), base.titleEn(), base.part(), base.targetScore(), base.status(),
+                base.summary(), base.formula(), base.grammarGroup(), null, List.of("Part 5", "Part 5"), base.difficulty(),
+                base.theory(), base.metadata(), base.wordFamilyWords(), base.examples()));
+        assertInvalidTopic(copyTopic(base, base.titleVi(), base.titleEn(), base.part(), base.targetScore(), base.status(),
+                base.summary(), "x".repeat(5001), base.grammarGroup(), null, base.toeicParts(), base.difficulty(),
+                base.theory(), base.metadata(), base.wordFamilyWords(), base.examples()));
+
+        Map<String, String> oversizedTheory = new java.util.HashMap<>();
+        for (int i = 0; i < 31; i++) oversizedTheory.put("key" + i, "value");
+        assertInvalidTopic(copyTopic(base, base.titleVi(), base.titleEn(), base.part(), base.targetScore(), base.status(),
+                base.summary(), base.formula(), base.grammarGroup(), null, base.toeicParts(), base.difficulty(),
+                oversizedTheory, base.metadata(), base.wordFamilyWords(), base.examples()));
+
+        Map<String, Object> oversizedMetadata = new java.util.HashMap<>();
+        for (int i = 0; i < 31; i++) oversizedMetadata.put("key" + i, "value");
+        assertInvalidTopic(copyTopic(base, base.titleVi(), base.titleEn(), base.part(), base.targetScore(), base.status(),
+                base.summary(), base.formula(), base.grammarGroup(), null, base.toeicParts(), base.difficulty(),
+                base.theory(), oversizedMetadata, base.wordFamilyWords(), base.examples()));
+        assertInvalidTopic(copyTopic(base, base.titleVi(), base.titleEn(), base.part(), base.targetScore(), base.status(),
+                base.summary(), base.formula(), base.grammarGroup(), null, base.toeicParts(), base.difficulty(),
+                base.theory(), base.metadata(), base.wordFamilyWords(), List.of(Map.of("sentence", "English only"))));
+        assertInvalidTopic(copyTopic(base, base.titleVi(), base.titleEn(), base.part(), base.targetScore(), base.status(),
+                base.summary(), base.formula(), "other", null, base.toeicParts(), base.difficulty(),
+                base.theory(), base.metadata(), List.of(Map.of("vocabularyItemId", "unknown", "partOfSpeech", "Noun")),
+                base.examples()));
+        assertInvalidTopic(copyTopic(base, base.titleVi(), base.titleEn(), base.part(), base.targetScore(), base.status(),
+                base.summary(), base.formula(), base.grammarGroup(), "missing-parent-" + suffix, base.toeicParts(),
+                base.difficulty(), base.theory(), base.metadata(), base.wordFamilyWords(), base.examples()));
+    }
+
+    private GrammarService.CreateGrammarTopicRequest validCreateRequest(String code) {
+        return new GrammarService.CreateGrammarTopicRequest(code, "Validation topic", "Validation topic", null, null,
+                "Part 5", "ALL", "DRAFT", "A valid summary", "", null, null, "other", null,
+                List.of("Part 5"), "MEDIUM", Map.of(), Map.of(), List.of(), List.of(), List.of(), List.of(), List.of(), null);
+    }
+
+    private GrammarService.CreateGrammarTopicRequest copyTopic(
+            GrammarService.CreateGrammarTopicRequest base, String title, String titleEn, String part, String target,
+            String status, String summary, String formula, String group, String parent, List<String> toeicParts,
+            String difficulty, Map<String, String> theory, Map<String, Object> metadata,
+            List<Map<String, Object>> wordFamily, List<Map<String, Object>> examples) {
+        return new GrammarService.CreateGrammarTopicRequest(base.code() + "-" + UUID.randomUUID().toString().substring(0, 6),
+                title, titleEn, null, null, part, target, status, summary, formula, null, null, group, parent,
+                toeicParts, difficulty, theory, metadata, wordFamily, base.signalWords(), base.traps(), examples,
+                base.questions(), null);
+    }
+
+    private void assertInvalidTopic(GrammarService.CreateGrammarTopicRequest request) {
+        assertThatThrownBy(() -> grammarService.createTopic(request))
+                .isInstanceOf(ResponseStatusException.class);
+    }
+
+    @Test
+    void validatesAndPersistsGrammarExampleAnnotationsAndGroupMetadata() {
+        String suffix = UUID.randomUUID().toString().replace("-", "").substring(0, 16);
+        Map<String, Object> annotation = Map.of(
+                "start", 4, "end", 11, "selectedText", "studies", "kind", "grammar",
+                "label", "Verb", "color", "blue", "explanation", "Third-person verb.");
+        var examples = List.of(Map.<String, Object>of(
+                "sentence", "She studies English.", "translation", "She studies English.",
+                "analysis", "Subject and verb agreement.", "annotations", List.of(annotation)));
+        var metadata = Map.<String, Object>of("groupValues", Map.of("other", Map.of("pattern", "S + V")));
+        var request = new GrammarService.CreateGrammarTopicRequest(
+                "FOPT-ANNOTATION-" + suffix, "Annotation topic", "Annotation topic", null, null,
+                "Part 5", "ALL", "DRAFT", "Example annotations", "",
+                "https://learnenglish.britishcouncil.org/grammar", null, "other", null,
+                List.of("Part 5"), "MEDIUM", Map.of(), metadata, List.of(), List.of(), List.of(),
+                examples, List.of(), null);
+
+        var created = grammarService.createTopic(request);
+
+        assertThat(created.sourceUrl()).isEqualTo("https://learnenglish.britishcouncil.org/grammar");
+        assertThat(created.examples()).hasSize(1);
+        assertThat(jdbc.queryForObject("SELECT metadata->'groupValues'->'other'->>'pattern' FROM grammar_topics WHERE id = ?",
+                String.class, created.id())).isEqualTo("S + V");
+        assertThatThrownBy(() -> grammarService.createTopic(new GrammarService.CreateGrammarTopicRequest(
+                "FOPT-BAD-ANNOTATION-" + suffix, "Bad annotation", null, null, null,
+                "Part 5", "ALL", "DRAFT", "Bad example", "", null, null, "other", null,
+                List.of("Part 5"), "MEDIUM", Map.of(), Map.of(), List.of(), List.of(), List.of(),
+                List.of(Map.of("sentence", "She studies.", "translation", "She learns.",
+                        "annotations", List.of(Map.of("start", 0, "end", 9, "selectedText", "wrong",
+                                "kind", "grammar", "label", "Verb", "color", "blue")))), List.of(), null)))
+                .isInstanceOf(ResponseStatusException.class);
     }
 
     @Test
@@ -352,6 +514,32 @@ class GrammarTopicLifecycleIntegrationTest {
                 Integer.class, topicId)).isEqualTo(1);
         assertThat(jdbc.queryForObject("SELECT count(*) FROM toeic_question_bank WHERE id = ?",
                 Integer.class, questionId)).isEqualTo(1);
+    }
+
+    @Test
+    void softDeletesTopicWhenStudentProgressMustBePreservedAndRejectsArchivedDeletion() {
+        String topicId = createTopic("Progress protected delete");
+        UUID userId = UUID.randomUUID();
+        jdbc.update("INSERT INTO users (id, email, password_hash, full_name, role, status) " +
+                "VALUES (?, ?, 'unused', 'Lifecycle Student', 'STUDENT', 'ACTIVE')",
+                userId, "lifecycle-" + userId + "@test.local");
+        jdbc.update("INSERT INTO user_grammar_progress " +
+                "(user_id, topic_id, completed_questions, total_questions, status, updated_at) " +
+                "VALUES (?, ?, 1, 1, 'COMPLETED', now())", userId, topicId);
+
+        grammarService.deleteTopic(topicId, new GrammarService.DeleteTopicRequest("NONE", null));
+        assertThat(topicExists(topicId)).isTrue();
+        assertThat(jdbc.queryForObject("SELECT status FROM grammar_topics WHERE id = ?", String.class, topicId))
+                .isEqualTo("ARCHIVED");
+        assertThat(jdbc.queryForObject("SELECT deleted_at IS NOT NULL FROM grammar_topics WHERE id = ?",
+                Boolean.class, topicId)).isTrue();
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM user_grammar_progress WHERE topic_id = ?",
+                Integer.class, topicId)).isEqualTo(1);
+
+        assertThatThrownBy(() -> grammarService.deleteTopic(topicId, new GrammarService.DeleteTopicRequest("NONE", null)))
+                .isInstanceOf(ResponseStatusException.class)
+                .satisfies(error -> assertThat(((ResponseStatusException) error).getStatusCode())
+                        .isEqualTo(HttpStatus.CONFLICT));
     }
 
     @Test
@@ -540,6 +728,36 @@ class GrammarTopicLifecycleIntegrationTest {
                 .isEqualTo("Updated imported grammar");
         assertThat(jdbc.queryForObject("SELECT part FROM grammar_topics WHERE code = ?", String.class, code))
                 .isEqualTo("Part 6");
+    }
+
+    @Test
+    void importsGrammarChildByParentIdAndNormalizesScalarExamples() throws Exception {
+        String parentId = createTopic("Import parent");
+        String parentTitle = jdbc.queryForObject("SELECT title FROM grammar_topics WHERE id = ?", String.class, parentId);
+        String code = "COV-IMPORT-" + UUID.randomUUID().toString().replace("-", "").substring(0, 10);
+        var payload = new com.fasterxml.jackson.databind.ObjectMapper().readTree("""
+                {
+                  "code":"%s", "title":"Imported child", "part":"PART_5", "targetScore":"ALL",
+                  "status":"DRAFT", "summary":"Imported child summary", "grammarGroup":"other",
+                  "difficulty":"MEDIUM", "toeicParts":["Part 5"], "theory":{}, "metadata":{},
+                  "examples":[{"sentence":"She works.","translation":"She is employed."}],
+                  "wordFamilyWords":[], "parentTopicId":"%s", "parentTitleVi":"%s"
+                }
+                """.formatted(code, parentId, parentTitle));
+
+        grammarService.syncFromImportItem(payload);
+
+        String importedId = jdbc.queryForObject("SELECT id FROM grammar_topics WHERE code = ?", String.class, code);
+        var imported = grammarService.getTopic(importedId, null, true);
+        assertThat(imported.parentTopicId()).isEqualTo(parentId);
+        assertThat(imported.examples()).hasSize(1);
+        assertThat(imported.examples().getFirst()).containsEntry("sentence", "She works.");
+
+        var scalarPayload = payload.deepCopy();
+        ((com.fasterxml.jackson.databind.node.ObjectNode) scalarPayload).withArray("examples").add("They work.");
+        ((com.fasterxml.jackson.databind.node.ObjectNode) scalarPayload).put("code", code + "-SCALAR");
+        assertThatThrownBy(() -> grammarService.syncFromImportItem(scalarPayload))
+                .isInstanceOf(ResponseStatusException.class);
     }
 
     private Map<String, Object> validQuestion(String id, String text) {

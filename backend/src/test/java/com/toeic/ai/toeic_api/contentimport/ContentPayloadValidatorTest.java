@@ -7,9 +7,152 @@ import java.util.List;
 import org.junit.jupiter.api.Test;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 
 class ContentPayloadValidatorTest {
     private final ContentPayloadValidator validator = new ContentPayloadValidator();
+
+    @Test
+    void normalizesListeningAliasesAndReportsMissingAndInvalidListeningFields() throws Exception {
+        var valid = validator.validate(ContentType.LISTENING, new ObjectMapper().readTree("""
+                {"mode":"DICTATION","type":"SENTENCE","title":" Morning news ","part":"2",
+                 "questions":[{"transcript":"Where is the station?","audioUrl":"/media/audio.mp3"}],
+                 "options":"[\\"A. At the station\\",\\"B. Tomorrow\\"]","rules":[" Listen ",""],"durationSeconds":60}
+                """));
+        assertThat(valid.normalizedData().path("recordType").asText()).isEqualTo("DICTATION");
+        assertThat(valid.normalizedData().path("unitType").asText()).isEqualTo("SENTENCE");
+        assertThat(valid.normalizedData().path("part").asText()).isEqualTo("PART_2");
+        assertThat(valid.normalizedData().path("transcript").asText()).isEqualTo("Where is the station?");
+        assertThat(valid.normalizedData().path("audioUrl").asText()).isEqualTo("/media/audio.mp3");
+        assertThat(valid.normalizedData().path("rules")).hasSize(1);
+
+        var invalid = validator.validate(ContentType.LISTENING, new ObjectMapper().readTree("""
+                {"title":"Bad listening","part":"7","difficulty":"extreme","audioUrl":"not a url","durationSeconds":0}
+                """));
+        assertThat(invalid.errors()).anyMatch(e -> e.contains("transcript"))
+                .anyMatch(e -> e.contains("audioUrl"))
+                .anyMatch(e -> e.contains("Part 1"))
+                .anyMatch(e -> e.contains("difficulty"))
+                .anyMatch(e -> e.contains("durationSeconds"));
+    }
+
+    @Test
+    void normalizesReadingPassagesAndGrammarFallbackAndFlagsBadFields() throws Exception {
+        var reading = validator.validate(ContentType.READING, new ObjectMapper().readTree("""
+                {"title":"Notices","category":"part7","passages":["First passage",{"text":"Second passage"}],
+                 "sampleQuestions":[{"question":"When?"}],"vocabulary":[{"word":"notice"}],"difficulty":"hard"}
+                """));
+        assertThat(reading.normalizedData().path("part").asText()).isEqualTo("PART_7");
+        assertThat(reading.normalizedData().path("content").asText()).contains("First passage", "Second passage");
+        assertThat(reading.normalizedData().path("questions")).hasSize(1);
+        assertThat(reading.normalizedData().path("vocabList")).hasSize(1);
+
+        var grammar = validator.validate(ContentType.READING, new ObjectMapper().readTree("""
+                {"title":"Fill the blank","part":"5","category":"grammar","difficulty":"easy"}
+                """));
+        assertThat(grammar.normalizedData().path("content").asText()).contains("Directions:");
+
+        var invalid = validator.validate(ContentType.READING, new ObjectMapper().readTree("""
+                {"title":"Bad","part":"2","content":"Text","imageUrl":"javascript:bad"}
+                """));
+        assertThat(invalid.errors()).anyMatch(e -> e.contains("Part 5"))
+                .anyMatch(e -> e.contains("imageUrl"));
+    }
+
+    @Test
+    void normalizesGrammarAliasesMetadataAndGradedQuestions() throws Exception {
+        var result = validator.validate(ContentType.GRAMMAR, new ObjectMapper().readTree("""
+                {"titleVi":"Subject verb agreement","titleEn":"Agreement","topicCode":"AGR-01",
+                 "formula":"Subject + verb","summary":"Match the verb to the subject.","target_score":"650-750",
+                 "part":"5","signal_words":["each","every"],"traps":["plural distractor"],
+                 "grammar_group":"parts_of_speech","parent_title_vi":"Sentence structure",
+                 "source_notes":"Imported notes","status":"draft","difficulty":"medium",
+                 "theory":{"rule":"Singular subject takes singular verb."},"metadata":{"source":"test"},
+                 "toeic_parts":["PART_5"],"word_family_words":[{"word":"analysis"}],
+                 "gradedQuestions":[{"questionText":"Each student ___ ready. A. is B. are C. be","correctAnswer":"A"}]}
+                """));
+
+        assertThat(result.normalizedData().path("title").asText()).isEqualTo("Subject verb agreement");
+        assertThat(result.normalizedData().path("englishTitle").asText()).isEqualTo("Agreement");
+        assertThat(result.normalizedData().path("rule").asText()).isEqualTo("Subject + verb");
+        assertThat(result.normalizedData().path("level").asText()).isEqualTo("650-750");
+        assertThat(result.normalizedData().path("signalWords")).hasSize(2);
+        assertThat(result.normalizedData().path("grammarGroup").asText()).isEqualTo("parts_of_speech");
+        assertThat(result.normalizedData().path("toeicParts")).hasSize(1);
+        assertThat(result.normalizedData().path("wordFamilyWords")).hasSize(1);
+        assertThat(result.normalizedData().path("questions").get(0).path("part").asText()).isEqualTo("PART_5");
+        assertThat(result.normalizedData().path("questions").get(0).path("options")).hasSize(3);
+        assertThat(result.errors()).isEmpty();
+    }
+
+    @Test
+    void reportsInvalidGrammarStatusPartsUrlsAndJsonShapes() throws Exception {
+        var result = validator.validate(ContentType.GRAMMAR, new ObjectMapper().readTree("""
+                {"title":"Bad grammar","formula":"A","summary":"Rule","part":"PART_9",
+                 "status":"LIVE","difficulty":"impossible","imageUrl":"javascript:bad",
+                 "questions":"not-json","theory":"not-an-object","unknownField":"value"}
+                """));
+
+        assertThat(result.errors()).isNotEmpty();
+        assertThat(result.errors()).anyMatch(error -> error.contains("unknownField"));
+        assertThat(result.errors()).anyMatch(error -> error.contains("status"));
+        assertThat(result.errors()).anyMatch(error -> error.contains("Part 1"));
+        assertThat(result.errors()).anyMatch(error -> error.contains("imageUrl"));
+        assertThat(result.errors()).anyMatch(error -> error.contains("questions"));
+        assertThat(result.errors()).anyMatch(error -> error.contains("theory"));
+    }
+
+    @Test
+    void validatesQuestionOptionShapesPartRequirementsAndAliases() throws Exception {
+        var valid = validator.validate(ContentType.QUESTION, new ObjectMapper().readTree("""
+                {"part":"part 2","questionText":"Where is the station?","correctAnswer":"a",
+                 "skill":"Listening","difficulty":"medium","options":{"A":"At the station","B":"Tomorrow"},"tags":"[\\"travel\\"]"}
+                """));
+        assertThat(valid.normalizedData().path("part").asText()).isEqualTo("PART_2");
+        assertThat(valid.normalizedData().path("options")).hasSize(2);
+        assertThat(valid.normalizedData().path("options").get(0).path("isCorrect").asBoolean()).isTrue();
+
+        var invalid = validator.validate(ContentType.QUESTION, new ObjectMapper().readTree("""
+                {"part":"PART_9","questionText":"Q","correctAnswer":"Z","skill":"","difficulty":"impossible",
+                 "options":"not-json"}
+                """));
+        assertThat(invalid.errors()).anyMatch(e -> e.contains("part") && e.contains("Part 1"))
+                .anyMatch(e -> e.contains("skill"))
+                .anyMatch(e -> e.contains("khó") || e.contains("khÃ³"))
+                .anyMatch(e -> e.contains("options"));
+
+        var missingMedia = validator.validate(ContentType.QUESTION, new ObjectMapper().readTree("""
+                {"part":"1","questionText":"What do you see?","correctAnswer":"A","skill":"Photo",
+                 "difficulty":"easy","options":[{"id":"A","text":"A desk"},{"id":"B","text":"A car"}]}
+                """));
+        assertThat(missingMedia.errors()).anyMatch(e -> e.contains("ảnh"))
+                .anyMatch(e -> e.contains("âm thanh"));
+    }
+
+    @Test
+    void reportsMalformedQuestionOptionCollectionsAndDuplicateIds() throws Exception {
+        var mapper = new ObjectMapper();
+        var base = mapper.readTree("""
+                {"part":"5","questionText":"Choose an answer.","correctAnswer":"Z",
+                 "skill":"Grammar","difficulty":"easy"}
+                """);
+        assertThat(validator.validate(ContentType.QUESTION, base).errors())
+                .anyMatch(error -> error.contains("options"));
+
+        ObjectNode invalidJson = ((ObjectNode) base).deepCopy();
+        invalidJson.put("options", "not-json");
+        assertThat(validator.validate(ContentType.QUESTION, invalidJson).errors())
+                .anyMatch(error -> error.contains("options"));
+
+        ObjectNode duplicates = ((ObjectNode) base).deepCopy();
+        duplicates.set("options", mapper.readTree("""
+                ["bad option",{"id":"A","text":""},{"id":"A","text":"duplicate"}]
+                """));
+        var result = validator.validate(ContentType.QUESTION, duplicates);
+        assertThat(result.errors()).anyMatch(error -> error.contains("object"))
+                .anyMatch(error -> error.contains("trùng" ) || error.contains("trÃ¹ng"))
+                .anyMatch(error -> error.contains("khớp") || error.contains("khá»›p"));
+    }
 
     @Test
     void reportsWhenFileSchemaDoesNotMatchSelectedContentType() throws Exception {
@@ -267,7 +410,7 @@ class ContentPayloadValidatorTest {
     @Test
     void validatesQuestionMediaRequirementsByToeicPart() throws Exception {
         var mapper = new ObjectMapper();
-        var partOne = mapper.readTree("""
+        var partOne = new ObjectMapper().readTree("""
                 {"part":"PART_1","questionText":"A person is working.","correctAnswer":"A",
                  "skill":"Listening","difficulty":"EASY","options":[{"id":"A","text":"At a desk."},{"id":"B","text":"Outside."}]}
                 """);
@@ -275,14 +418,14 @@ class ContentPayloadValidatorTest {
         assertThat(partOneResult.errors()).anyMatch(error -> error.contains("Part 1 cần có ảnh"));
         assertThat(partOneResult.errors()).anyMatch(error -> error.contains("Part 1–4 cần có file âm thanh"));
 
-        var partTwo = mapper.readTree("""
+        var partTwo = new ObjectMapper().readTree("""
                 {"part":"PART_2","questionText":"Where is the meeting?","correctAnswer":"A",
                  "skill":"Listening","difficulty":"EASY","options":[{"id":"A","text":"At noon."},{"id":"B","text":"Tomorrow."}]}
                 """);
         assertThat(validator.validate(ContentType.QUESTION, partTwo).errors())
                 .anyMatch(error -> error.contains("Part 1–4 cần có file âm thanh"));
 
-        var partFive = mapper.readTree("""
+        var partFive = new ObjectMapper().readTree("""
                 {"part":"PART_5","questionText":"She ___ to work.","correctAnswer":"A",
                  "skill":"Grammar","difficulty":"EASY","options":[{"id":"A","text":"walks"},{"id":"B","text":"walk"}]}
                 """);
@@ -616,7 +759,7 @@ class ContentPayloadValidatorTest {
     @Test
     void acceptsCanonicalQuestionWithArrayAndObjectOptions() throws Exception {
         var mapper = new ObjectMapper();
-        var arrayPayload = mapper.readTree("""
+        var arrayPayload = new ObjectMapper().readTree("""
                 {
                   "part": "PART_5",
                   "questionText": "She ___ the contract yesterday.",
@@ -641,7 +784,7 @@ class ContentPayloadValidatorTest {
         assertThat(arrayRes.normalizedData().path("vocabList")).hasSize(1);
         assertThat(arrayRes.normalizedData().path("tags")).hasSize(2);
 
-        var objectPayload = mapper.readTree("""
+        var objectPayload = new ObjectMapper().readTree("""
                 {
                   "part": "PART_5",
                   "questionText": "They will ___ tomorrow.",
@@ -658,5 +801,84 @@ class ContentPayloadValidatorTest {
         assertThat(objectRes.normalizedData().path("options").get(0).path("id").asText()).isEqualTo("A");
         assertThat(objectRes.normalizedData().path("options").get(0).path("isCorrect").asBoolean()).isTrue();
         assertThat(objectRes.normalizedData().path("tags")).hasSize(2);
+    }
+
+    @Test
+    void validatesReadingPassageAliases() throws Exception {
+        var payload = new ObjectMapper().readTree("""
+                {"title":"Reading","part":"Part 7","passages":[{"content":"First."},"Second."]}
+                """);
+        var result = validator.validate(ContentType.READING, payload);
+        assertThat(result.normalizedData().path("content").asText()).contains("First.", "Second.");
+    }
+
+    @Test
+    void validatesListeningTranscriptAndQuestionAliases() throws Exception {
+        var payload = new ObjectMapper().readTree("""
+                {"title":"Listening","part":"Part 2","fullTranscript":"  Hello  ","audioUrl":"https://example.com/a.mp3",
+                 "questions":[{"questionText":"Where?","options":{"A":"Here","B":"There"},"correctAnswer":"A"}]}
+                """);
+        var result = validator.validate(ContentType.LISTENING, payload);
+        assertThat(result.normalizedData().path("transcript").asText()).isEqualTo("Hello");
+        assertThat(result.normalizedData().path("transcript").asText()).isEqualTo("Hello");
+    }
+
+    @Test
+    void validatesMockTestInvalidDurationAndDuplicateCodes() throws Exception {
+        var payload = new ObjectMapper().readTree("""
+                {"title":" ","description":42,"durationMinutes":0,"questionCodes":["q1","q1"]}
+                """);
+        var result = validator.validate(ContentType.MOCK_TEST, payload);
+        assertThat(result.valid()).isFalse();
+        assertThat(result.errors()).isNotEmpty();
+    }
+
+    @Test
+    void validatesVocabularyMeaningFallbackFromSense() throws Exception {
+        var payload = new ObjectMapper().readTree("""
+                {"word":"example","senses":[{"meaning":"sample","partOfSpeech":"noun"}]}
+                """);
+        var result = validator.validate(ContentType.VOCABULARY, payload);
+        assertThat(result.normalizedData().path("meaning").asText()).isEqualTo("sample");
+        assertThat(result.normalizedData().path("senses")).hasSize(1);
+    }
+    @Test
+    void normalizesGrammarAliasesAndJsonEncodedFields() throws Exception {
+        var payload = new ObjectMapper().readTree("""
+                {
+                  "titleVi":"Present simple", "english_title":"Present Simple",
+                  "formula":"S + V", "summary":"Use for routines", "target_score":"650",
+                  "signal_words":"always|usually", "grammar_group":"Tenses",
+                  "parent_title_vi":"Verb tense", "parent_topic_id":"parent-1", "source_notes":"Imported",
+                  "difficulty":"medium", "status":"published", "theory":"{\\"rule\\":\\"x\\"}",
+                  "metadata":"{\\"source\\":\\"book\\"}", "toeic_parts":"[5,6]",
+                  "word_family_words":["go","goes"], "examples":"first|second"
+                }
+                """);
+
+        var result = validator.validate(ContentType.GRAMMAR, payload);
+
+        assertThat(result.normalizedData().path("title").asText()).isEqualTo("Present simple");
+        assertThat(result.normalizedData().path("rule").asText()).isEqualTo("S + V");
+        assertThat(result.normalizedData().path("level").asText()).isEqualTo("650");
+        assertThat(result.normalizedData().path("signalWords")).hasSize(2);
+        assertThat(result.normalizedData().path("toeicParts")).hasSize(2);
+        assertThat(result.normalizedData().path("wordFamilyWords")).hasSize(2);
+        assertThat(result.normalizedData().path("examples")).hasSize(2);
+        assertThat(result.normalizedData().path("theory").path("rule").asText()).isEqualTo("x");
+    }
+
+    @Test
+    void reportsInvalidGrammarArraysObjectsUrlsAndDifficulty() throws Exception {
+        var payload = new ObjectMapper().readTree("""
+                {"title":"Grammar", "formula":"S + V", "description":"Text", "difficulty":"expert",
+                 "status":"archived", "examples":"[broken", "theory":"[1]", "metadata":"not-json",
+                 "toeicParts":"{}", "wordFamilyWords":"bad", "imageUrl":"ftp://example.test/image.png"}
+                """);
+
+        var result = validator.validate(ContentType.GRAMMAR, payload);
+
+        assertThat(result.errors()).isNotEmpty();
+        assertThat(result.normalizedData().path("title").asText()).isEqualTo("Grammar");
     }
 }
