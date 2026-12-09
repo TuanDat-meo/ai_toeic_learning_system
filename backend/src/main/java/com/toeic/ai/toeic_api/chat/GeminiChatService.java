@@ -73,6 +73,19 @@ public class GeminiChatService {
 
             """ + SHARED_GENERAL_GUIDANCE;
 
+    private static final String OLLAMA_STUDENT_INSTRUCTION = """
+            Bạn là Trợ lý AI học TOEIC của hệ thống TOEIC Master. Trả lời bằng tiếng Việt tự nhiên, rõ ràng, ĐÚNG TRỌNG TÂM câu hỏi hiện tại của người dùng.
+            - Nếu là câu hỏi tiếng Anh, ngữ pháp, từ vựng, dịch nghĩa, phát âm hoặc trắc nghiệm A/B/C/D: giải thích trực tiếp cấu trúc/đáp án đúng và lý do vì sao các phương án sai không hợp lý. Không trả lời lạc sang hướng dẫn giao diện web trừ khi người dùng hỏi về web.
+            - Nếu người dùng hỏi cách dùng web học viên (Tổng quan, Ngữ pháp, Dictation, Reading, Từ vựng/SRS, Đề thi thử, Cộng đồng, Báo lỗi/Hỗ trợ, VIP): hướng dẫn ngắn gọn, chính xác.
+            - Bảo mật: Tuyệt đối từ chối nếu học viên hỏi nghiệp vụ trang /admin (quản trị, import đề, duyệt bài, đối soát giao dịch).
+            """;
+
+    private static final String OLLAMA_ADMIN_INSTRUCTION = """
+            Bạn là Trợ lý Quản trị viên của hệ thống TOEIC Master. Trả lời bằng tiếng Việt ngắn gọn, đúng trọng tâm câu hỏi hiện tại.
+            - Nếu hỏi về nghiệp vụ Admin (Ngữ pháp, Listening, Reading, Ngân hàng câu hỏi, Đề thi thử 7 Part, Phản hồi & Báo lỗi, Cộng đồng, Thông báo, Gói học, Giao dịch, Người dùng, Cài đặt): hướng dẫn đúng menu và thao tác.
+            - Nếu hỏi kiến thức tiếng Anh/TOEIC: giải thích trực tiếp ngữ pháp, từ vựng, dịch nghĩa và đáp án chính xác.
+            """;
+
     // Fast In-Memory Cache (LRU up to 500 entries)
     private final Map<String, String> responseCache = Collections.synchronizedMap(
             new LinkedHashMap<>(500, 0.75f, true) {
@@ -99,11 +112,11 @@ public class GeminiChatService {
         // Generous connection timeouts for external AI
         SimpleClientHttpRequestFactory geminiFactory = new SimpleClientHttpRequestFactory();
         geminiFactory.setConnectTimeout(Duration.ofSeconds(4));
-        geminiFactory.setReadTimeout(Duration.ofSeconds(10));
+        geminiFactory.setReadTimeout(Duration.ofSeconds(6));
 
         SimpleClientHttpRequestFactory ollamaFactory = new SimpleClientHttpRequestFactory();
         ollamaFactory.setConnectTimeout(Duration.ofSeconds(3));
-        ollamaFactory.setReadTimeout(Duration.ofSeconds(10));
+        ollamaFactory.setReadTimeout(Duration.ofSeconds(14));
 
         this.geminiRestClient = RestClient.builder()
                 .baseUrl("https://generativelanguage.googleapis.com")
@@ -116,7 +129,7 @@ public class GeminiChatService {
                 .build();
 
         this.apiKey = apiKey != null ? apiKey.trim() : "";
-        this.configuredModel = configuredModel != null && !configuredModel.isBlank() ? configuredModel : "gemini-3.5-flash";
+        this.configuredModel = configuredModel != null && !configuredModel.isBlank() ? configuredModel : "gemini-2.5-flash";
         this.ollamaModel = ollamaModel;
     }
 
@@ -173,8 +186,8 @@ public class GeminiChatService {
         String systemInstruction = isAdmin ? ADMIN_SYSTEM_INSTRUCTION : STUDENT_SYSTEM_INSTRUCTION;
         try {
             CompletableFuture<String> externalFuture = CompletableFuture.supplyAsync(
-                    () -> queryExternalAi(messages, systemInstruction));
-            String result = externalFuture.get(9500, TimeUnit.MILLISECONDS);
+                    () -> queryExternalAi(messages, systemInstruction, isAdmin));
+            String result = externalFuture.get(18, TimeUnit.SECONDS);
             if (result != null && !result.isBlank()) {
                 if (isSingleTurn) {
                     responseCache.put(scopedCacheKey, result);
@@ -182,20 +195,17 @@ public class GeminiChatService {
                 return new AiChatResponse(result);
             }
         } catch (TimeoutException e) {
-            log.info("External AI request timed out at 9.5s for prompt '{}'. Falling back to BuiltIn Engine.", lastPrompt);
+            log.info("External AI request timed out at 18s for prompt '{}'. Falling back to BuiltIn Engine.", lastPrompt);
         } catch (Exception e) {
             log.warn("External AI call failed: {}. Falling back to BuiltIn Engine.", e.getMessage());
         }
 
-        // Tier 3: Contextual Built-In Fallback
+        // Tier 3: Contextual Built-In Fallback (do not cache fallback so transient AI outages recover next turn)
         String fallbackReply = BuiltInAssistantEngine.generateReply(messages, isAdmin);
-        if (isSingleTurn) {
-            responseCache.put(scopedCacheKey, fallbackReply);
-        }
         return new AiChatResponse(fallbackReply);
     }
 
-    private String queryExternalAi(List<AiChatTurn> messages, String systemInstruction) {
+    private String queryExternalAi(List<AiChatTurn> messages, String systemInstruction, boolean isAdmin) {
         if (isValidGeminiApiKey(apiKey)) {
             List<String> modelsToTry = getCandidateModels();
             for (String model : modelsToTry) {
@@ -211,7 +221,7 @@ public class GeminiChatService {
         }
 
         try {
-            String ollamaReply = callOllama(messages, systemInstruction);
+            String ollamaReply = callOllama(messages, isAdmin);
             if (ollamaReply != null && !ollamaReply.isBlank()) {
                 return ollamaReply.trim();
             }
@@ -228,9 +238,15 @@ public class GeminiChatService {
 
     private List<String> getCandidateModels() {
         if (configuredModel != null && !configuredModel.isBlank()) {
-            return List.of(configuredModel, "gemini-2.5-flash", "gemini-2.0-flash");
+            java.util.LinkedHashSet<String> models = new java.util.LinkedHashSet<>();
+            models.add(configuredModel.trim());
+            models.add("gemini-2.5-flash");
+            models.add("gemini-2.5-flash-lite");
+            models.add("gemini-2.0-flash");
+            List<String> result = new java.util.ArrayList<>(models);
+            return result.subList(0, Math.min(3, result.size()));
         }
-        return List.of("gemini-2.5-flash", "gemini-2.0-flash");
+        return List.of("gemini-2.5-flash", "gemini-2.5-flash-lite", "gemini-2.0-flash");
     }
 
     private String callGemini(List<AiChatTurn> messages, String model, String systemInstruction) {
@@ -262,7 +278,9 @@ public class GeminiChatService {
         Map<String, Object> generationConfig = new HashMap<>();
         generationConfig.put("temperature", 0.6);
         generationConfig.put("maxOutputTokens", 2500);
-        generationConfig.put("thinkingConfig", Map.of("thinkingBudget", 256));
+        if (model != null && model.startsWith("gemini-2.5")) {
+            generationConfig.put("thinkingConfig", Map.of("thinkingBudget", 256));
+        }
 
         var request = Map.of(
                 "systemInstruction", Map.of("parts", List.of(Map.of("text", systemInstruction))),
@@ -301,14 +319,18 @@ public class GeminiChatService {
         return null;
     }
 
-    private String callOllama(List<AiChatTurn> messages, String systemInstruction) {
+    private String callOllama(List<AiChatTurn> messages, boolean isAdmin) {
         StringBuilder promptBuilder = new StringBuilder();
-        promptBuilder.append(systemInstruction).append("\n\n");
-        for (AiChatTurn turn : messages) {
+        promptBuilder.append(isAdmin ? OLLAMA_ADMIN_INSTRUCTION : OLLAMA_STUDENT_INSTRUCTION).append("\n\n");
+        int startIdx = Math.max(0, messages.size() - 6);
+        for (int i = startIdx; i < messages.size(); i++) {
+            AiChatTurn turn = messages.get(i);
+            String content = turn.content() != null ? turn.content().trim() : "";
+            if (content.isEmpty()) continue;
             if ("user".equals(turn.role())) {
-                promptBuilder.append("User: ").append(turn.content()).append("\n");
+                promptBuilder.append("User: ").append(content).append("\n");
             } else {
-                promptBuilder.append("Assistant: ").append(turn.content()).append("\n");
+                promptBuilder.append("Assistant: ").append(content).append("\n");
             }
         }
         promptBuilder.append("Assistant:");
@@ -317,7 +339,7 @@ public class GeminiChatService {
                 "model", ollamaModel != null && !ollamaModel.isBlank() ? ollamaModel : "qwen2.5:3b",
                 "prompt", promptBuilder.toString(),
                 "stream", false,
-                "options", Map.of("num_predict", 900));
+                "options", Map.of("num_predict", 650, "temperature", 0.4));
 
         byte[] rawBytes = ollamaRestClient.post()
                 .uri("/api/generate")

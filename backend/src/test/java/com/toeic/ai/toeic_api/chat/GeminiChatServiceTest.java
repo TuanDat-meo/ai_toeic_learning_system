@@ -93,6 +93,35 @@ class GeminiChatServiceTest {
         verify(ollama).post();
     }
 
+    @Test
+    void doesNotCacheTier3FallbackSoRecoveredOllamaAnswersNextRequest() {
+        GeminiChatService service = service("");
+        RestClient ollama = mock(RestClient.class);
+        ReflectionTestUtils.setField(service, "ollamaRestClient", ollama);
+
+        RestClient.RequestBodyUriSpec post = mock(RestClient.RequestBodyUriSpec.class);
+        RestClient.RequestBodySpec request = mock(RestClient.RequestBodySpec.class);
+        RestClient.ResponseSpec response = mock(RestClient.ResponseSpec.class);
+        when(ollama.post()).thenReturn(post);
+        when(post.uri(eq("/api/generate"))).thenReturn(request);
+        when(request.contentType(eq(MediaType.APPLICATION_JSON))).thenReturn(request);
+        when(request.body(org.mockito.ArgumentMatchers.<Object>any())).thenReturn(request);
+        when(request.retrieve()).thenReturn(response);
+        when(response.body(byte[].class))
+                .thenReturn(null)
+                .thenReturn(bytes("{\"response\":\"Live Ollama grammar explanation\"}"));
+
+        List<AiChatTurn> prompt = List.of(new AiChatTurn("user",
+                "i don't know. với câu này thì tại sao lại dùng don't mà lại không dùng not"));
+
+        String first = service.reply(prompt).reply();
+        assertThat(first).contains("don't").contains("trợ động từ");
+
+        String second = service.reply(prompt).reply();
+        assertThat(second).isEqualTo("Live Ollama grammar explanation");
+        verify(ollama, org.mockito.Mockito.times(2)).post();
+    }
+
     private GeminiChatService service(String key) {
         return new GeminiChatService(key, "test-model", "http://localhost:11434", "test-model");
     }
