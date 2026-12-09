@@ -408,7 +408,7 @@ export function Header() {
             className="relative flex size-10 cursor-pointer list-none items-center justify-center rounded-full border border-primary/20 bg-primary/10 text-sm font-bold text-primary transition hover:border-primary/40 hover:bg-primary/15 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary [&::-webkit-details-marker]:hidden"
           >
             {user?.fullName.split(/\s+/).slice(-1)[0]?.slice(0, 1).toUpperCase() ?? <UserRound className="size-5" aria-hidden="true" />}
-            {unreadAnnouncementCount > 0 && <span aria-label={`${unreadAnnouncementCount} thông báo chưa đọc`} className="absolute -right-1 -top-1 flex min-h-4 min-w-4 items-center justify-center rounded-full border-2 border-white bg-red-600 px-1 text-[9px] font-extrabold leading-none text-white shadow-sm">{unreadAnnouncementCount > 9 ? '9+' : unreadAnnouncementCount}</span>}
+            {unreadAnnouncementCount > 0 && <span aria-label={`${unreadAnnouncementCount} thông báo chưa đọc`} className="absolute -right-1.5 -top-1.5 flex min-h-4 min-w-4 items-center justify-center rounded-full border-2 border-white bg-red-600 px-1 text-[9px] font-extrabold leading-none text-white tabular-nums shadow-sm">{unreadAnnouncementCount > 99 ? '99+' : unreadAnnouncementCount}</span>}
           </summary>
           <div className="absolute right-0 top-[calc(100%+10px)] z-50 max-h-[min(78vh,42rem)] w-[min(21rem,calc(100vw-1.5rem))] overflow-y-auto rounded-2xl border border-outline-variant/50 bg-surface-container-lowest p-1.5 text-on-surface shadow-xl shadow-slate-900/10">
             <div className="border-b border-outline-variant/40 px-3 py-3.5">

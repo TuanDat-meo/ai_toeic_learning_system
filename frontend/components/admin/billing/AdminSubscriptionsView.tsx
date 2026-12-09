@@ -300,7 +300,17 @@ export function AdminSubscriptionsView() {
 
     setFieldErrors(errors);
     setFeatureErrors(nextFeatureErrors);
-    return Object.keys(errors).length === 0 && Object.keys(nextFeatureErrors).length === 0;
+    const firstMessage = Object.values(errors)[0] ?? Object.values(nextFeatureErrors)[0];
+    if (firstMessage) {
+      setErrorMsg(firstMessage);
+      window.requestAnimationFrame(() => {
+        const invalidEl = document.querySelector<HTMLElement>('[data-plan-modal="true"] [aria-invalid="true"]');
+        invalidEl?.scrollIntoView({ behavior: "smooth", block: "center" });
+        invalidEl?.focus({ preventScroll: true });
+      });
+      return false;
+    }
+    return true;
   }
 
   function clearFieldError(field: PlanField) {
@@ -725,7 +735,7 @@ export function AdminSubscriptionsView() {
 
       {editingPlan && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/40 p-4">
-          <div className="flex max-h-[90vh] w-full max-w-2xl flex-col overflow-hidden rounded-2xl bg-white shadow-2xl animate-in fade-in zoom-in duration-200">
+          <div data-plan-modal="true" className="flex max-h-[90vh] w-full max-w-2xl flex-col overflow-hidden rounded-2xl bg-white shadow-2xl animate-in fade-in zoom-in duration-200">
             <div className="flex items-center justify-between border-b border-slate-100 px-6 py-4 bg-slate-50/50">
               <h3 className="text-base font-bold text-slate-900">
                 {editingPlan.id ? "Chỉnh sửa gói học" : "Tạo gói học"}
@@ -802,11 +812,58 @@ export function AdminSubscriptionsView() {
                     ["PREMIUM", "Premium", "Gói cao cấp, quyền học có thể cấu hình."],
                     ["PROMOTION", "Ưu đãi", "Gói theo chương trình, có thời gian phát hành riêng."],
                   ] as const).map(([category, title, description]) => <label key={category} className={`flex cursor-pointer gap-2.5 rounded-xl border p-3 transition ${editingPlan.planCategory === category ? "border-blue-500 bg-blue-50/60 ring-1 ring-blue-500/20" : "border-slate-200 hover:border-slate-300"}`}>
-                    <input type="radio" name="planCategory" value={category} checked={editingPlan.planCategory === category} onChange={() => { setEditingPlan({ ...editingPlan, planCategory: category, offerStartsAt: category === "PROMOTION" ? editingPlan.offerStartsAt ?? null : null, offerEndsAt: category === "PROMOTION" ? editingPlan.offerEndsAt ?? null : null }); clearFieldError("offerStartsAt"); clearFieldError("offerEndsAt"); clearFieldError("planCategory"); }} className="mt-0.5 h-4 w-4 shrink-0 text-blue-600" />
+                    <input type="radio" name="planCategory" value={category} checked={editingPlan.planCategory === category} onChange={() => {
+                      const defaultStart = editingPlan.offerStartsAt ?? new Date().toISOString();
+                      const defaultEnd = editingPlan.offerEndsAt ?? new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString();
+                      setEditingPlan({
+                        ...editingPlan,
+                        planCategory: category,
+                        offerStartsAt: category === "PROMOTION" ? defaultStart : null,
+                        offerEndsAt: category === "PROMOTION" ? defaultEnd : null,
+                      });
+                      clearFieldError("offerStartsAt");
+                      clearFieldError("offerEndsAt");
+                      clearFieldError("planCategory");
+                      setErrorMsg("");
+                    }} className="mt-0.5 h-4 w-4 shrink-0 text-blue-600" />
                     <span><span className="block text-xs font-semibold text-slate-900">{title}</span><span className="mt-1 block text-[11px] leading-4 text-slate-500">{description}</span></span>
                   </label>)}
                 </div>
-                {editingPlan.planCategory === "PROMOTION" ? <p className="mt-2 text-[11px] leading-4 text-violet-700">Thời gian phát hành chỉ quyết định khi nào được mua; thời hạn sử dụng tính từ lúc mua thành công.</p> : null}
+                {editingPlan.planCategory === "PROMOTION" ? (
+                  <div className="mt-3 space-y-2 rounded-xl border border-violet-200 bg-violet-50/50 p-3">
+                    <p className="text-[11px] leading-4 text-violet-700">Thời gian phát hành chỉ quyết định khi nào được mua; thời hạn sử dụng tính từ lúc mua thành công.</p>
+                    <div className="grid gap-3 sm:grid-cols-2">
+                      <div>
+                        <label className="mb-1 block font-bold text-slate-800">Bắt đầu phát hành *</label>
+                        <input type="datetime-local" aria-invalid={Boolean(fieldErrors.offerStartsAt)} aria-describedby={fieldErrors.offerStartsAt ? "plan-offer-start-error" : undefined} value={formatDateTimeLocal(editingPlan.offerStartsAt)} onChange={(e) => { setEditingPlan({ ...editingPlan, offerStartsAt: dateTimeLocalToIso(e.target.value) }); clearFieldError("offerStartsAt"); setErrorMsg(""); }} className={`h-9 w-full rounded-xl border bg-white px-3 text-xs outline-none focus:border-blue-500 ${fieldErrors.offerStartsAt ? "border-red-400" : "border-slate-200"}`} />
+                        {fieldErrors.offerStartsAt ? <p id="plan-offer-start-error" role="alert" className="mt-1.5 text-[11px] text-red-600">{fieldErrors.offerStartsAt}</p> : null}
+                      </div>
+                      <div>
+                        <label className="mb-1 block font-bold text-slate-800">Kết thúc phát hành *</label>
+                        <input type="datetime-local" aria-invalid={Boolean(fieldErrors.offerEndsAt)} aria-describedby={fieldErrors.offerEndsAt ? "plan-offer-end-error" : undefined} value={formatDateTimeLocal(editingPlan.offerEndsAt)} onChange={(e) => { setEditingPlan({ ...editingPlan, offerEndsAt: dateTimeLocalToIso(e.target.value) }); clearFieldError("offerEndsAt"); setErrorMsg(""); }} className={`h-9 w-full rounded-xl border bg-white px-3 text-xs outline-none focus:border-blue-500 ${fieldErrors.offerEndsAt ? "border-red-400" : "border-slate-200"}`} />
+                        <div className="mt-2 flex flex-wrap gap-1.5" aria-label="Chọn nhanh thời gian phát hành">
+                          {[
+                            { label: "30 ngày", amount: 30, unit: "DAYS" as const },
+                            { label: "90 ngày", amount: 90, unit: "DAYS" as const },
+                            { label: "5 tháng", amount: 5, unit: "MONTHS" as const },
+                            { label: "1 năm", amount: 12, unit: "MONTHS" as const },
+                          ].map((preset) => (
+                            <button
+                              key={preset.label}
+                              type="button"
+                              onClick={() => { setOfferEndFromStart(preset.amount, preset.unit); setErrorMsg(""); }}
+                              className="rounded-lg border border-violet-200 bg-white px-2 py-1 text-[10px] font-semibold text-violet-700 hover:bg-violet-100"
+                            >
+                              +{preset.label}
+                            </button>
+                          ))}
+                        </div>
+                        <p className="mt-1 text-[10px] text-slate-500">Tính từ ngày bắt đầu; nếu chưa chọn, lấy thời điểm hiện tại.</p>
+                        {fieldErrors.offerEndsAt ? <p id="plan-offer-end-error" role="alert" className="mt-1.5 text-[11px] text-red-600">{fieldErrors.offerEndsAt}</p> : null}
+                      </div>
+                    </div>
+                  </div>
+                ) : null}
                 {activeCategoryWarning ? <p role="status" className="mt-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-[11px] leading-4 text-amber-800">{activeCategoryWarning}</p> : null}
                 {fieldErrors.planCategory ? <p role="alert" className="mt-2 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-[11px] leading-4 text-red-700">{fieldErrors.planCategory}</p> : null}
               </fieldset>
@@ -845,33 +902,6 @@ export function AdminSubscriptionsView() {
                   <p className="mt-2 text-xs text-slate-600">Giá sau giảm: <strong className="font-mono text-sm text-blue-700">{formatVnd(calculatePromotionalPrice(Number(editingPlan.originalPrice ?? 0), discountPercent))}</strong></p>
                 </div>
               </div>
-
-              {editingPlan.planCategory === "PROMOTION" ? <div className="grid gap-3 sm:grid-cols-2">
-                <div><label className="mb-1 block font-bold text-slate-800">Bắt đầu phát hành *</label><input type="datetime-local" aria-invalid={Boolean(fieldErrors.offerStartsAt)} aria-describedby={fieldErrors.offerStartsAt ? "plan-offer-start-error" : undefined} value={formatDateTimeLocal(editingPlan.offerStartsAt)} onChange={(e) => { setEditingPlan({ ...editingPlan, offerStartsAt: dateTimeLocalToIso(e.target.value) }); clearFieldError("offerStartsAt"); }} className={`h-9 w-full rounded-xl border px-3 text-xs outline-none focus:border-blue-500 ${fieldErrors.offerStartsAt ? "border-red-400" : "border-slate-200"}`} />{fieldErrors.offerStartsAt ? <p id="plan-offer-start-error" role="alert" className="mt-1.5 text-[11px] text-red-600">{fieldErrors.offerStartsAt}</p> : null}</div>
-                <div>
-                  <label className="mb-1 block font-bold text-slate-800">Kết thúc phát hành *</label>
-                  <input type="datetime-local" aria-invalid={Boolean(fieldErrors.offerEndsAt)} aria-describedby={fieldErrors.offerEndsAt ? "plan-offer-end-error" : undefined} value={formatDateTimeLocal(editingPlan.offerEndsAt)} onChange={(e) => { setEditingPlan({ ...editingPlan, offerEndsAt: dateTimeLocalToIso(e.target.value) }); clearFieldError("offerEndsAt"); }} className={`h-9 w-full rounded-xl border px-3 text-xs outline-none focus:border-blue-500 ${fieldErrors.offerEndsAt ? "border-red-400" : "border-slate-200"}`} />
-                  <div className="mt-2 flex flex-wrap gap-1.5" aria-label="Chọn nhanh thời gian phát hành">
-                    {[
-                      { label: "30 ngày", amount: 30, unit: "DAYS" as const },
-                      { label: "90 ngày", amount: 90, unit: "DAYS" as const },
-                      { label: "5 tháng", amount: 5, unit: "MONTHS" as const },
-                      { label: "1 năm", amount: 12, unit: "MONTHS" as const },
-                    ].map((preset) => (
-                      <button
-                        key={preset.label}
-                        type="button"
-                        onClick={() => setOfferEndFromStart(preset.amount, preset.unit)}
-                        className="rounded-lg border border-violet-200 bg-violet-50 px-2 py-1 text-[10px] font-semibold text-violet-700 hover:bg-violet-100"
-                      >
-                        +{preset.label}
-                      </button>
-                    ))}
-                  </div>
-                  <p className="mt-1 text-[10px] text-slate-500">Tính từ ngày bắt đầu; nếu chưa chọn, lấy thời điểm hiện tại.</p>
-                  {fieldErrors.offerEndsAt ? <p id="plan-offer-end-error" role="alert" className="mt-1.5 text-[11px] text-red-600">{fieldErrors.offerEndsAt}</p> : null}
-                </div>
-              </div> : null}
 
               <div>
                 <label className="block font-bold text-slate-800 mb-1">Thời hạn sử dụng (ngày){editingPlan.billingCycle === "LIFETIME" ? " — không hết hạn" : " *"}</label>
@@ -1119,13 +1149,20 @@ export function AdminSubscriptionsView() {
               </div>
 
             </div>
-            <div className="flex shrink-0 justify-end gap-2 border-t border-slate-100 px-6 py-4">
-              <button type="button" onClick={() => setEditingPlan(null)} className="rounded-xl px-4 py-2 font-semibold text-slate-600 hover:bg-slate-100">
-                Hủy
-              </button>
-              <button type="button" disabled={isSavingPlan} onClick={() => void runPlanSave()} className="rounded-xl bg-blue-600 px-4 py-2 font-semibold text-white hover:bg-blue-700 disabled:cursor-wait disabled:opacity-60">
-                {isSavingPlan ? "Đang lưu..." : editingPlan.id ? "Lưu thay đổi" : "Tạo gói học"}
-              </button>
+            <div className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-t border-slate-100 px-6 py-4">
+              {errorMsg ? (
+                <p role="alert" className="min-w-0 flex-1 text-xs font-semibold text-red-600">
+                  {errorMsg}
+                </p>
+              ) : <span />}
+              <div className="flex items-center gap-2">
+                <button type="button" onClick={() => setEditingPlan(null)} className="rounded-xl px-4 py-2 font-semibold text-slate-600 hover:bg-slate-100">
+                  Hủy
+                </button>
+                <button type="button" disabled={isSavingPlan} onClick={() => void runPlanSave()} className="rounded-xl bg-blue-600 px-4 py-2 font-semibold text-white hover:bg-blue-700 disabled:cursor-wait disabled:opacity-60">
+                  {isSavingPlan ? "Đang lưu..." : editingPlan.id ? "Lưu thay đổi" : "Tạo gói học"}
+                </button>
+              </div>
             </div>
           </div>
         </div>

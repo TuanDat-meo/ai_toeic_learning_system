@@ -65,13 +65,25 @@ public class StudentCheckoutController {
                         "Hệ thống đang chờ webhook xác nhận hoặc Admin đối soát.", java.time.Instant.now())
                 : sePaySync.syncPendingNow();
         StudentPaymentTransaction tx = transactions.findStudentTransaction(id, student.id());
+        if (!"SUCCESS".equals(tx.status())
+                && "BANK_TRANSFER".equals(tx.paymentMethod())
+                && ("PENDING".equals(tx.status()) || "EXPIRED".equals(tx.status()) || "REVIEW_REQUIRED".equals(tx.status()))) {
+            transactions.requestManualReview(id, student.id());
+            tx = transactions.findStudentTransaction(id, student.id());
+        }
+        boolean paymentConfirmed = "SUCCESS".equals(tx.status());
         StudentSubscription activeSub = subscriptions == null ? null : subscriptions.findCurrentSubscription(student.id());
+        String responseMessage = paymentConfirmed
+                ? "Đã xác nhận thanh toán thành công và kích hoạt gói học."
+                : syncResult.apiSyncConfigured()
+                        ? "Chưa thấy giao dịch khớp từ SePay cho đơn này. Đơn đã chuyển sang Cần kiểm tra thanh toán để Admin đối soát hoặc bạn đợi thêm giây lát nếu vừa chuyển khoản."
+                        : "Chưa nhận được tín hiệu ngân hàng tự động. Yêu cầu kiểm tra giao dịch đã được gửi tới Admin để đối soát sao kê (hoặc hệ thống sẽ tự kích hoạt ngay khi Webhook SePay báo về).";
         return new StudentOrderCheckResponse(
                 tx,
                 activeSub,
                 syncResult.apiSyncConfigured(),
-                syncResult.matched() > 0 || "SUCCESS".equals(tx.status()),
-                syncResult.message());
+                paymentConfirmed,
+                responseMessage);
     }
 
     public record CreateStudentOrderRequest(@NotNull UUID planId) { }

@@ -169,6 +169,7 @@ export function AdminTransactionsView() {
       const updated = await confirmTransaction(tx.id);
       setTransactions((current) => current.map((transaction) => transaction.id === tx.id ? updated : transaction));
       setActiveReceipt((current) => current?.id === tx.id ? updated : current);
+      window.dispatchEvent(new Event("notification-updated"));
       showFeedback(`Đã xác nhận thanh toán thành công và kích hoạt gói ${updated.planName} cho ${updated.userEmail}`);
     } catch (error) {
       setErrorMsg(error instanceof Error ? error.message : "Không thể lưu xác nhận thanh toán. Vui lòng thử lại.");
@@ -186,6 +187,7 @@ export function AdminTransactionsView() {
       const updated = await failTransaction(tx.id);
       setTransactions((current) => current.map((transaction) => transaction.id === tx.id ? updated : transaction));
       setActiveReceipt((current) => current?.id === tx.id ? updated : current);
+      window.dispatchEvent(new Event("notification-updated"));
       showFeedback("Đã đánh dấu thất bại cho giao dịch " + tx.transactionCode);
     } catch (error) {
       setErrorMsg(error instanceof Error ? error.message : "Không thể cập nhật trạng thái giao dịch.");
@@ -209,6 +211,7 @@ export function AdminTransactionsView() {
         lastSyncMessage: res.sync.message,
       } : null);
       if (res.sync.matched > 0) {
+        window.dispatchEvent(new Event("notification-updated"));
         showFeedback(res.sync.message);
       } else {
         setFeedbackMsg(res.sync.message);
@@ -362,7 +365,7 @@ export function AdminTransactionsView() {
               <strong>SePay VietQR:</strong>{" "}
               {sepayStatus.apiSyncConfigured
                 ? `Đã bật đồng bộ tự động qua API${hasOpenOrders ? " (đang tự kiểm tra mỗi 10s)" : ""}.`
-                : "Đang dùng chế độ Webhook (/api/webhooks/sepay). Trên localhost chưa cấu hình SEPAY_API_TOKEN — bạn có thể thêm SEPAY_API_TOKEN vào .env hoặc bấm Duyệt sau khi kiểm tra sao kê."}
+                : "Đang dùng chế độ Webhook (/api/webhooks/sepay). Server chưa cấu hình SEPAY_API_TOKEN để tự động quét sao kê — hãy thêm SEPAY_API_TOKEN vào .env (hoặc cấu hình Webhook trên SePay), hoặc kiểm tra tiền vào tài khoản rồi bấm Duyệt / Xác nhận."}
             </span>
             {sepayStatus.lastSyncAt && (
               <span className="font-mono text-[11px] opacity-80">

@@ -9,7 +9,7 @@ import {
   getReports,
   getUnreadNotificationCount,
 } from "@/lib/api/support";
-import { computeAdminAlertBreakdown } from "@/lib/notification-helpers";
+import { computeAdminAlertBreakdown, formatBadgeCount } from "@/lib/notification-helpers";
 import { 
   LayoutDashboard, 
   BookA,
@@ -78,6 +78,7 @@ export function AdminSidebar({ isOpen, onClose }: { isOpen: boolean; onClose: ()
   const [roleLoadFailed, setRoleLoadFailed] = useState(false);
   const [supportBadgeCount, setSupportBadgeCount] = useState<number>(0);
   const [userBadgeCount, setUserBadgeCount] = useState<number>(0);
+  const [billingBadgeCount, setBillingBadgeCount] = useState<number>(0);
 
   useEffect(() => {
     let active = true;
@@ -101,6 +102,7 @@ export function AdminSidebar({ isOpen, onClose }: { isOpen: boolean; onClose: ()
           const breakdown = computeAdminAlertBreakdown(notifs, pending, unreadCount);
           setSupportBadgeCount(breakdown.supportBadgeCount);
           setUserBadgeCount(breakdown.userBadgeCount);
+          setBillingBadgeCount(breakdown.billingBadgeCount);
         })
         .catch(() => {});
     };
@@ -182,7 +184,15 @@ export function AdminSidebar({ isOpen, onClose }: { isOpen: boolean; onClose: ()
                           aria-label={`${supportBadgeCount} phản hồi cần xử lý`}
                           className="ml-auto rounded-full bg-amber-500 px-1.5 py-0.5 text-[10px] font-bold text-white tabular-nums shadow-xs"
                         >
-                          {supportBadgeCount > 99 ? "99+" : supportBadgeCount}
+                          {formatBadgeCount(supportBadgeCount)}
+                        </span>
+                      )}
+                      {item.href === "/admin/billing/transactions" && billingBadgeCount > 0 && (
+                        <span
+                          aria-label={`${billingBadgeCount} giao dịch cần đối soát`}
+                          className="ml-auto rounded-full bg-orange-500 px-1.5 py-0.5 text-[10px] font-bold text-white tabular-nums shadow-xs"
+                        >
+                          {formatBadgeCount(billingBadgeCount)}
                         </span>
                       )}
                       {item.href === "/admin/users" && userBadgeCount > 0 && (
@@ -190,11 +200,12 @@ export function AdminSidebar({ isOpen, onClose }: { isOpen: boolean; onClose: ()
                           aria-label={`${userBadgeCount} người dùng mới chưa xem`}
                           className="ml-auto rounded-full bg-rose-600 px-1.5 py-0.5 text-[10px] font-bold text-white tabular-nums shadow-xs"
                         >
-                          {userBadgeCount > 99 ? "99+" : userBadgeCount}
+                          {formatBadgeCount(userBadgeCount)}
                         </span>
                       )}
                       {active &&
                         !(item.href === "/admin/support/reports" && supportBadgeCount > 0) &&
+                        !(item.href === "/admin/billing/transactions" && billingBadgeCount > 0) &&
                         !(item.href === "/admin/users" && userBadgeCount > 0) && (
                         <div className="ml-auto h-1.5 w-1.5 rounded-full bg-blue-600" />
                       )}

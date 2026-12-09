@@ -39,6 +39,7 @@ import {
 import {
   computeAdminAlertBreakdown,
   findUnreadSupportNotificationIds,
+  formatBadgeCount,
 } from "@/lib/notification-helpers";
 
 type AdminProfile = {
@@ -485,6 +486,7 @@ export function AdminHeader({ onMenuClick }: { onMenuClick: () => void }) {
               const unreadNonTicketNotifs =
                 breakdown.unreadSupportNotifsCount +
                 breakdown.unreadUserNotifsCount +
+                breakdown.unreadBillingNotifsCount +
                 breakdown.unreadOtherNotifsCount;
               const totalAlertCount = breakdown.totalAlertCount;
               // Danh sách thông báo hệ thống không hiển thị lại ticket đã xuất hiện ở danh sách chờ xử lý phía trên
@@ -501,8 +503,11 @@ export function AdminHeader({ onMenuClick }: { onMenuClick: () => void }) {
                   >
                     <Bell className="h-4.5 w-4.5 text-slate-600" />
                     {totalAlertCount > 0 && (
-                      <span className="absolute -top-1 -right-1 flex h-4.5 min-w-4.5 items-center justify-center rounded-full bg-rose-600 px-1 text-[10px] font-bold text-white shadow-xs">
-                        {totalAlertCount > 9 ? "9+" : totalAlertCount}
+                      <span
+                        aria-label={`${totalAlertCount} thông báo chưa đọc`}
+                        className="absolute -top-1.5 -right-1.5 flex h-5 min-w-5 items-center justify-center rounded-full bg-rose-600 px-1 text-[10px] font-bold leading-none text-white tabular-nums shadow-xs"
+                      >
+                        {formatBadgeCount(totalAlertCount)}
                       </span>
                     )}
                   </button>

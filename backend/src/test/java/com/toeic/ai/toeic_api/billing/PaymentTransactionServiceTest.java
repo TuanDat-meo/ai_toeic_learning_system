@@ -23,6 +23,8 @@ import org.mockito.ArgumentCaptor;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.web.server.ResponseStatusException;
 
+import com.toeic.ai.toeic_api.notification.NotificationService;
+
 class PaymentTransactionServiceTest {
     @Test
     void confirmingAPendingTransactionActivatesItsPaidPlan() {
@@ -257,6 +259,36 @@ class PaymentTransactionServiceTest {
 
         assertThat(result.status()).isEqualTo("FAILED");
         verify(subscriptions, never()).activatePaidSubscription(any());
+    }
+
+    @Test
+    void requestManualReviewRoutesToReviewRequiredAndNotifiesAdminsWithoutActivatingPlan() {
+        JdbcTemplate jdbc = mock(JdbcTemplate.class);
+        SubscriptionService subscriptions = mock(SubscriptionService.class);
+        NotificationService notifications = mock(NotificationService.class);
+        UUID transactionId = UUID.randomUUID();
+        UUID userId = UUID.randomUUID();
+        PaymentTransaction reviewTx = transaction(transactionId, "REVIEW_REQUIRED");
+
+        when(jdbc.update(anyString(), eq(transactionId), eq(userId))).thenReturn(1);
+        when(jdbc.query(
+                ArgumentMatchers.contains("WHERE t.id = ? AND t.user_id = ?"),
+                ArgumentMatchers.<RowMapper<PaymentTransaction>>any(),
+                eq(transactionId),
+                eq(userId)))
+                .thenReturn(List.of(reviewTx));
+
+        PaymentTransactionService service = new PaymentTransactionService(
+                jdbc, subscriptions, mock(VietQrPaymentService.class), notifications);
+
+        service.requestManualReview(transactionId, userId);
+
+        ArgumentCaptor<String> sql = ArgumentCaptor.forClass(String.class);
+        verify(jdbc).update(sql.capture(), eq(transactionId), eq(userId));
+        assertThat(sql.getValue()).contains("REVIEW_REQUIRED");
+        verify(subscriptions, never()).activatePaidSubscription(any());
+        verify(notifications).notifyAdminsPaymentReviewRequired(
+                reviewTx.orderCode(), reviewTx.userName(), reviewTx.userEmail(), reviewTx.planName(), reviewTx.amount());
     }
 
     private void assertBadRequest(PaymentTransactionService service, PaymentTransactionRequest request) {

@@ -5,6 +5,7 @@ import {
   computeAdminAlertBreakdown,
   findUnreadSupportNotificationIds,
   findUnreadUserNotificationIds,
+  formatBadgeCount,
 } from "../../lib/notification-helpers.ts";
 
 const makeNotif = (overrides: Partial<AppNotification>): AppNotification => ({
@@ -99,5 +100,26 @@ describe("notification-helpers", () => {
       findUnreadSupportNotificationIds(notifications, "tk-888"),
       ["n-rep-1"]
     );
+  });
+
+  it("caps notification badge counts consistently at 99+ above 99", () => {
+    assert.equal(formatBadgeCount(0), "0");
+    assert.equal(formatBadgeCount(9), "9");
+    assert.equal(formatBadgeCount(10), "10");
+    assert.equal(formatBadgeCount(99), "99");
+    assert.equal(formatBadgeCount(100), "99+");
+    assert.equal(formatBadgeCount(658), "99+");
+
+    const billingNotif = makeNotif({
+      id: "b-1",
+      type: "PAYMENT_REVIEW_REQUIRED",
+      title: "Yêu cầu đối soát chuyển khoản: #TOEIC-123",
+      linkUrl: "/admin/billing/transactions",
+      referenceId: "TOEIC-123",
+    });
+    const result = computeAdminAlertBreakdown([billingNotif], [], 125);
+    assert.equal(result.billingBadgeCount, 1);
+    assert.equal(result.totalAlertCount, 125);
+    assert.equal(formatBadgeCount(result.totalAlertCount), "99+");
   });
 });
