@@ -154,6 +154,110 @@ class GrammarOperationsServiceTest {
     }
 
     @Test
+    void computesAdminCoverageAndManagesPassagesRulesAndAiExplanations() throws Exception {
+        UUID actorId = UUID.randomUUID();
+        when(jdbc.queryForObject(org.mockito.ArgumentMatchers.contains("FROM grammar_topics WHERE deleted_at"), eq(Integer.class)))
+                .thenReturn(10);
+        when(jdbc.queryForObject(org.mockito.ArgumentMatchers.contains("NOT EXISTS (SELECT 1 FROM grammar_topics c"), eq(Integer.class)))
+                .thenReturn(6);
+        when(jdbc.queryForObject(org.mockito.ArgumentMatchers.contains("jsonb_array_length"), eq(Integer.class)))
+                .thenReturn(5);
+        when(jdbc.queryForObject(org.mockito.ArgumentMatchers.contains("NOT EXISTS (SELECT 1 FROM grammar_rule r"), eq(Integer.class)))
+                .thenReturn(2);
+
+        assertThat(service.adminCoverage())
+                .containsEntry("topics", 10)
+                .containsEntry("leafTopics", 6)
+                .containsEntry("topicsWithQuestions", 5)
+                .containsEntry("leafTopicsMissingRules", 2);
+
+        // createPassage, rules, linkPassage, createRule (happy + duplicate), linkRule
+        var passage = service.createPassage(actorId, new GrammarOperationsService.PassageRequest("PART6", "Memo body", "Bản dịch"));
+        assertThat(passage.id()).startsWith("GP-");
+
+        when(jdbc.query(org.mockito.ArgumentMatchers.contains("FROM grammar_rule"),
+                org.mockito.ArgumentMatchers.<org.springframework.jdbc.core.RowMapper<GrammarOperationsService.RuleView>>any(),
+                eq("t-1"), eq("t-1")))
+                .thenAnswer(inv -> {
+                    org.springframework.jdbc.core.RowMapper<GrammarOperationsService.RuleView> rm = inv.getArgument(1);
+                    java.sql.ResultSet rs = mock(java.sql.ResultSet.class);
+                    when(rs.getString("id")).thenReturn("GR-1");
+                    when(rs.getString("topic_id")).thenReturn("t-1");
+                    when(rs.getString("code")).thenReturn("R1");
+                    when(rs.getString("name")).thenReturn("Rule 1");
+                    when(rs.getString("description")).thenReturn("desc");
+                    when(rs.getString("learning_objective")).thenReturn("obj");
+                    return List.of(rm.mapRow(rs, 0));
+                });
+        assertThat(service.rules("t-1")).hasSize(1);
+
+        when(jdbc.queryForObject("SELECT count(*) FROM grammar_passage WHERE id = ?", Integer.class, "GP-1")).thenReturn(1);
+        assertThatThrownBy(() -> service.linkPassage("GP-1", null)).isInstanceOf(ResponseStatusException.class);
+        service.linkPassage("GP-1", java.util.Arrays.asList("q-1", " ", null));
+        verify(jdbc).update(org.mockito.ArgumentMatchers.contains("INSERT INTO grammar_question_passage"), eq("q-1"), eq("GP-1"));
+
+        var rule = service.createRule(actorId, new GrammarOperationsService.RuleRequest("t-1", "R1", "Rule", "d", "o"));
+        assertThat(rule.id()).startsWith("GR-");
+        when(jdbc.update(org.mockito.ArgumentMatchers.contains("INSERT INTO grammar_rule"), any(Object[].class)))
+                .thenThrow(new org.springframework.dao.DuplicateKeyException("dup"));
+        assertThatThrownBy(() -> service.createRule(actorId, new GrammarOperationsService.RuleRequest("t-1", "R1", "Rule", "d", "o")))
+                .isInstanceOf(ResponseStatusException.class).hasMessageContaining("409");
+
+        when(jdbc.queryForObject("SELECT count(*) FROM grammar_rule WHERE id = ?", Integer.class, "GR-1")).thenReturn(1);
+        service.linkRule("GR-1", java.util.Arrays.asList("q-1", ""));
+        verify(jdbc).update("INSERT INTO grammar_question_rule(question_id, rule_id) VALUES (?, ?)", "q-1", "GR-1");
+
+        // AI explanation cache, get, and feedback
+        assertThatThrownBy(() -> service.cacheAiExplanation(actorId, null)).isInstanceOf(ResponseStatusException.class);
+        when(jdbc.queryForObject(org.mockito.ArgumentMatchers.contains("SELECT id FROM grammar_ai_explanation"),
+                eq(Long.class), eq("q-1"), eq("A"), eq("v1"))).thenReturn(99L);
+        var cached = service.cacheAiExplanation(actorId, new GrammarOperationsService.AiExplanationRequest(
+                "q-1", "A", "", "", "Explanation text", 120, 0.01));
+        assertThat(cached.id()).isEqualTo(99L);
+        assertThat(cached.model()).isEqualTo("UNKNOWN");
+        assertThat(cached.promptVersion()).isEqualTo("v1");
+
+        when(jdbc.query(org.mockito.ArgumentMatchers.contains("FROM grammar_ai_explanation"),
+                org.mockito.ArgumentMatchers.<org.springframework.jdbc.core.RowMapper<GrammarOperationsService.AiExplanationView>>any(),
+                eq("q-missing"), eq("A"))).thenReturn(List.of());
+        assertThatThrownBy(() -> service.getAiExplanation("q-missing", "A"))
+                .isInstanceOf(ResponseStatusException.class).hasMessageContaining("404");
+
+        when(jdbc.query(org.mockito.ArgumentMatchers.contains("FROM grammar_ai_explanation"),
+                org.mockito.ArgumentMatchers.<org.springframework.jdbc.core.RowMapper<GrammarOperationsService.AiExplanationView>>any(),
+                eq("q-1"), eq("A")))
+                .thenAnswer(inv -> {
+                    org.springframework.jdbc.core.RowMapper<GrammarOperationsService.AiExplanationView> rm = inv.getArgument(1);
+                    java.sql.ResultSet rs = mock(java.sql.ResultSet.class);
+                    when(rs.getLong("id")).thenReturn(99L);
+                    when(rs.getString("question_id")).thenReturn("q-1");
+                    when(rs.getString("selected_option")).thenReturn("A");
+                    when(rs.getString("model")).thenReturn("gemini");
+                    when(rs.getString("prompt_version")).thenReturn("v1");
+                    when(rs.getString("content")).thenReturn("Explanation text");
+                    when(rs.getTimestamp("generated_at")).thenReturn(java.sql.Timestamp.from(java.time.Instant.now()));
+                    when(rs.getObject("token_count", Integer.class)).thenReturn(120);
+                    when(rs.getObject("cost_estimate", Double.class)).thenReturn(0.01);
+                    return List.of(rm.mapRow(rs, 0));
+                });
+        assertThat(service.getAiExplanation("q-1", "A").model()).isEqualTo("gemini");
+
+        when(jdbc.queryForObject("SELECT count(*) FROM grammar_ai_explanation WHERE id = ?", Integer.class, 99L))
+                .thenReturn(0, 1, 1);
+        assertThatThrownBy(() -> service.feedbackAiExplanation(99L, actorId, new GrammarOperationsService.AiFeedbackRequest(true, false)))
+                .isInstanceOf(ResponseStatusException.class).hasMessageContaining("404");
+        assertThatThrownBy(() -> service.feedbackAiExplanation(99L, actorId, null))
+                .isInstanceOf(ResponseStatusException.class).hasMessageContaining("400");
+        service.feedbackAiExplanation(99L, actorId, new GrammarOperationsService.AiFeedbackRequest(true, false));
+        verify(jdbc).update(org.mockito.ArgumentMatchers.contains("INSERT INTO grammar_ai_feedback"), eq(99L), eq(actorId), eq(true), eq(false));
+
+        // Revision & ImportBatch validation
+        assertThatThrownBy(() -> service.createRevision(actorId, null)).isInstanceOf(ResponseStatusException.class);
+        assertThatThrownBy(() -> service.createImportBatch(actorId, new GrammarOperationsService.ImportBatchRequest(" ", "file.csv")))
+                .isInstanceOf(ResponseStatusException.class);
+    }
+
+    @Test
     void validatesCachesAndCollectsFeedbackForAiExplanations() {
         UUID actorId = UUID.randomUUID();
         assertThatThrownBy(() -> service.cacheAiExplanation(actorId, null)).isInstanceOf(ResponseStatusException.class);

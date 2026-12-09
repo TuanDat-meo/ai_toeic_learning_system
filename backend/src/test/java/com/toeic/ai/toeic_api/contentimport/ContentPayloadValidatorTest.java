@@ -757,6 +757,144 @@ class ContentPayloadValidatorTest {
     }
 
     @Test
+    void normalizesVocabularySensesAndFlagsMalformedSenses() throws Exception {
+        ObjectMapper om = new ObjectMapper();
+        var notArray = validator.validate(ContentType.VOCABULARY, om.readTree("""
+                {"word":"budget","meaning":"ngân sách","senses":"bad"}
+                """));
+        assertThat(notArray.errors()).anyMatch(e -> e.contains("senses"));
+
+        var badElements = validator.validate(ContentType.VOCABULARY, om.readTree("""
+                {
+                  "word":"budget",
+                  "meaning":"ngân sách",
+                  "senses":["not-obj", {"partOfSpeech":"","meaning":""}, {"part_of_speech":"n","meaning_vi":"ngân sách","sub_category":"Finance","example_en":"Set a budget."}]
+                }
+                """));
+        assertThat(badElements.errors()).anyMatch(e -> e.contains("object"))
+                .anyMatch(e -> e.contains("partOfSpeech"))
+                .anyMatch(e -> e.contains("meaning"));
+        assertThat(badElements.normalizedData().path("senses")).hasSize(2);
+    }
+
+    @Test
+    void normalizesGrammarAliasesExamplesAndReportsInvalidStatusAndMissingFields() throws Exception {
+        ObjectMapper om = new ObjectMapper();
+        var aliasRes = validator.validate(ContentType.GRAMMAR, om.readTree("""
+                {
+                  "titleVi":"Thì hiện tại đơn",
+                  "english_title":"Present Simple",
+                  "formula":"S + V(s/es)",
+                  "description":"Diễn tả thói quen",
+                  "target_score":"600+",
+                  "signal_words":"always|usually",
+                  "toeic_parts":["Part 5"],
+                  "word_family_words":[{"vocabularyItemId":"w1"}],
+                  "examples":"She works daily.|He runs fast.",
+                  "gradedQuestions":[{"question":"He ___ here.","options":["A","B"],"correctIndex":0,"part":"5"}],
+                  "status":"DRAFT"
+                }
+                """));
+        assertThat(aliasRes.valid()).isTrue();
+        assertThat(aliasRes.normalizedData().path("title").asText()).isEqualTo("Thì hiện tại đơn");
+        assertThat(aliasRes.normalizedData().path("englishTitle").asText()).isEqualTo("Present Simple");
+        assertThat(aliasRes.normalizedData().path("rule").asText()).isEqualTo("S + V(s/es)");
+        assertThat(aliasRes.normalizedData().path("explanation").asText()).isEqualTo("Diễn tả thói quen");
+        assertThat(aliasRes.normalizedData().path("signalWords")).hasSize(2);
+        assertThat(aliasRes.normalizedData().path("examples")).hasSize(2);
+        assertThat(aliasRes.normalizedData().path("questions")).hasSize(1);
+
+        var secondAliases = validator.validate(ContentType.GRAMMAR, om.readTree("""
+                {
+                  "title":"Động từ",
+                  "titleEn":"Verbs",
+                  "coreTheory":"Core theory",
+                  "summary":"Summary text",
+                  "explanation":"Expl text",
+                  "targetScore":"700+",
+                  "level":"700+",
+                  "status":"INVALID_STATUS",
+                  "part":"Part 9",
+                  "examples":"[invalid json",
+                  "toeicParts":"[invalid",
+                  "signalWords":{"bad":true}
+                }
+                """));
+        assertThat(secondAliases.valid()).isFalse();
+        assertThat(secondAliases.errors())
+                .anyMatch(e -> e.contains("status"))
+                .anyMatch(e -> e.contains("Part 1 đến Part 7"))
+                .anyMatch(e -> e.contains("examples"))
+                .anyMatch(e -> e.contains("toeicParts"))
+                .anyMatch(e -> e.contains("signalWords"));
+
+        var missingGrammar = validator.validate(ContentType.GRAMMAR, om.readTree("{}"));
+        assertThat(missingGrammar.errors())
+                .anyMatch(e -> e.contains("title"))
+                .anyMatch(e -> e.contains("rule"))
+                .anyMatch(e -> e.contains("explanation"));
+    }
+
+    @Test
+    void validatesMockTestAndQuestionOptionBoundaries() throws Exception {
+        ObjectMapper om = new ObjectMapper();
+        var validMock = validator.validate(ContentType.MOCK_TEST, om.readTree("""
+                {
+                  "title":"ETS 2024 Test 1",
+                  "description":"Full test",
+                  "durationMinutes":"120",
+                  "questionCodes":["Q1","Q2"]
+                }
+                """));
+        assertThat(validMock.valid()).isTrue();
+
+        var invalidMock = validator.validate(ContentType.MOCK_TEST, om.readTree("""
+                {
+                  "title":"ETS Bad",
+                  "description":"Full test",
+                  "durationMinutes":"abc",
+                  "questionCodes":["Q1","q1"]
+                }
+                """));
+        assertThat(invalidMock.valid()).isFalse();
+        assertThat(invalidMock.errors())
+                .anyMatch(e -> e.contains("số nguyên"))
+                .anyMatch(e -> e.contains("bị lặp"));
+
+        var outOfRangeMock = validator.validate(ContentType.MOCK_TEST, om.readTree("""
+                {"title":"ETS 0","description":"Desc","durationMinutes":999,"questionCodes":[]}
+                """));
+        assertThat(outOfRangeMock.errors())
+                .anyMatch(e -> e.contains("1–600"))
+                .anyMatch(e -> e.contains("ít nhất một mã câu hỏi"));
+
+        var badQuestion = validator.validate(ContentType.QUESTION, om.readTree("""
+                {
+                  "code":"Q-1",
+                  "part":"PART_5",
+                  "stem":"Choose best answer",
+                  "correctAnswer":"D",
+                  "options":[{"id":"A","text":"One"},{"id":"A","text":""},"not-obj"]
+                }
+                """));
+        assertThat(badQuestion.valid()).isFalse();
+        assertThat(badQuestion.errors())
+                .anyMatch(e -> e.contains("object"))
+                .anyMatch(e -> e.contains("bị trùng"))
+                .anyMatch(e -> e.contains("Đáp án đúng"));
+
+        var missingOptions = validator.validate(ContentType.QUESTION, om.readTree("""
+                {"code":"Q-2","part":"PART_5","stem":"Choose","correctAnswer":"A"}
+                """));
+        assertThat(missingOptions.errors()).anyMatch(e -> e.contains("options"));
+
+        var invalidJsonOptions = validator.validate(ContentType.QUESTION, om.readTree("""
+                {"code":"Q-3","part":"PART_5","stem":"Choose","correctAnswer":"A","options":"[bad"}
+                """));
+        assertThat(invalidJsonOptions.errors()).anyMatch(e -> e.contains("mảng JSON hợp lệ"));
+    }
+
+    @Test
     void acceptsCanonicalQuestionWithArrayAndObjectOptions() throws Exception {
         var mapper = new ObjectMapper();
         var arrayPayload = new ObjectMapper().readTree("""

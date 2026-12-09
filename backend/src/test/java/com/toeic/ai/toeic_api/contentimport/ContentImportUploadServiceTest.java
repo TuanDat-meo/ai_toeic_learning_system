@@ -231,4 +231,71 @@ class ContentImportUploadServiceTest {
                 .hasMessageContaining("Định dạng không được hỗ trợ");
         verify(s3Client, never()).putObject(any(PutObjectRequest.class), any(RequestBody.class));
     }
+
+    @Test
+    void coversUploadValidationErrorsOcrFailuresS3ErrorsAndDocxTables() throws Exception {
+        // Null type, empty file, blank filename for both uploadMedia & extract
+        var empty = new MockMultipartFile("file", "a.mp3", "audio/mpeg", new byte[0]);
+        var blankName = new MockMultipartFile("file", " ", "audio/mpeg", new byte[] { 1 });
+        var validAudio = new MockMultipartFile("file", "a.mp3", "audio/mpeg", new byte[] { 1 });
+        assertThatThrownBy(() -> service.uploadMedia(null, validAudio)).isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> service.uploadMedia(ContentType.VOCABULARY, empty)).isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> service.uploadMedia(ContentType.VOCABULARY, blankName)).isInstanceOf(IllegalArgumentException.class);
+
+        var validTxt = new MockMultipartFile("file", "a.txt", "text/plain", "hello".getBytes());
+        assertThatThrownBy(() -> service.extract(null, validTxt)).isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> service.extract(ContentType.READING, empty)).isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> service.extract(ContentType.READING, blankName)).isInstanceOf(IllegalArgumentException.class);
+
+        // Blank bucket: uploadMedia -> 503, extract -> returns null storageKey
+        var noBucket = new ContentImportUploadService(s3Client, RestClient.builder(), "", "https://cdn.example.com", "");
+        assertThatThrownBy(() -> noBucket.uploadMedia(ContentType.VOCABULARY, validAudio))
+                .isInstanceOf(org.springframework.web.server.ResponseStatusException.class);
+        assertThat(noBucket.extract(ContentType.READING, validTxt).storageKey()).isNull();
+
+        // Blank OCR URL -> 503
+        var pdf = new MockMultipartFile("file", "scan.pdf", "application/pdf", new byte[] { 1, 2, 3 });
+        assertThatThrownBy(() -> noBucket.extract(ContentType.VOCABULARY, pdf))
+                .isInstanceOf(org.springframework.web.server.ResponseStatusException.class);
+
+        // OCR HTTP error & null text response
+        RestClient.Builder builder = RestClient.builder();
+        MockRestServiceServer server = MockRestServiceServer.bindTo(builder).build();
+        var ocrSvc = new ContentImportUploadService(s3Client, builder.build(), "", "", "http://ocr.test");
+        server.expect(requestTo("http://ocr.test/extract"))
+                .andRespond(org.springframework.test.web.client.response.MockRestResponseCreators.withBadRequest().body("bad pdf"));
+        assertThatThrownBy(() -> ocrSvc.extract(ContentType.VOCABULARY, pdf))
+                .isInstanceOf(org.springframework.web.server.ResponseStatusException.class);
+
+        server.reset();
+        server.expect(requestTo("http://ocr.test/extract"))
+                .andRespond(withSuccess("{}", MediaType.APPLICATION_JSON));
+        assertThatThrownBy(() -> ocrSvc.extract(ContentType.VOCABULARY, pdf))
+                .isInstanceOf(org.springframework.web.server.ResponseStatusException.class);
+
+        // DOCX with table + HTML extraction
+        byte[] docxWithTable;
+        try (var doc = new XWPFDocument(); var out = new java.io.ByteArrayOutputStream()) {
+            var table = doc.createTable(1, 2);
+            table.getRow(0).getCell(0).setText("budget");
+            table.getRow(0).getCell(1).setText("ngân sách");
+            doc.write(out);
+            docxWithTable = out.toByteArray();
+        }
+        var docxFile = new MockMultipartFile("file", "table.docx",
+                "application/vnd.openxmlformats-officedocument.wordprocessingml.document", docxWithTable);
+        assertThat(noBucket.extractTextOnly(ContentType.VOCABULARY, docxFile)).contains("budget\tngân sách");
+
+        var htmlFile = new MockMultipartFile("file", "page.html", "text/html", "<h1>TOEIC</h1><p>Guide</p>".getBytes());
+        assertThatThrownBy(() -> noBucket.extractTextOnly(ContentType.GRAMMAR, htmlFile))
+                .isInstanceOf(IllegalArgumentException.class);
+
+        // S3 SdkException -> 502
+        S3Client failingS3 = mock(S3Client.class);
+        org.mockito.Mockito.when(failingS3.putObject(any(PutObjectRequest.class), any(RequestBody.class)))
+                .thenThrow(software.amazon.awssdk.core.exception.SdkClientException.create("s3 down"));
+        var failingSvc = new ContentImportUploadService(failingS3, RestClient.builder(), "bucket", "https://cdn.test", "");
+        assertThatThrownBy(() -> failingSvc.uploadMedia(ContentType.VOCABULARY, validAudio))
+                .isInstanceOf(org.springframework.web.server.ResponseStatusException.class);
+    }
 }

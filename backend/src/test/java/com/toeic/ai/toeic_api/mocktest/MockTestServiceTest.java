@@ -31,7 +31,6 @@ import org.springframework.web.server.ResponseStatusException;
 
 @ExtendWith(MockitoExtension.class)
 class MockTestServiceTest {
-
     @Mock
     private JdbcTemplate jdbc;
 

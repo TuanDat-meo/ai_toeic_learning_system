@@ -706,6 +706,70 @@ class DocumentContentRecognizerTest {
         assertThat(qVocab.getFirst().get("word")).isEqualTo("temporarily");
         assertThat(qVocab.getFirst().get("ipa")).isEqualTo("/ˌtempəˈrerəli/");
     }
+
+    @Test
+    void recognizesPart5SingleQuestionPart7AndPlainPassageFallback() {
+        // Part 5 single question with inline options, translation, bullet vocab, no passage
+        String part5 = """
+                Question 101: The manager ___ the report yesterday.
+                A. submit
+                B. submitted
+                C. submitting
+                D. submission
+                Dịch: Người quản lý đã nộp báo cáo hôm qua.
+                Đáp án: B
+                Giải thích: Quá khứ đơn vì có yesterday.
+                - submit (v): nộp
+                """;
+        var p5 = recognizer.recognize(ContentType.READING, part5);
+        assertThat(p5).hasSize(1);
+        assertThat(p5.getFirst().get("part")).isEqualTo("PART_5");
+        assertThat(p5.getFirst().get("content")).asString().contains("Directions:");
+
+        // Plain passage with no questions and no explicit title
+        String plain = """
+                [100]
+                This is a long notice that has no questions at all and should still be recognized as reading content.
+                """;
+        var plainRes = recognizer.recognize(ContentType.READING, plain);
+        assertThat(plainRes).hasSize(1);
+        assertThat(plainRes.getFirst().get("content")).asString().contains("long notice");
+    }
+
+    @Test
+    void mapsGeminiHttpErrorStatusesAndInvalidResponsesDuringCustomRecognition() {
+        for (int status : List.of(400, 401, 404, 429, 500)) {
+            var builder = org.springframework.web.client.RestClient.builder();
+            var server = org.springframework.test.web.client.MockRestServiceServer.bindTo(builder).build();
+            var aiRecognizer = new DocumentContentRecognizer("test-key", "gemini-test", builder.build());
+            server.expect(org.springframework.test.web.client.match.MockRestRequestMatchers.anything())
+                    .andRespond(org.springframework.test.web.client.response.MockRestResponseCreators.withStatus(
+                            org.springframework.http.HttpStatusCode.valueOf(status)));
+
+            assertThatThrownBy(() -> aiRecognizer.recognize(ContentType.VOCABULARY, "some raw text", "Extract words", Map.of()))
+                    .isInstanceOf(org.springframework.web.server.ResponseStatusException.class);
+        }
+
+        // Invalid JSON from Gemini
+        var builder = org.springframework.web.client.RestClient.builder();
+        var server = org.springframework.test.web.client.MockRestServiceServer.bindTo(builder).build();
+        var aiRecognizer = new DocumentContentRecognizer("test-key", "gemini-test", builder.build());
+        server.expect(org.springframework.test.web.client.match.MockRestRequestMatchers.anything())
+                .andRespond(org.springframework.test.web.client.response.MockRestResponseCreators.withSuccess(
+                        "not-json", org.springframework.http.MediaType.APPLICATION_JSON));
+        assertThatThrownBy(() -> aiRecognizer.recognize(ContentType.VOCABULARY, "some raw text", "Extract words", Map.of()))
+                .isInstanceOf(org.springframework.web.server.ResponseStatusException.class);
+
+        // Empty candidate list from Gemini
+        server.reset();
+        server.expect(org.springframework.test.web.client.match.MockRestRequestMatchers.anything())
+                .andRespond(org.springframework.test.web.client.response.MockRestResponseCreators.withSuccess(
+                        "{\"candidates\":[{\"content\":{\"parts\":[{\"text\":\"[]\"}]}}]}",
+                        org.springframework.http.MediaType.APPLICATION_JSON));
+        assertThatThrownBy(() -> aiRecognizer.recognize(ContentType.VOCABULARY, "some raw text", "Extract words", Map.of()))
+                .isInstanceOf(org.springframework.web.server.ResponseStatusException.class);
+    }
+
     @Test
     void recognizesReadingQuestionSectionsAndMetadataAliases() {
         String text = """

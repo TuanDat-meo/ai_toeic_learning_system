@@ -86,4 +86,53 @@ class CommunityServiceTest {
         verify(jdbc).update(contains("INSERT INTO community_posts"), any(), eq(ownerId), eq("A title"),
                 eq("A longer body"), eq("QUESTION"), isNull());
     }
+
+    @Test
+    void mapsPostsCommentsAndRejectsInvalidQuestionSnapshotJson() throws Exception {
+        java.time.Instant now = java.time.Instant.parse("2026-05-01T10:00:00Z");
+        when(jdbc.query(contains("ORDER BY p.created_at DESC"), any(RowMapper.class)))
+                .thenAnswer(inv -> {
+                    RowMapper<CommunityPost> rm = inv.getArgument(1);
+                    java.sql.ResultSet rs = mock(java.sql.ResultSet.class);
+                    when(rs.getObject("id", UUID.class)).thenReturn(postId);
+                    when(rs.getObject("author_id", UUID.class)).thenReturn(ownerId);
+                    when(rs.getString("author_name")).thenReturn("Owner");
+                    when(rs.getString("title")).thenReturn("Title");
+                    when(rs.getString("content")).thenReturn("Body");
+                    when(rs.getString("post_type")).thenReturn("QUESTION");
+                    when(rs.getString("question_snapshot")).thenReturn("{\"part\":\"5\"}");
+                    when(rs.getLong("comment_count")).thenReturn(2L);
+                    when(rs.getTimestamp("created_at")).thenReturn(java.sql.Timestamp.from(now));
+                    when(rs.getTimestamp("updated_at")).thenReturn(java.sql.Timestamp.from(now));
+                    return List.of(rm.mapRow(rs, 0));
+                });
+        var posts = service.list();
+        org.assertj.core.api.Assertions.assertThat(posts).hasSize(1);
+        org.assertj.core.api.Assertions.assertThat(posts.getFirst().questionSnapshot()).containsEntry("part", "5");
+
+        when(jdbc.queryForObject(contains("count(*)"), eq(Integer.class), eq(postId))).thenReturn(1);
+        when(jdbc.query(contains("FROM community_comments c"), any(RowMapper.class), eq(postId)))
+                .thenAnswer(inv -> {
+                    RowMapper<CommunityComment> rm = inv.getArgument(1);
+                    java.sql.ResultSet rs = mock(java.sql.ResultSet.class);
+                    when(rs.getObject("id", UUID.class)).thenReturn(UUID.randomUUID());
+                    when(rs.getObject("post_id", UUID.class)).thenReturn(postId);
+                    when(rs.getObject("author_id", UUID.class)).thenReturn(ownerId);
+                    when(rs.getString("author_name")).thenReturn("Owner");
+                    when(rs.getString("content")).thenReturn("Nice");
+                    when(rs.getTimestamp("created_at")).thenReturn(java.sql.Timestamp.from(now));
+                    return List.of(rm.mapRow(rs, 0));
+                });
+        org.assertj.core.api.Assertions.assertThat(service.comments(postId)).hasSize(1);
+
+        // Invalid JSON snapshot throws IllegalStateException
+        when(jdbc.query(contains("WHERE p.id=?"), any(RowMapper.class), eq(postId)))
+                .thenAnswer(inv -> {
+                    RowMapper<CommunityPost> rm = inv.getArgument(1);
+                    java.sql.ResultSet rs = mock(java.sql.ResultSet.class);
+                    when(rs.getString("question_snapshot")).thenReturn("not-json");
+                    return List.of(rm.mapRow(rs, 0));
+                });
+        assertThatThrownBy(() -> service.find(postId)).isInstanceOf(IllegalStateException.class);
+    }
 }
