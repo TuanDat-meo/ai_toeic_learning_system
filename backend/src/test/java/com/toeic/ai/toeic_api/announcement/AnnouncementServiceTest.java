@@ -81,6 +81,17 @@ class AnnouncementServiceTest {
         service.markAllRead(userId);
 
         verify(jdbc).update(contains("INSERT INTO announcement_reads"), eq(userId), eq(userId), eq(userId));
+
+        // create & update happy paths
+        Announcement expected = new Announcement(announcementId, "Notice", "Sum", "Body", "SYSTEM", "ALL", "ACTIVE",
+                true, "/go", 0, false, null, null, "Admin");
+        when(jdbc.query(contains("WHERE a.id=?"), org.mockito.ArgumentMatchers.<RowMapper<Announcement>>any(), any(UUID.class)))
+                .thenReturn(List.of(expected));
+        when(jdbc.update(startsWith("UPDATE announcements"), any(), any(), any(), any(), any(), any(), any(), any(), eq(announcementId)))
+                .thenReturn(1);
+        AnnouncementRequest fullReq = new AnnouncementRequest(" Notice ", " Sum ", " Body ", "SYSTEM", "ALL", "ACTIVE", true, " /go ");
+        assertEquals(expected, service.create(fullReq, userId));
+        assertEquals(expected, service.update(announcementId, fullReq));
     }
 
     private Announcement mapRow(RowMapper<Announcement> mapper) throws Exception {

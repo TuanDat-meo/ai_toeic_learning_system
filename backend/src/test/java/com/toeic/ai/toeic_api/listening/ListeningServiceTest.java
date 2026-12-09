@@ -228,4 +228,44 @@ class ListeningServiceTest {
                 .isInstanceOf(ResponseStatusException.class);
         verifyNoInteractions(jdbc);
     }
+
+    @Test
+    void syncsPublishedImportsMergesExistingUnitQuestionsAndInfersDictationMetadata() throws Exception {
+        // syncPublishedImports handles blank, malformed, and valid payloads
+        when(jdbc.queryForList(org.mockito.ArgumentMatchers.contains("FROM imported_content"), eq(String.class)))
+                .thenReturn(List.of(" ", "not-json", "{\"recordType\":\"DICTATION\",\"part\":\"PART_1\",\"source\":\"ETS 2022\",\"title\":\"ETS Test 03\",\"transcript\":\"Hello\"}"));
+        when(jdbc.queryForList(org.mockito.ArgumentMatchers.contains("FROM listening_dictation_cards"), eq(String.class), any(), any(), any()))
+                .thenReturn(List.of());
+        listeningService.syncPublishedImports();
+
+        // Dictation year 2023 + blank title fallback
+        listeningService.syncFromImportItem(objectMapper.readTree("""
+                {"recordType":"DICTATION","part":"PART_2","source":"ETS 2023","transcript":"Where is the lobby?"}
+                """));
+
+        // Existing unit matched by id + single question merge
+        when(jdbc.queryForList("SELECT id FROM listening_part_units WHERE id = ?", String.class, "u-1"))
+                .thenReturn(List.of("u-1"));
+        ListeningService.ListeningUnit existingUnit = new ListeningService.ListeningUnit(
+                "u-1", "Part 2", "level", "Unit 1", "450+", 1, 0, 0, 0, "NOT_STARTED", "Theory", List.of(), List.of(),
+                List.of(java.util.Map.of("id", 1, "question", "Old Q", "fullTranscript", "Old T")), "PUBLISHED");
+        when(jdbc.query(org.mockito.ArgumentMatchers.contains("FROM listening_part_units WHERE id = ?"),
+                org.mockito.ArgumentMatchers.<RowMapper<ListeningService.ListeningUnit>>any(), eq("u-1")))
+                .thenReturn(List.of(existingUnit));
+
+        listeningService.syncFromImportItem(objectMapper.readTree("""
+                {
+                  "id": "u-1",
+                  "recordType": "UNIT",
+                  "part": "PART_2",
+                  "title": "Unit 1",
+                  "targetLevel": "450+",
+                  "vocabList": [{"word": "lobby", "meaning": "sảnh"}],
+                  "question": "New Q",
+                  "transcript": "New T"
+                }
+                """));
+
+        verify(jdbc).update(org.mockito.ArgumentMatchers.contains("UPDATE listening_part_units"), any(Object[].class));
+    }
 }
