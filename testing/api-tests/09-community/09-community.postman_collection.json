@@ -1,0 +1,640 @@
+{
+  "info": {
+    "_postman_id": "toeic-ai-09-community",
+    "name": "TOEIC AI - 09. Community Forum (Posts & Comments)",
+    "description": "Kiem tra CRUD Cong dong (bai viet, binh luan), phan quyen xoa bai giua 2 hoc vien va tu dong don dep sach du lieu test.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "event": [
+    {
+      "listen": "prerequest",
+      "script": {
+        "type": "text/javascript",
+        "exec": [
+          "const baseUrl = pm.environment.get('baseUrl') || 'http://localhost:8080';",
+          "const isAnon = pm.request.headers.has('X-Test-Anonymous');",
+          "if (isAnon) pm.request.headers.remove('X-Test-Anonymous');",
+          "const skipCsrf = pm.request.headers.has('X-Skip-Csrf');",
+          "if (skipCsrf) {",
+          "  pm.request.headers.remove('X-Skip-Csrf');",
+          "  pm.request.headers.remove('X-CSRF-TOKEN');",
+          "}",
+          "const method = (pm.request.method || 'GET').toUpperCase();",
+          "const urlStr = pm.request.url ? pm.request.url.toString() : '';",
+          "const isAuthBoundary = /\\/api\\/auth\\/(login|logout|logout-all|me)(\\?|$)/.test(urlStr);",
+          "function sendWithFreshCsrf(clearBoundAfter) {",
+          "  pm.sendRequest({ url: `${baseUrl}/api/auth/csrf`, method: 'GET' }, function (err, res) {",
+          "    if (!err && res && res.code === 200) {",
+          "      try {",
+          "        const data = res.json();",
+          "        if (data && data.token) {",
+          "          const hdr = data.headerName || 'X-CSRF-TOKEN';",
+          "          pm.environment.set('csrfToken', data.token);",
+          "          pm.environment.set('csrfHeaderName', hdr);",
+          "          pm.environment.set('csrfSessionBound', clearBoundAfter ? '0' : '1');",
+          "          pm.request.headers.upsert({ key: hdr, value: data.token });",
+          "        }",
+          "      } catch (e) {}",
+          "    }",
+          "  });",
+          "}",
+          "function injectCsrf(forceRefresh) {",
+          "  if (!skipCsrf && ['POST', 'PUT', 'PATCH', 'DELETE'].includes(method) && !urlStr.includes('/api/webhooks/sepay')) {",
+          "    const cached = pm.environment.get('csrfToken');",
+          "    const bound = pm.environment.get('csrfSessionBound') === '1';",
+          "    if (!forceRefresh && !isAuthBoundary && bound && cached) {",
+          "      const hdr = pm.environment.get('csrfHeaderName') || 'X-CSRF-TOKEN';",
+          "      pm.request.headers.upsert({ key: hdr, value: cached });",
+          "    } else {",
+          "      sendWithFreshCsrf(isAuthBoundary);",
+          "    }",
+          "  }",
+          "}",
+          "if (isAnon) {",
+          "  pm.environment.set('csrfSessionBound', '0');",
+          "  const jar = pm.cookies.jar();",
+          "  jar.clear(baseUrl, function () { injectCsrf(true); });",
+          "} else {",
+          "  injectCsrf(false);",
+          "}"
+        ]
+      }
+    }
+  ],
+  "item": [
+    {
+      "name": "[SETUP] 00. Clear Session (Logout) for Anonymous Tests",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Session cleared (200/204)', () => pm.expect([200, 204]).to.include(pm.response.code));"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [],
+        "url": {
+          "raw": "{{baseUrl}}/api/auth/logout",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "api",
+            "auth",
+            "logout"
+          ]
+        }
+      }
+    },
+    {
+      "name": "[POS] 01. List Community Posts -> 200",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Status 200', () => pm.response.to.have.status(200));",
+              "pm.test('Returns posts array', () => pm.expect(pm.response.json()).to.be.an('array'));"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": {
+          "raw": "{{baseUrl}}/api/community/posts",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "api",
+            "community",
+            "posts"
+          ]
+        }
+      }
+    },
+    {
+      "name": "[NEG] 02. Anonymous Create Community Post -> 401",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Unauthorized 401', () => pm.response.to.have.status(401));"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "X-Test-Anonymous",
+            "value": "1"
+          },
+          {
+            "key": "Content-Type",
+            "value": "application/json; charset=utf-8"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"title\": \"Anon post\",\n  \"content\": \"Noi dung an danh test\",\n  \"postType\": \"DISCUSSION\"\n}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        },
+        "url": {
+          "raw": "{{baseUrl}}/api/community/posts",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "api",
+            "community",
+            "posts"
+          ]
+        }
+      }
+    },
+    {
+      "name": "[SETUP] 03. Login Student 1 (Minh Anh)",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Student login returns 200 OK', () => pm.response.to.have.status(200));",
+              "const d = pm.response.json();",
+              "pm.test('User role is STUDENT', () => pm.expect(d.role).to.eql('STUDENT'));",
+              "pm.environment.set('studentUserId', d.id);"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json; charset=utf-8"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"email\": \"{{studentEmail}}\",\n  \"password\": \"{{studentPassword}}\"\n}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        },
+        "url": {
+          "raw": "{{baseUrl}}/api/auth/login",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "api",
+            "auth",
+            "login"
+          ]
+        }
+      }
+    },
+    {
+      "name": "[NEG] 04. Create Post Invalid Content (< 5 chars) -> 400",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Short content rejected 400', () => pm.response.to.have.status(400));"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json; charset=utf-8"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"title\": \"Short\",\n  \"content\": \"Hi\",\n  \"postType\": \"DISCUSSION\"\n}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        },
+        "url": {
+          "raw": "{{baseUrl}}/api/community/posts",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "api",
+            "community",
+            "posts"
+          ]
+        }
+      }
+    },
+    {
+      "name": "[POS] 05. Student 1 Creates Temp Community Post -> 201",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Created 201', () => pm.response.to.have.status(201));",
+              "const d = pm.response.json();",
+              "pm.test('Has valid post id', () => pm.expect(d.id).to.be.a('string').and.not.empty);",
+              "pm.environment.set('tempPostId', d.id);"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json; charset=utf-8"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"title\": \"[API-TEST] Chia se kinh nghiem hoc TOEIC\",\n  \"content\": \"Bai viet kiem thu tu dong Postman/Newman va se duoc xoa ngay sau khi test.\",\n  \"postType\": \"DISCUSSION\"\n}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        },
+        "url": {
+          "raw": "{{baseUrl}}/api/community/posts",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "api",
+            "community",
+            "posts"
+          ]
+        }
+      }
+    },
+    {
+      "name": "[POS] 06. Get Community Post Detail -> 200",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Status 200', () => pm.response.to.have.status(200));",
+              "pm.test('Title matches', () => pm.expect(pm.response.json().title).to.include('[API-TEST]'));"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": {
+          "raw": "{{baseUrl}}/api/community/posts/{{tempPostId}}",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "api",
+            "community",
+            "posts",
+            "{{tempPostId}}"
+          ]
+        }
+      }
+    },
+    {
+      "name": "[SETUP] 07. Login Student 2 (Hoang Nam) to Comment & Test RBAC",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Student 2 login 200', () => pm.response.to.have.status(200));"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json; charset=utf-8"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"email\": \"{{targetDemoStudentEmail}}\",\n  \"password\": \"{{studentPassword}}\"\n}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        },
+        "url": {
+          "raw": "{{baseUrl}}/api/auth/login",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "api",
+            "auth",
+            "login"
+          ]
+        }
+      }
+    },
+    {
+      "name": "[POS] 08. Student 2 Adds Comment on Post -> 201",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Comment created 201', () => pm.response.to.have.status(201));",
+              "pm.test('Has comment id', () => pm.expect(pm.response.json().id).to.be.a('string').and.not.empty);"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json; charset=utf-8"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"content\": \"[API-TEST] Binh luan kiem thu luong cong dong.\"\n}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        },
+        "url": {
+          "raw": "{{baseUrl}}/api/community/posts/{{tempPostId}}/comments",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "api",
+            "community",
+            "posts",
+            "{{tempPostId}}",
+            "comments"
+          ]
+        }
+      }
+    },
+    {
+      "name": "[NEG] 09. Add Blank Comment -> 400",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Blank comment rejected 400', () => pm.response.to.have.status(400));"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json; charset=utf-8"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"content\": \"   \"\n}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        },
+        "url": {
+          "raw": "{{baseUrl}}/api/community/posts/{{tempPostId}}/comments",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "api",
+            "community",
+            "posts",
+            "{{tempPostId}}",
+            "comments"
+          ]
+        }
+      }
+    },
+    {
+      "name": "[POS] 10. List Post Comments -> 200",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Status 200', () => pm.response.to.have.status(200));",
+              "pm.test('Has >= 1 comment', () => pm.expect(pm.response.json().length).to.be.at.least(1));"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": {
+          "raw": "{{baseUrl}}/api/community/posts/{{tempPostId}}/comments",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "api",
+            "community",
+            "posts",
+            "{{tempPostId}}",
+            "comments"
+          ]
+        }
+      }
+    },
+    {
+      "name": "[NEG] 11. Non-Author Student 2 Tries Deleting Post -> 403",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Forbidden 403 for non-author', () => pm.response.to.have.status(403));"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "DELETE",
+        "header": [],
+        "url": {
+          "raw": "{{baseUrl}}/api/community/posts/{{tempPostId}}",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "api",
+            "community",
+            "posts",
+            "{{tempPostId}}"
+          ]
+        }
+      }
+    },
+    {
+      "name": "[SETUP] 12. Switch Back to Author (Minh Anh)",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Student login returns 200 OK', () => pm.response.to.have.status(200));",
+              "const d = pm.response.json();",
+              "pm.test('User role is STUDENT', () => pm.expect(d.role).to.eql('STUDENT'));",
+              "pm.environment.set('studentUserId', d.id);"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json; charset=utf-8"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"email\": \"{{studentEmail}}\",\n  \"password\": \"{{studentPassword}}\"\n}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        },
+        "url": {
+          "raw": "{{baseUrl}}/api/auth/login",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "api",
+            "auth",
+            "login"
+          ]
+        }
+      }
+    },
+    {
+      "name": "[CLEANUP] 13. Author Deletes Temp Community Post -> 204",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Deleted 204', () => pm.response.to.have.status(204));"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "DELETE",
+        "header": [],
+        "url": {
+          "raw": "{{baseUrl}}/api/community/posts/{{tempPostId}}",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "api",
+            "community",
+            "posts",
+            "{{tempPostId}}"
+          ]
+        }
+      }
+    },
+    {
+      "name": "[NEG] 14. Get Deleted Community Post -> 404",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Deleted post returns 404', () => pm.response.to.have.status(404));"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": {
+          "raw": "{{baseUrl}}/api/community/posts/{{tempPostId}}",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "api",
+            "community",
+            "posts",
+            "{{tempPostId}}"
+          ]
+        }
+      }
+    }
+  ]
+}

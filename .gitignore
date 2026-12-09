@@ -42,3 +42,10 @@ yarn-error.log*
 export_*.rar
 *.rar
 *.zip
+
+# Test automation artifacts
+testing/e2e-selenium/reports/
+testing/e2e-selenium/**/__pycache__/
+.pytest_cache/
+**/.pytest_cache/
+testing/api-tests/reports/
