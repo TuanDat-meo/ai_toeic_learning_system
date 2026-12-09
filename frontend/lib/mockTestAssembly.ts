@@ -1,5 +1,5 @@
 import type { DictationCardData } from "../app/admin/content/listening/types.ts";
-import type { ExerciseCardData, SampleQuestion } from "../app/admin/content/reading/types.ts";
+import type { ExerciseCardData, SampleQuestion, VocabItem } from "../app/admin/content/reading/types.ts";
 import type { QuestionItem } from "../app/admin/content/questions/types.ts";
 import type { MockTestImportQuestionInput } from "./api/mockTests.ts";
 import {
@@ -9,6 +9,10 @@ import {
   resolveCanonicalPart,
   type MockImportPartKey,
 } from "./mockTestImportParser.ts";
+import {
+  classifyReadingQuestionPart,
+  formatSubPassagesText,
+} from "./readingImportShared.ts";
 
 export type MockTestDifficultyLabel = "Dễ" | "Trung bình" | "Khó";
 
@@ -83,7 +87,64 @@ export function formatMissingPartsError(missingParts: MockImportPartKey[]): stri
 }
 
 export function formatDeletePartBlockedError(part: MockImportPartKey): string {
-  return `❌ Không thể xóa riêng ${displayPartLabel(part)}! Bộ đề thi bên Admin bắt buộc phải đủ 7 Part (Part 1 – Part 7). Bạn chỉ có thể thay đổi khi cập nhật lại bộ đề mới đầy đủ 7 Part.`;
+  return `❌ Không thể xóa riêng ${displayPartLabel(part)}! Bộ đề thi bên Admin bắt buộc phải đủ 7 Part (100 câu Nghe + 100 câu Đọc Part 5, 6, 7). Bạn chỉ có thể thay đổi khi cập nhật lại bộ đề mới đầy đủ 7 Part.`;
+}
+
+export interface DeleteMockQuestionCheckResult {
+  allowed: boolean;
+  part: MockImportPartKey;
+  currentCount: number;
+  targetCount: number;
+  reason?: string;
+}
+
+export function formatDeleteQuestionNeedsReplacementError(
+  part: MockImportPartKey,
+  currentCount: number,
+  targetCount: number,
+  questionNum?: number
+): string {
+  const qLabel = questionNum ? `Câu ${questionNum} (` : "";
+  const pLabel = displayPartLabel(part);
+  return `⚠️ Không thể xóa ${qLabel}${pLabel}${questionNum ? ")" : ""}! Hệ thống yêu cầu phải có 1 câu hỏi khác khớp với ${pLabel} để thay thế vào thì mới xóa câu muốn xóa đi được (hiện ${pLabel} đang có ${currentCount}/${targetCount} câu theo chuẩn bộ đề 100 Nghe + 100 Đọc Part 5–7).`;
+}
+
+/**
+ * Kiểm tra quyền xóa 1 câu hỏi trong khung đề thi thử Admin:
+ * Chỉ cho xóa trực tiếp khi Part đó đang có dư câu (> PART_TARGET_COUNTS[part]);
+ * nếu đang bằng hoặc ít hơn chuẩn thì BẮT BUỘC phải có 1 câu khớp đúng Part thay thế vào mới cho xóa.
+ */
+export function checkDeleteMockQuestionAllowed(
+  questions: MockTestImportQuestionInput[],
+  targetQuestion: MockTestImportQuestionInput
+): DeleteMockQuestionCheckResult {
+  const part = resolveCanonicalPart(targetQuestion.part, targetQuestion.questionNum);
+  const targetCount = PART_TARGET_COUNTS[part];
+  const currentCount = questions.filter(
+    (q, idx) => resolveCanonicalPart(q.part, q.questionNum ?? idx + 1) === part
+  ).length;
+
+  if (currentCount <= targetCount) {
+    return {
+      allowed: false,
+      part,
+      currentCount,
+      targetCount,
+      reason: formatDeleteQuestionNeedsReplacementError(
+        part,
+        currentCount,
+        targetCount,
+        targetQuestion.questionNum
+      ),
+    };
+  }
+
+  return {
+    allowed: true,
+    part,
+    currentCount,
+    targetCount,
+  };
 }
 
 export function difficultyLabelToPreferredBands(difficulty?: string): string[] {
@@ -99,26 +160,44 @@ export function difficultyLabelToPreferredBands(difficulty?: string): string[] {
   }
 }
 
-function normalizeQuestionFingerprint(text?: string | null, audioUrl?: string | null): string {
+function normalizeQuestionFingerprint(
+  text?: string | null,
+  audioOrPassage?: string | null,
+  optionsKey?: string | null
+): string {
   const cleanText = String(text || "")
     .toLowerCase()
     .replace(/\s+/g, " ")
     .trim();
-  const cleanAudio = String(audioUrl || "").trim().toLowerCase();
-  return `${cleanText}||${cleanAudio}`;
+  const cleanExtra = String(audioOrPassage || "")
+    .replace(/\s+/g, " ")
+    .trim()
+    .toLowerCase()
+    .slice(0, 220);
+  const cleanOpts = String(optionsKey || "")
+    .replace(/\s+/g, " ")
+    .trim()
+    .toLowerCase();
+  if (!cleanText && !cleanExtra && !cleanOpts) return "||";
+  return `${cleanText}||${cleanExtra}||${cleanOpts}`;
 }
 
 function normalizeOptionsRecord(rawOptions: unknown): Record<string, string> {
   if (Array.isArray(rawOptions)) {
-    const out: Record<string, string> = {};
+    const out: Record<string, string> = { A: "", B: "", C: "", D: "" };
     ["A", "B", "C", "D"].forEach((letter, idx) => {
       const item = rawOptions[idx];
       if (typeof item === "string") out[letter] = item;
       else if (item && typeof item === "object") {
         const obj = item as Record<string, unknown>;
-        out[letter] = String(obj.text ?? obj.value ?? obj.label ?? "");
-      } else {
-        out[letter] = "";
+        const explicitKey = String(obj.id ?? obj.key ?? obj.label ?? "")
+          .trim()
+          .toUpperCase();
+        const targetKey =
+          explicitKey === "A" || explicitKey === "B" || explicitKey === "C" || explicitKey === "D"
+            ? explicitKey
+            : letter;
+        out[targetKey] = String(obj.text ?? obj.value ?? obj.label ?? "");
       }
     });
     return out;
@@ -140,7 +219,8 @@ export function convertSampleQuestionToMockInput(
   questionNum: number,
   canonicalPart: MockImportPartKey,
   fallbackPassage?: string,
-  fallbackPassageVi?: string
+  fallbackPassageVi?: string,
+  cardVocabList?: VocabItem[]
 ): MockTestImportQuestionInput {
   const letters = ["A", "B", "C", "D"];
   const options: Record<string, string> = {};
@@ -154,8 +234,43 @@ export function convertSampleQuestionToMockInput(
     });
   }
   const ans = letters[Math.max(0, Math.min(3, q.correctIndex ?? 0))] || "A";
-  const passage = q.passageText?.trim() || fallbackPassage?.trim() || null;
-  const bilingualPassage = q.passageTextVi?.trim() || fallbackPassageVi?.trim() || null;
+  const isPart5 = canonicalPart === "PART_5";
+  const rawPassage = isPart5
+    ? null
+    : q.passageText?.trim() || formatSubPassagesText(q.passages, false) || fallbackPassage?.trim() || null;
+  const passage =
+    rawPassage && q.passageTitle?.trim() && !rawPassage.startsWith(`[${q.passageTitle.trim()}]`)
+      ? `[${q.passageTitle.trim()}]\n${rawPassage}`
+      : rawPassage;
+  const bilingualPassage = isPart5
+    ? null
+    : q.passageTextVi?.trim() ||
+      formatSubPassagesText(q.passages, true) ||
+      fallbackPassageVi?.trim() ||
+      null;
+
+  let explanation = String(q.explanation || "").trim();
+  if (Array.isArray(q.steps) && q.steps.length > 0 && !explanation.includes("Bước 1")) {
+    const stepsText = q.steps
+      .map((s, idx) => `${s.title || `Bước ${idx + 1}`}: ${s.desc || ""}`.trim())
+      .filter(Boolean)
+      .join("\n");
+    if (stepsText) {
+      explanation = explanation ? `${explanation}\n\n${stepsText}` : stepsText;
+    }
+  }
+
+  let vocabList = (q.vocabList as unknown as Record<string, unknown>[]) || [];
+  if (vocabList.length === 0 && Array.isArray(cardVocabList) && cardVocabList.length > 0) {
+    const qTextPool = `${q.question || ""} ${(q.options || []).join(" ")} ${passage || ""}`.toLowerCase();
+    const matched = cardVocabList.filter(
+      (v) => v?.word?.trim() && qTextPool.includes(v.word.trim().toLowerCase())
+    );
+    if (matched.length > 0) {
+      vocabList = matched.slice(0, 3) as unknown as Record<string, unknown>[];
+    }
+  }
+
   return {
     questionNum,
     part: canonicalPart,
@@ -165,9 +280,9 @@ export function convertSampleQuestionToMockInput(
     options,
     optionTranslations: Object.keys(optionTranslations).length > 0 ? optionTranslations : null,
     correctAnswer: ans,
-    explanation: q.explanation || "",
+    explanation,
     translation: q.bilingual || null,
-    vocabList: (q.vocabList as unknown as Record<string, unknown>[]) || [],
+    vocabList,
   };
 }
 
@@ -302,27 +417,54 @@ export function assembleReadingFromCards(
     const startNum = PART_NUMBER_RANGES[key].start;
     const preferredId = options?.preferredCardIds?.[category];
 
-    let candidates = detailedCards.filter(
-      (c) => (c.category || "").trim().toLowerCase() === category
-    );
+    let candidates = detailedCards.filter((c) => {
+      const cat = (c.category || "").trim().toLowerCase();
+      if (cat === category) return true;
+      return (c.sampleQuestions || []).some(
+        (sq) => classifyReadingQuestionPart(sq, "AUTO_ALL", c.sampleQuestions.length) === key
+      );
+    });
     if (options?.randomize) {
       candidates = shuffleCopy(candidates);
     }
-    if (preferredId) {
-      candidates.sort((a, b) => (a.id === preferredId ? -1 : b.id === preferredId ? 1 : 0));
-    }
+    candidates.sort((a, b) => {
+      if (preferredId) {
+        if (a.id === preferredId) return -1;
+        if (b.id === preferredId) return 1;
+      }
+      const pubA = a.status === "published" ? 1 : 0;
+      const pubB = b.status === "published" ? 1 : 0;
+      return pubB - pubA;
+    });
 
     const seen = new Set<string>();
     const collected: MockTestImportQuestionInput[] = [];
 
     for (const card of candidates) {
       if (collected.length >= target) break;
-      const sampleQs = card.sampleQuestions || [];
+      const cardCat = (card.category || "").trim().toLowerCase();
+      const rawSampleQs = card.sampleQuestions || [];
+      const matchingQs =
+        cardCat === category
+          ? rawSampleQs
+          : rawSampleQs.filter(
+              (sq) => classifyReadingQuestionPart(sq, "AUTO_ALL", rawSampleQs.length) === key
+            );
+      const cardPassage =
+        card.passageText?.trim() || formatSubPassagesText(card.passages, false) || undefined;
+      const cardPassageVi =
+        card.passageTextVi?.trim() || formatSubPassagesText(card.passages, true) || undefined;
+
       let tookFromCard = 0;
 
-      for (const sq of sampleQs) {
+      for (const sq of matchingQs) {
         if (collected.length >= target) break;
-        const fp = normalizeQuestionFingerprint(sq.question, sq.passageText || card.passageText);
+        const optSig = Array.isArray(sq.options) ? sq.options.join("|") : "";
+        const fp = normalizeQuestionFingerprint(
+          sq.question,
+          sq.passageText || cardPassage,
+          optSig
+        );
         if (fp !== "||" && seen.has(fp)) continue;
         if (fp !== "||") seen.add(fp);
 
@@ -332,8 +474,9 @@ export function assembleReadingFromCards(
             sq,
             qNum,
             key,
-            card.passageText,
-            card.passageTextVi
+            cardPassage,
+            cardPassageVi,
+            card.vocabList
           )
         );
         tookFromCard += 1;
@@ -395,23 +538,29 @@ export function assembleReadingFromQuestionBank(
     );
 
     const priorityScore = (q: QuestionItem) => {
+      const approvedScore = (q.approvalStatus || "").toUpperCase() === "APPROVED" ? 4 : 0;
       const bandScore = preferredBands.has(q.difficulty) ? 2 : 0;
       const pubScore = q.status === "PUBLISHED" ? 1 : 0;
-      return bandScore + pubScore;
+      return approvedScore + bandScore + pubScore;
     };
 
     let ordered: QuestionItem[];
     if (key === "PART_6" || key === "PART_7") {
-      // Giữ các câu hỏi chung 1 đoạn văn đi liền với nhau để không bị tách rời cụm bài đọc
+      // Giữ các câu hỏi chung stimulusId hoặc chung đoạn văn đi liền với nhau đúng thứ tự groupOrder
       const groupsMap = new Map<string, QuestionItem[]>();
       eligible.forEach((q, idx) => {
-        const groupKey = q.passage?.trim()
+        const groupKey = q.stimulusId
+          ? `stim:${q.stimulusId}`
+          : q.passage?.trim()
           ? `passage:${q.passage.trim().slice(0, 180)}`
           : `single:${q.id || idx}`;
         const list = groupsMap.get(groupKey) || [];
         list.push(q);
         groupsMap.set(groupKey, list);
       });
+      groupsMap.forEach((list) =>
+        list.sort((a, b) => (a.groupOrder ?? 9999) - (b.groupOrder ?? 9999))
+      );
       let groups = Array.from(groupsMap.values());
       if (options?.randomize) {
         groups = shuffleCopy(groups);

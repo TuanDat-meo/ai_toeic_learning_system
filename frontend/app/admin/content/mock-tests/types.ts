@@ -18,6 +18,7 @@ export interface MockTest {
   description?: string;
   year?: number;
   source?: string;            // "ETS_2024", "CUSTOM"
+  creationSource?: "MANUAL" | "IMPORT" | "QUESTION_BANK" | string;
   durationMinutes?: number;
   totalQuestions?: number;
   status: ContentStatus | string;

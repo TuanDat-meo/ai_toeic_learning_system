@@ -13,11 +13,13 @@ import {
   X,
 } from "lucide-react";
 import {
+  checkStudentOrderStatus,
   createStudentPaymentOrder,
   describePlanEntitlements,
   getAvailableLearningFeatures,
   getAvailableLearningPlans,
   getStudentBillingOverview,
+  notifySubscriptionUpdated,
   refreshStudentPaymentQr,
   type LearningFeature,
   type StudentBillingOverview,
@@ -117,6 +119,8 @@ export function StudentBillingView() {
   const [paymentSuccessNotice, setPaymentSuccessNotice] = useState<string | null>(null);
   const [creatingOrder, setCreatingOrder] = useState(false);
   const [refreshingQr, setRefreshingQr] = useState(false);
+  const [checkingOrder, setCheckingOrder] = useState(false);
+  const [checkOrderNotice, setCheckOrderNotice] = useState("");
   const [remainingSeconds, setRemainingSeconds] = useState(0);
   const qrRefreshInProgress = useRef(false);
   const notifiedPaymentTransactionIds = useRef(new Set<string>());
@@ -124,8 +128,9 @@ export function StudentBillingView() {
   const notifyPaymentSuccess = useCallback((transaction: Pick<StudentPaymentTransaction, "id" | "amount" | "planName">) => {
     if (notifiedPaymentTransactionIds.current.has(transaction.id)) return;
     notifiedPaymentTransactionIds.current.add(transaction.id);
+    notifySubscriptionUpdated();
     setPaymentSuccessNotice(
-      `Thanh toán ${formatVnd(transaction.amount)} cho gói ${transaction.planName} thành công.`,
+      `Thanh toán ${formatVnd(transaction.amount)} cho gói ${transaction.planName} thành công. Quyền lợi đã được kích hoạt!`,
     );
     window.setTimeout(() => setPaymentSuccessNotice(null), 10000);
   }, []);
@@ -145,22 +150,19 @@ export function StudentBillingView() {
     else setPlansError(plansResult.reason instanceof Error ? plansResult.reason.message : "Không tải được danh sách gói học.");
     if (billingResult.status === "fulfilled") {
       setOverview(billingResult.value);
-      const now = Date.now();
-      const recentSuccessfulPayment = billingResult.value.transactions.find((transaction) => {
-        if (transaction.status !== "SUCCESS" || transaction.paymentMethod !== "BANK_TRANSFER" || !transaction.paidAt) {
-          return false;
+      // Pre-mark already-completed transactions so revisiting /billing never fires a stale success toast
+      for (const transaction of billingResult.value.transactions) {
+        if (transaction.status === "SUCCESS") {
+          notifiedPaymentTransactionIds.current.add(transaction.id);
         }
-        const paidAt = new Date(transaction.paidAt).getTime();
-        return Number.isFinite(paidAt) && paidAt <= now && now - paidAt <= 10 * 60 * 1000;
-      });
-      if (recentSuccessfulPayment) notifyPaymentSuccess(recentSuccessfulPayment);
+      }
     } else {
       setBillingError(billingResult.reason instanceof Error ? billingResult.reason.message : "Không tải được thông tin thanh toán.");
     }
     if (featuresResult.status === "fulfilled") setFeatureCatalog(featuresResult.value);
     else setFeaturesError(featuresResult.reason instanceof Error ? featuresResult.reason.message : "Không tải được danh mục quyền lợi.");
     setLoading(false);
-  }, [notifyPaymentSuccess]);
+  }, []);
 
   useEffect(() => {
     void Promise.resolve().then(loadData);
@@ -181,6 +183,7 @@ export function StudentBillingView() {
     if (!selectedPlan || creatingOrder) return;
     setCreatingOrder(true);
     setCheckoutError("");
+    setCheckOrderNotice("");
     try {
       const result = await createStudentPaymentOrder(selectedPlan.id);
       setCheckout(result);
@@ -191,6 +194,40 @@ export function StudentBillingView() {
       setCheckoutError(error instanceof Error ? error.message : "Không thể tạo đơn thanh toán. Vui lòng thử lại.");
     } finally {
       setCreatingOrder(false);
+    }
+  };
+
+  const handleManualCheckOrder = async (transactionId: string) => {
+    if (checkingOrder) return;
+    setCheckingOrder(true);
+    setCheckoutError("");
+    setCheckOrderNotice("");
+    try {
+      const result = await checkStudentOrderStatus(transactionId);
+      const latestOverview = await getStudentBillingOverview();
+      setOverview(latestOverview);
+      if (result.transaction.status === "SUCCESS") {
+        setCheckout((current) =>
+          current?.transactionId === result.transaction.id
+            ? { ...current, status: "SUCCESS" }
+            : current,
+        );
+        notifyPaymentSuccess(result.transaction);
+      } else {
+        setCheckout((current) =>
+          current?.transactionId === result.transaction.id
+            ? { ...current, status: result.transaction.status }
+            : current,
+        );
+        setCheckOrderNotice(
+          result.message ||
+            "Chưa nhận được tín hiệu ngân hàng tự động. Yêu cầu kiểm tra giao dịch đã được gửi tới Admin để đối soát sao kê.",
+        );
+      }
+    } catch (error) {
+      setCheckoutError(error instanceof Error ? error.message : "Không thể kiểm tra trạng thái thanh toán.");
+    } finally {
+      setCheckingOrder(false);
     }
   };
 
@@ -577,8 +614,16 @@ export function StudentBillingView() {
                 checkout={checkout}
                 remainingSeconds={remainingSeconds}
                 refreshing={refreshingQr}
+                checking={checkingOrder}
+                checkNotice={checkOrderNotice}
                 error={checkoutError}
                 onRefresh={() => void refreshQr(checkout.transactionId)}
+                onCheck={() => void handleManualCheckOrder(checkout.transactionId)}
+                onDone={() => {
+                  setIsCheckoutModalOpen(false);
+                  setActiveTab("PLANS");
+                  void loadData();
+                }}
               />
             ) : !resumingTransactionId ? (
               <div className="space-y-5">
@@ -687,12 +732,25 @@ function CurrentPlanSection({ currentSubscription, upcomingSubscriptions, loadin
           <div><p className="text-xs text-on-surface-variant">Tên gói</p><p className="mt-1 font-semibold text-on-surface">{currentSubscription.planName}</p></div>
           <div><p className="text-xs text-on-surface-variant">Bắt đầu</p><p className="mt-1 font-medium text-on-surface">{formatDate(currentSubscription.startDate)}</p></div>
           <div><p className="text-xs text-on-surface-variant">Hết hạn</p><p className="mt-1 font-medium text-on-surface">{formatDate(currentSubscription.endDate)}</p></div>
-          <p className="sm:col-span-3">
+          <div className="flex flex-wrap items-center gap-2 sm:col-span-3">
             <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-50 px-3 py-1.5 text-xs font-semibold text-emerald-700">
               <CheckCircle2 size={14} aria-hidden="true" /> Đang hoạt động
             </span>
-            {currentSubscription.autoRenew ? <span className="ml-2 text-xs text-on-surface-variant">Tự động gia hạn</span> : null}
-          </p>
+            {currentSubscription.aiAccessMode === "UNLIMITED" ? (
+              <span className="inline-flex items-center gap-1 rounded-full bg-violet-50 px-3 py-1.5 text-xs font-semibold text-violet-700">
+                <Sparkles size={13} aria-hidden="true" /> Trợ lý AI: Không giới hạn
+              </span>
+            ) : currentSubscription.aiAccessMode === "LIMITED" ? (
+              <span className="inline-flex items-center gap-1 rounded-full bg-blue-50 px-3 py-1.5 text-xs font-semibold text-blue-700">
+                <Sparkles size={13} aria-hidden="true" /> Trợ lý AI: {currentSubscription.maxAiQueriesPerDay} lượt / ngày
+              </span>
+            ) : (
+              <span className="inline-flex items-center gap-1 rounded-full bg-slate-100 px-3 py-1.5 text-xs font-semibold text-slate-600">
+                Trợ lý AI: Chưa mở khóa
+              </span>
+            )}
+            {currentSubscription.autoRenew ? <span className="text-xs text-on-surface-variant">Tự động gia hạn</span> : null}
+          </div>
         </div>
       ) : (
         <p className="mt-5 rounded-xl bg-surface-container-low p-4 text-sm text-on-surface-variant">
@@ -806,13 +864,18 @@ function LearningPlanCard({ plan, featureCatalog, isCurrent, onChoose }: {
   );
 }
 
-function CheckoutQr({ checkout, remainingSeconds, refreshing, error, onRefresh }: {
+function CheckoutQr({ checkout, remainingSeconds, refreshing, checking, checkNotice, error, onRefresh, onCheck, onDone }: {
   checkout: StudentCheckoutResponse;
   remainingSeconds: number;
   refreshing: boolean;
+  checking: boolean;
+  checkNotice: string;
   error: string;
   onRefresh: () => void;
+  onCheck: () => void;
+  onDone: () => void;
 }) {
+  const [showReviewQr, setShowReviewQr] = useState(false);
   const minutes = Math.floor(remainingSeconds / 60).toString().padStart(2, "0");
   const seconds = (remainingSeconds % 60).toString().padStart(2, "0");
   const expired = remainingSeconds <= 0;
@@ -822,7 +885,16 @@ function CheckoutQr({ checkout, remainingSeconds, refreshing, error, onRefresh }
       <div role="status" className="flex min-h-64 flex-col items-center justify-center text-center">
         <CheckCircle2 className="h-12 w-12 text-emerald-600" aria-hidden="true" />
         <h3 className="mt-3 text-lg font-bold text-on-surface">Thanh toán thành công</h3>
-        <p className="mt-1 text-sm text-on-surface-variant">Gói học đã được kích hoạt cho tài khoản của bạn.</p>
+        <p className="mt-1 max-w-sm text-sm text-on-surface-variant">
+          Gói <strong>{checkout.planName}</strong> đã được kích hoạt ngay cho tài khoản của bạn. Toàn bộ quyền lợi của gói đã sẵn sàng sử dụng!
+        </p>
+        <button
+          type="button"
+          onClick={onDone}
+          className="mt-5 inline-flex h-10 items-center justify-center rounded-lg bg-emerald-600 px-5 text-sm font-semibold text-white hover:bg-emerald-700"
+        >
+          Xem gói đã kích hoạt
+        </button>
       </div>
     );
   }
@@ -833,8 +905,18 @@ function CheckoutQr({ checkout, remainingSeconds, refreshing, error, onRefresh }
         <Clock3 className="h-12 w-12 text-slate-500" aria-hidden="true" />
         <h3 className="mt-3 text-lg font-bold text-on-surface">Đăng ký thất bại — hóa đơn đã hết hạn</h3>
         <p className="mt-1 max-w-sm text-sm leading-6 text-on-surface-variant">
-          Mã thanh toán đã đóng vì hệ thống chưa ghi nhận thanh toán trong 30 phút. Nếu bạn đã chuyển khoản, vui lòng liên hệ quản trị viên để đối soát trước khi tạo đơn mới.
+          Mã thanh toán đã đóng vì hệ thống chưa ghi nhận thanh toán trong 30 phút. Nếu bạn đã chuyển khoản, bấm Kiểm tra lại hoặc liên hệ quản trị viên để đối soát.
         </p>
+        {checkNotice ? <p className="mt-3 max-w-sm rounded-lg bg-amber-50 p-3 text-xs text-amber-800">{checkNotice}</p> : null}
+        <button
+          type="button"
+          onClick={onCheck}
+          disabled={checking}
+          className="mt-4 inline-flex h-10 items-center justify-center gap-2 rounded-lg border border-outline-variant/60 px-4 text-sm font-semibold text-on-surface hover:bg-surface-container disabled:opacity-60"
+        >
+          <RefreshCw size={15} className={checking ? "animate-spin" : ""} aria-hidden="true" />
+          {checking ? "Đang kiểm tra giao dịch…" : "Tôi đã chuyển khoản — Kiểm tra lại"}
+        </button>
       </div>
     );
   }
@@ -843,10 +925,52 @@ function CheckoutQr({ checkout, remainingSeconds, refreshing, error, onRefresh }
     return (
       <div role="status" className="flex min-h-64 flex-col items-center justify-center text-center">
         <Clock3 className="h-12 w-12 text-orange-600" aria-hidden="true" />
-        <h3 className="mt-3 text-lg font-bold text-on-surface">Giao dịch đang được kiểm tra</h3>
-        <p className="mt-1 max-w-sm text-sm leading-6 text-on-surface-variant">
-          Hệ thống đã nhận giao dịch nhưng chưa thể xác minh thời điểm thanh toán. Quản trị viên sẽ kiểm tra trước khi kích hoạt gói học.
+        <h3 className="mt-3 text-lg font-bold text-on-surface">Chờ đối soát chuyển khoản</h3>
+        <p className="mt-1 max-w-md text-sm leading-6 text-on-surface-variant">
+          Đơn hàng <span className="font-mono font-semibold text-on-surface">{checkout.orderCode}</span> đang được kiểm tra. Hệ thống sẽ tự kích hoạt gói khi nhà cung cấp xác nhận giao dịch hợp lệ.
         </p>
+        {checkNotice ? <p className="mt-3 max-w-md rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs leading-5 text-amber-900">{checkNotice}</p> : null}
+        {checkout.provider === "PAYOS" && checkout.checkoutUrl ? (
+          <a
+            href={checkout.checkoutUrl}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="mt-4 inline-flex h-10 items-center justify-center rounded-lg bg-blue-600 px-4 text-sm font-semibold text-white hover:bg-blue-700"
+          >
+            Mở lại trang thanh toán PayOS
+          </a>
+        ) : null}
+        {checkout.provider !== "PAYOS" ? <div className="mt-4 w-full max-w-md rounded-xl border border-outline-variant/50 bg-surface-container-low p-3 text-left text-xs space-y-1.5">
+          <div className="flex justify-between gap-2"><span className="text-on-surface-variant">Số tiền</span><span className="font-bold text-primary">{formatVnd(checkout.amount)}</span></div>
+          <div className="flex justify-between gap-2"><span className="text-on-surface-variant">Nội dung CK</span><span className="font-mono font-bold text-on-surface">{checkout.paymentContent}</span></div>
+        </div> : null}
+        {showReviewQr ? (
+          <div className="mx-auto mt-3 w-full max-w-56 rounded-xl border border-outline-variant/50 bg-white p-2">
+            <VietQrImage
+              key={checkout.qrImageUrl}
+              src={checkout.qrImageUrl}
+              alt={`Mã QR thanh toán ${formatVnd(checkout.amount)}`}
+            />
+          </div>
+        ) : null}
+        <div className="mt-4 flex flex-wrap items-center justify-center gap-2">
+          <button
+            type="button"
+            onClick={onCheck}
+            disabled={checking}
+            className="inline-flex h-10 items-center justify-center gap-2 rounded-lg bg-blue-600 px-4 text-sm font-semibold text-white hover:bg-blue-700 disabled:opacity-60"
+          >
+            <RefreshCw size={15} className={checking ? "animate-spin" : ""} aria-hidden="true" />
+            {checking ? "Đang kiểm tra…" : "Kiểm tra lại trạng thái"}
+          </button>
+          {checkout.provider !== "PAYOS" ? <button
+            type="button"
+            onClick={() => setShowReviewQr((prev) => !prev)}
+            className="inline-flex h-10 items-center justify-center rounded-lg border border-outline-variant/60 px-3 text-sm font-semibold text-on-surface-variant hover:bg-surface-container"
+          >
+            {showReviewQr ? "Ẩn mã QR" : "Xem lại mã QR"}
+          </button> : null}
+        </div>
       </div>
     );
   }
@@ -856,6 +980,37 @@ function CheckoutQr({ checkout, remainingSeconds, refreshing, error, onRefresh }
       <div role="status" className="flex min-h-64 flex-col items-center justify-center text-center">
         <h3 className="text-lg font-bold text-on-surface">{transactionStatus[checkout.status].label}</h3>
         <p className="mt-1 text-sm text-on-surface-variant">Vui lòng liên hệ quản trị viên nếu bạn cần hỗ trợ.</p>
+      </div>
+    );
+  }
+
+  if (checkout.provider === "PAYOS" && checkout.checkoutUrl) {
+    return (
+      <div className="flex min-h-64 flex-col items-center justify-center rounded-xl border border-outline-variant/50 p-5 text-center">
+        <CreditCard className="h-11 w-11 text-blue-600" aria-hidden="true" />
+        <h3 className="mt-3 text-lg font-bold text-on-surface">Thanh toán an toàn qua PayOS</h3>
+        <p className="mt-1 max-w-md text-sm leading-6 text-on-surface-variant">
+          Đơn hàng {checkout.orderCode} · {formatVnd(checkout.amount)}. Sau khi PayOS xác nhận, trạng thái thanh toán sẽ tự cập nhật tại đây.
+        </p>
+        <a
+          href={checkout.checkoutUrl}
+          target="_blank"
+          rel="noopener noreferrer"
+          className="mt-5 inline-flex h-11 items-center justify-center rounded-lg bg-blue-600 px-5 text-sm font-semibold text-white hover:bg-blue-700"
+        >
+          Mở trang thanh toán PayOS
+        </a>
+        {checkNotice ? <p role="status" className="mt-3 max-w-md rounded-lg bg-amber-50 p-3 text-xs text-amber-900">{checkNotice}</p> : null}
+        {error ? <p role="alert" className="mt-3 max-w-md rounded-lg bg-rose-50 p-3 text-xs text-rose-800">{error}</p> : null}
+        <button
+          type="button"
+          onClick={onCheck}
+          disabled={checking}
+          className="mt-3 inline-flex h-10 items-center justify-center gap-2 rounded-lg border border-outline-variant/60 px-4 text-sm font-semibold text-on-surface hover:bg-surface-container disabled:opacity-60"
+        >
+          <RefreshCw size={15} className={checking ? "animate-spin" : ""} aria-hidden="true" />
+          {checking ? "Đang kiểm tra…" : "Kiểm tra trạng thái"}
+        </button>
       </div>
     );
   }
@@ -893,15 +1048,27 @@ function CheckoutQr({ checkout, remainingSeconds, refreshing, error, onRefresh }
         Hóa đơn hết hạn sau 30 phút kể từ khi tạo. Hãy chuyển đúng số tiền và nội dung thanh toán hiển thị.
       </p>
       {error ? <p role="alert" className="mt-3 rounded-lg border border-rose-200 bg-rose-50 p-3 text-sm text-rose-800">{error}</p> : null}
-      <button
-        type="button"
-        onClick={onRefresh}
-        disabled={refreshing || expired}
-        className="mt-3 inline-flex h-10 w-full items-center justify-center gap-2 rounded-lg border border-outline-variant/60 text-sm font-semibold text-on-surface-variant hover:bg-surface-container disabled:opacity-60"
-      >
-        <RefreshCw size={15} className={refreshing ? "animate-spin" : ""} aria-hidden="true" />
-        {refreshing ? "Đang tải mã QR…" : expired ? "Hóa đơn đã hết hạn" : "Tải lại mã QR"}
-      </button>
+      {checkNotice ? <p role="status" className="mt-3 rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs leading-5 text-amber-900">{checkNotice}</p> : null}
+      <div className="mt-3 flex flex-col gap-2 sm:flex-row">
+        <button
+          type="button"
+          onClick={onCheck}
+          disabled={checking || expired}
+          className="inline-flex h-10 flex-1 items-center justify-center gap-2 rounded-lg bg-blue-600 px-3 text-sm font-semibold text-white hover:bg-blue-700 disabled:opacity-60"
+        >
+          <RefreshCw size={15} className={checking ? "animate-spin" : ""} aria-hidden="true" />
+          {checking ? "Đang kiểm tra…" : "Tôi đã chuyển khoản — Gửi đối soát"}
+        </button>
+        <button
+          type="button"
+          onClick={onRefresh}
+          disabled={refreshing || expired}
+          className="inline-flex h-10 items-center justify-center gap-2 rounded-lg border border-outline-variant/60 px-3 text-sm font-semibold text-on-surface-variant hover:bg-surface-container disabled:opacity-60"
+        >
+          <RefreshCw size={15} className={refreshing ? "animate-spin" : ""} aria-hidden="true" />
+          {refreshing ? "Đang tải…" : "Tải lại QR"}
+        </button>
+      </div>
     </div>
   );
 }

@@ -78,31 +78,39 @@ public class SubscriptionService {
 
     public StudentSubscription findCurrentSubscription(UUID userId) {
         return jdbc.query("""
-                SELECT id, plan_id, plan_name, start_at, end_at, auto_renew, payment_method
-                FROM user_subscriptions
-                WHERE user_id = ? AND status IN ('ACTIVE', 'SCHEDULED')
-                  AND start_at <= now() AND (end_at IS NULL OR end_at > now())
-                ORDER BY start_at DESC
+                SELECT s.id, s.plan_id, s.plan_name, s.start_at, s.end_at, s.auto_renew, s.payment_method,
+                       p.plan_category, s.ai_access_mode, s.max_ai_queries_per_day
+                FROM user_subscriptions s
+                LEFT JOIN subscription_plans p ON p.id = s.plan_id
+                WHERE s.user_id = ? AND s.status IN ('ACTIVE', 'SCHEDULED')
+                  AND s.start_at <= now() AND (s.end_at IS NULL OR s.end_at > now())
+                ORDER BY s.start_at DESC
                 LIMIT 1
                 """, (rs, row) -> new StudentSubscription(
                         rs.getObject("id", UUID.class), rs.getObject("plan_id", UUID.class), rs.getString("plan_name"),
                         rs.getTimestamp("start_at").toInstant(),
                         rs.getTimestamp("end_at") == null ? null : rs.getTimestamp("end_at").toInstant(),
-                        rs.getBoolean("auto_renew"), "ACTIVE", rs.getString("payment_method")), userId)
+                        rs.getBoolean("auto_renew"), "ACTIVE", rs.getString("payment_method"),
+                        rs.getString("plan_category"), rs.getString("ai_access_mode"),
+                        rs.getInt("max_ai_queries_per_day")), userId)
                 .stream().findFirst().orElse(null);
     }
 
     public List<StudentSubscription> listUpcomingSubscriptions(UUID userId) {
         return jdbc.query("""
-                SELECT id, plan_id, plan_name, start_at, end_at, auto_renew, payment_method
-                FROM user_subscriptions
-                WHERE user_id = ? AND status = 'SCHEDULED' AND start_at > now()
-                ORDER BY start_at, id
+                SELECT s.id, s.plan_id, s.plan_name, s.start_at, s.end_at, s.auto_renew, s.payment_method,
+                       p.plan_category, s.ai_access_mode, s.max_ai_queries_per_day
+                FROM user_subscriptions s
+                LEFT JOIN subscription_plans p ON p.id = s.plan_id
+                WHERE s.user_id = ? AND s.status = 'SCHEDULED' AND s.start_at > now()
+                ORDER BY s.start_at, s.id
                 """, (rs, row) -> new StudentSubscription(
                 rs.getObject("id", UUID.class), rs.getObject("plan_id", UUID.class), rs.getString("plan_name"),
                 rs.getTimestamp("start_at").toInstant(),
                 rs.getTimestamp("end_at") == null ? null : rs.getTimestamp("end_at").toInstant(),
-                rs.getBoolean("auto_renew"), "SCHEDULED", rs.getString("payment_method")), userId);
+                rs.getBoolean("auto_renew"), "SCHEDULED", rs.getString("payment_method"),
+                rs.getString("plan_category"), rs.getString("ai_access_mode"),
+                rs.getInt("max_ai_queries_per_day")), userId);
     }
 
     @Transactional
@@ -205,8 +213,9 @@ public class SubscriptionService {
                     ai_access_mode, entitlements_snapshot
                 )
                 SELECT ?, ?, p.id, p.code, p.name, p.features, p.max_ai_queries_per_day,
-                       ?, CASE WHEN p.billing_cycle = 'LIFETIME' THEN NULL
-                               ELSE ? + make_interval(days => p.duration_days) END,
+                       CAST(? AS timestamp),
+                       CASE WHEN p.billing_cycle = 'LIFETIME' THEN NULL
+                            ELSE CAST(? AS timestamp) + make_interval(days => p.duration_days) END,
                        false, ?, 'BANK_TRANSFER', p.capability_keys, p.ai_access_mode, p.entitlements
                 FROM subscription_plans p
                 WHERE p.id = ?

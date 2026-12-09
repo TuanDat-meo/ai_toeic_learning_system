@@ -18,6 +18,7 @@ export interface ReadingSubPassage {
 }
 
 export interface SampleQuestion {
+  id?: string;
   questionNum?: string;
   passageText?: string;
   passageTitle?: string;

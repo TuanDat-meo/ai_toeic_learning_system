@@ -7,6 +7,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 
+import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -221,11 +222,19 @@ public class GrammarOperationsService {
     }
 
     public Map<String, Object> getUserSettings(UUID userId) {
-        List<Map<String, Object>> rows = jdbc.queryForList("""
-                SELECT daily_target_minutes, reminder_enabled, reminder_time::text,
-                       timezone, sound_enabled, font_scale
+        List<Map<String, Object>> rows = jdbc.query("""
+                SELECT daily_target_minutes, reminder_enabled,
+                       COALESCE(to_char(reminder_time, 'HH24:MI'), '') AS reminder_time,
+                       COALESCE(timezone, 'Asia/Ho_Chi_Minh') AS timezone,
+                       sound_enabled, font_scale
                 FROM grammar_user_settings WHERE user_id = ?
-                """, userId);
+                """, (rs, rowNum) -> Map.<String, Object>of(
+                "dailyTargetMinutes", rs.getInt("daily_target_minutes"),
+                "reminderEnabled", rs.getBoolean("reminder_enabled"),
+                "reminderTime", rs.getString("reminder_time"),
+                "timezone", rs.getString("timezone"),
+                "soundEnabled", rs.getBoolean("sound_enabled"),
+                "fontScale", rs.getInt("font_scale")), userId);
         if (rows.isEmpty()) {
             return Map.of(
                     "dailyTargetMinutes", 20,
@@ -639,7 +648,8 @@ public class GrammarOperationsService {
                 """, (rs, row) -> {
                     Map<String, Object> content = Map.of();
                     try {
-                        content = objectMapper.readValue(rs.getString("content_json"), Map.class);
+                        content = objectMapper.readValue(rs.getString("content_json"),
+                                new TypeReference<Map<String, Object>>() {});
                     } catch (Exception ignored) {
                     }
                     return new RevisionView(
@@ -659,7 +669,8 @@ public class GrammarOperationsService {
                 """, (rs, row) -> {
                     Map<String, Object> content = Map.of();
                     try {
-                        content = objectMapper.readValue(rs.getString("content_json"), Map.class);
+                        content = objectMapper.readValue(rs.getString("content_json"),
+                                new TypeReference<Map<String, Object>>() {});
                     } catch (Exception ignored) {
                     }
                     return new RevisionView(

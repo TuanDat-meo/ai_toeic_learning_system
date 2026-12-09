@@ -28,15 +28,17 @@ class NotificationServiceTest {
 
     @Test
     void clampsListLimitAndSynchronizesResolvedSupportTickets() {
-        when(jdbc.query(anyString(), any(RowMapper.class), eq(userId), eq(1))).thenReturn(List.of());
-        when(jdbc.query(anyString(), any(RowMapper.class), eq(userId), eq(100))).thenReturn(List.of());
+        when(jdbc.query(anyString(), org.mockito.ArgumentMatchers.<RowMapper<Notification>>any(), eq(userId), eq(1)))
+                .thenReturn(List.of());
+        when(jdbc.query(anyString(), org.mockito.ArgumentMatchers.<RowMapper<Notification>>any(), eq(userId), eq(100)))
+                .thenReturn(List.of());
 
         assertThat(service.listForUser(userId, 0)).isEmpty();
         assertThat(service.listForUser(userId, 500)).isEmpty();
 
         verify(jdbc, times(2)).update(contains("SUPPORT_REPORT_NEW"), eq(userId));
-        verify(jdbc).query(anyString(), any(RowMapper.class), eq(userId), eq(1));
-        verify(jdbc).query(anyString(), any(RowMapper.class), eq(userId), eq(100));
+        verify(jdbc).query(anyString(), org.mockito.ArgumentMatchers.<RowMapper<Notification>>any(), eq(userId), eq(1));
+        verify(jdbc).query(anyString(), org.mockito.ArgumentMatchers.<RowMapper<Notification>>any(), eq(userId), eq(100));
     }
 
     @Test

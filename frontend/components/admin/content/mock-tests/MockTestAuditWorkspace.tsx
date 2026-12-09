@@ -30,6 +30,7 @@ import {
   extractYearAndTestFromText,
   normalizeMockMediaUrl,
 } from "@/lib/mockTestImportParser";
+import { isListeningTranscriptMismatchedWithOptions } from "@/lib/listeningParsingCore";
 
 export interface MockTestAuditWorkspaceProps {
   test: TestItem;
@@ -48,6 +49,9 @@ function getAuditWarnings(q: PracticeQuestion): string[] {
 
   if (isLc && !q.audioUrl) warnings.push("Thiếu file Audio");
   if (part === "Part 1" && !q.imageUrl) warnings.push("Part 1 thiếu hình ảnh");
+  if (isLc && isListeningTranscriptMismatchedWithOptions(q.transcript, q.options)) {
+    warnings.push("Lệch nội dung Transcript & A/B/C/D");
+  }
   if ((part === "Part 6" || part === "Part 7") && !q.passage) warnings.push("Thiếu đoạn văn đọc hiểu");
   if (!q.correctAnswer) warnings.push("Chưa có đáp án đúng");
   if (!q.explanation || !q.explanation.trim()) warnings.push("Thiếu giải thích chi tiết");

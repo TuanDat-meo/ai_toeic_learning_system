@@ -17,13 +17,19 @@ import {
   updateVocabularyWord,
   deleteVocabularyWord,
 } from "@/lib/api/vocabulary";
-import { VocabularyHeader } from "@/components/admin/content/vocabulary/VocabularyHeader";
-import { VocabularyTestGrid } from "@/components/admin/content/vocabulary/VocabularyTestGrid";
 import {
-  VocabularyAllWordsView,
+  VocabularyHeader,
+  type VocabularyAdminMainTab,
+} from "@/components/admin/content/vocabulary/VocabularyHeader";
+import { VocabularyAdminSetsTab } from "@/components/admin/content/vocabulary/VocabularyAdminSetsTab";
+import { VocabularyAdminWordsTab } from "@/components/admin/content/vocabulary/VocabularyAdminWordsTab";
+import VocabularyDuplicatesTab from "@/components/admin/content/vocabulary/VocabularyDuplicatesTab";
+import VocabularyTrashAndBackfillTab from "@/components/admin/content/vocabulary/VocabularyTrashAndBackfillTab";
+import {
   VocabularyAlgorithmConfigView,
   VocabularyAnalyticsView,
 } from "@/components/admin/content/vocabulary/VocabularyViews";
+import { listAdminVocabSetsV2, type AdminVocabSetDto } from "@/lib/api/vocabulary-admin";
 import { VocabularyModals } from "@/components/admin/content/vocabulary/VocabularyModals";
 import { VocabularyQuickImport } from "@/components/admin/content/vocabulary/VocabularyQuickImport";
 import { deduplicateVocabularySenses } from "@/lib/vocabulary-part-of-speech";
@@ -31,11 +37,12 @@ import { playVocabularyAudio } from "@/lib/vocabulary-pronunciation";
 import { notifyVocabularyContentChanged } from "@/lib/vocabulary-content-sync";
 
 export default function VocabularyLearningPage() {
-  const [activeMainTab, setActiveMainTab] = useState<"topics" | "all_words" | "quick_import" | "algorithm" | "analytics">("topics");
-  const [activeSubCategory, setActiveSubCategory] = useState<string>("all");
+  const [activeMainTab, setActiveMainTab] = useState<VocabularyAdminMainTab>("topics");
   const [tests, setTests] = useState<VocabularyTestSet[]>([]);
+  const [availableAdminSets, setAvailableAdminSets] = useState<AdminVocabSetDto[]>([]);
+  const [selectedWordsTabSetId, setSelectedWordsTabSetId] = useState<string | undefined>(undefined);
+  const [adminRefreshTrigger, setAdminRefreshTrigger] = useState<number>(0);
   const [loading, setLoading] = useState<boolean>(true);
-  const [loadingAllWords, setLoadingAllWords] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [processingSetAction, setProcessingSetAction] = useState(false);
   const [deletingWord, setDeletingWord] = useState(false);
@@ -46,6 +53,7 @@ export default function VocabularyLearningPage() {
   // Notify student views only after the backend confirms a change.
   const updateTestsState = (updater: (prev: VocabularyTestSet[]) => VocabularyTestSet[]) => {
     setTests(updater);
+    setAdminRefreshTrigger((prev) => prev + 1);
     notifyVocabularyContentChanged();
   };
 
@@ -71,12 +79,17 @@ export default function VocabularyLearningPage() {
     try {
       setLoading(true);
       setLoadError(null);
-      const data = await getAdminVocabularySetSummaries();
+      const [data, setsV2] = await Promise.all([
+        getAdminVocabularySetSummaries(),
+        listAdminVocabSetsV2({ size: 200 }).catch(() => ({ items: [] as AdminVocabSetDto[] })),
+      ]);
       setTests(data);
+      setAvailableAdminSets(setsV2.items);
       setAllSetsLoaded(false);
       fullSetsRequest.current = null;
     } catch (err) {
       setTests([]);
+      setAvailableAdminSets([]);
       setAllSetsLoaded(false);
       fullSetsRequest.current = null;
       setLoadError(err instanceof Error ? err.message : "Không thể tải dữ liệu từ vựng từ máy chủ.");
@@ -87,6 +100,12 @@ export default function VocabularyLearningPage() {
 
   useEffect(() => {
     loadSets();
+  }, [loadSets]);
+
+  const handleAdminDataChanged = useCallback(() => {
+    setAdminRefreshTrigger((prev) => prev + 1);
+    notifyVocabularyContentChanged();
+    void loadSets();
   }, [loadSets]);
 
   const loadFullSets = useCallback(async () => {
@@ -105,30 +124,9 @@ export default function VocabularyLearningPage() {
     }
   }, [allSetsLoaded, tests]);
 
-  const handleMainTabChange = (tab: typeof activeMainTab) => {
+  const handleMainTabChange = (tab: VocabularyAdminMainTab) => {
     setActiveMainTab(tab);
-    if (tab === "all_words" && !allSetsLoaded) {
-      setLoadingAllWords(true);
-      setLoadError(null);
-    }
   };
-
-  useEffect(() => {
-    if (activeMainTab !== "all_words" || allSetsLoaded) return;
-    let active = true;
-    loadFullSets()
-      .catch((error) => {
-        if (active) {
-          setLoadError(error instanceof Error ? error.message : "Không thể tải ngân hàng từ vựng.");
-        }
-      })
-      .finally(() => {
-        setLoadingAllWords(false);
-      });
-    return () => {
-      active = false;
-    };
-  }, [activeMainTab, allSetsLoaded, loadFullSets]);
 
   const openWordList = async (test: TestItem) => {
     setLoadingSetDetails(test.id);
@@ -660,54 +658,67 @@ export default function VocabularyLearningPage() {
 
       {/* Tab 1: Danh sách bộ từ vựng */}
       {activeMainTab === "topics" && (
-        <VocabularyTestGrid
-          tests={tests}
-          activeSubCategory={activeSubCategory}
-          setActiveSubCategory={setActiveSubCategory}
-          onOpenEditTest={(t, e) => {
-            if (e) e.stopPropagation();
-            setEditingTest(t);
+        <VocabularyAdminSetsTab
+          refreshTrigger={adminRefreshTrigger}
+          onOpenLegacyWordsModal={(setId) => {
+            const found = tests.find((t) => t.id === setId);
+            if (found) {
+              void openWordList(found);
+            }
           }}
-          onOpenDeleteTest={(t, e) => {
-            if (e) e.stopPropagation();
-            setDeleteTestConfirm(t);
+          onOpenLegacyDeleteSet={(adminSet) => {
+            const found = tests.find((t) => t.id === adminSet.id);
+            if (found) {
+              setDeleteTestConfirm(found);
+            } else {
+              setDeleteTestConfirm({
+                id: adminSet.id,
+                title: adminSet.title,
+                nameVi: adminSet.title,
+                year: adminSet.year,
+                category: adminSet.category,
+                wordCount: adminSet.wordCount,
+                status: adminSet.status,
+                releaseAt: adminSet.releaseAt ?? undefined,
+                words: [],
+              });
+            }
           }}
-          onOpenWordList={openWordList}
-          onOpenPreview={openSetPreview}
-          onToggleStatus={handleToggleTestStatus}
-          loadingSetId={loadingSetDetails}
+          onJumpToWordsOfSet={(setId) => {
+            setSelectedWordsTabSetId(setId);
+            handleMainTabChange("all_words");
+          }}
+          onNotify={showToast}
+          onContentChanged={handleAdminDataChanged}
         />
       )}
 
       {/* Tab 2: Ngân hàng toàn bộ từ vựng */}
-      {activeMainTab === "all_words" && loadingAllWords && (
-        <div className="flex items-center justify-center gap-2 rounded-xl border border-blue-100 bg-blue-50 px-4 py-8 text-sm font-medium text-blue-700">
-          <LoaderCircle className="h-5 w-5 animate-spin" />
-          Đang tải ngân hàng từ vựng...
-        </div>
-      )}
-      {activeMainTab === "all_words" && !loadingAllWords && !loadError && (
-        <VocabularyAllWordsView
-          words={allWordsCombined}
+      {activeMainTab === "all_words" && (
+        <VocabularyAdminWordsTab
+          refreshTrigger={adminRefreshTrigger}
+          initialSetId={selectedWordsTabSetId}
+          availableSets={availableAdminSets}
           playAudio={playAudio}
-          onSyncMissingAudio={async () => {
-            const updatedCount = await fillMissingVocabularyAudio();
-            const data = await getAdminVocabularySets();
-            setTests(data);
-            setAllSetsLoaded(true);
-            return updatedCount;
-          }}
-          onOpenWordDetails={setWordDetails}
-          onOpenAddWord={() => {
-            setEditingWord(null);
-            setShowAddWordModal(true);
-          }}
-          onOpenEditWord={(w) => {
-            const sourceWord = tests.flatMap((test) => test.words || []).find((word) => word.id === w.id);
-            setEditingWord(sourceWord || w);
-            setShowAddWordModal(true);
-          }}
-          onDeleteWord={setDeleteWordConfirm}
+          onJumpToDuplicates={() => handleMainTabChange("duplicates")}
+          onNotify={showToast}
+          onContentChanged={handleAdminDataChanged}
+        />
+      )}
+
+      {/* Tab 3: Kiểm tra & Gộp từ trùng lặp */}
+      {activeMainTab === "duplicates" && (
+        <VocabularyDuplicatesTab
+          onShowToast={showToast}
+          onDataChanged={handleAdminDataChanged}
+        />
+      )}
+
+      {/* Tab 4: Thùng rác & Trích xuất tự động hàng loạt */}
+      {activeMainTab === "trash" && (
+        <VocabularyTrashAndBackfillTab
+          onShowToast={showToast}
+          onDataChanged={handleAdminDataChanged}
         />
       )}
 
@@ -715,17 +726,16 @@ export default function VocabularyLearningPage() {
         <VocabularyQuickImport
           sets={tests}
           onImported={() => {
-            void loadSets();
-            notifyVocabularyContentChanged();
+            handleAdminDataChanged();
             showToast("Đã cập nhật ngân hàng từ vựng.");
           }}
         />
       )}
 
-      {/* Tab 3: Cấu hình thuật toán SRS */}
+      {/* Tab 5: Cấu hình thuật toán SRS */}
       {activeMainTab === "algorithm" && <VocabularyAlgorithmConfigView />}
 
-      {/* Tab 4: Báo cáo & Tương tác học viên */}
+      {/* Tab 6: Báo cáo & Tương tác học viên */}
       {activeMainTab === "analytics" && <VocabularyAnalyticsView />}
 
       {/* Modals Container */}

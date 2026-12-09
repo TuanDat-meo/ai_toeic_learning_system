@@ -52,9 +52,7 @@ public class SePayWebhookController {
             throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE,
                     "Webhook SePay chưa được cấu hình.");
         }
-        String expected = "Apikey " + webhookToken;
-        if (authorization == null || !MessageDigest.isEqual(
-                expected.getBytes(StandardCharsets.UTF_8), authorization.getBytes(StandardCharsets.UTF_8))) {
+        if (!isAuthorized(authorization)) {
             log.warn("SePay webhook rejected due to invalid Authorization (eventId={})",
                     event == null ? null : event.id());
             throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Webhook SePay không hợp lệ.");
@@ -66,9 +64,11 @@ public class SePayWebhookController {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Thông tin giao dịch SePay không hợp lệ.");
         }
 
-        String description = String.join(" ",
-                event.content() == null ? "" : event.content(),
-                event.code() == null ? "" : event.code()).trim();
+        String description = java.util.stream.Stream.of(
+                        event.content(), event.description(), event.code(), event.referenceCode())
+                .filter(part -> part != null && !part.isBlank())
+                .map(value -> value.trim())
+                .collect(java.util.stream.Collectors.joining(" "));
         if (description.isEmpty()) {
             log.warn("SePay webhook rejected because transfer description is empty (eventId={})", event.id());
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Giao dịch SePay không có nội dung chuyển khoản.");
@@ -85,6 +85,22 @@ public class SePayWebhookController {
         log.info("SePay transfer matched and processed (eventId={}, amount={})",
                 event.id(), event.transferAmount());
         return ResponseEntity.ok(Map.of("success", true, "message", "Đã tiếp nhận giao dịch để xử lý."));
+    }
+
+    private boolean isAuthorized(String authorization) {
+        if (authorization == null) return false;
+        String trimmed = authorization.trim();
+        String providedToken = trimmed;
+        if (trimmed.regionMatches(true, 0, "Apikey ", 0, 7)) {
+            providedToken = trimmed.substring(7).trim();
+        } else if (trimmed.regionMatches(true, 0, "Bearer ", 0, 7)) {
+            providedToken = trimmed.substring(7).trim();
+        } else {
+            return false;
+        }
+        return MessageDigest.isEqual(
+                webhookToken.getBytes(StandardCharsets.UTF_8),
+                providedToken.getBytes(StandardCharsets.UTF_8));
     }
 
     private Instant parseTransferTime(String transactionDate) {

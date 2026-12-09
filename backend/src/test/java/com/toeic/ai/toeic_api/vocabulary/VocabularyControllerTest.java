@@ -4,7 +4,6 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
-import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 import java.time.Instant;
@@ -17,8 +16,10 @@ import org.springframework.http.HttpStatus;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.Authentication;
 import org.springframework.security.core.authority.SimpleGrantedAuthority;
+import org.springframework.test.util.ReflectionTestUtils;
 import org.springframework.web.server.ResponseStatusException;
 
+import com.toeic.ai.toeic_api.billing.ContentEntitlementGuard;
 import com.toeic.ai.toeic_api.user.ManagedUser;
 import com.toeic.ai.toeic_api.user.UserAccountService;
 
@@ -26,11 +27,13 @@ class VocabularyControllerTest {
     private final VocabularyService vocabulary = mock(VocabularyService.class);
     private final UserAccountService users = mock(UserAccountService.class);
     private final VocabularyController controller = new VocabularyController(vocabulary, users);
+    private final ContentEntitlementGuard guard = mock(ContentEntitlementGuard.class);
     private final UUID userId = UUID.randomUUID();
     private Authentication student;
 
     @BeforeEach
     void setUp() {
+        ReflectionTestUtils.setField(controller, "contentEntitlementGuard", guard);
         when(users.findManagedUser("student@example.test"))
                 .thenReturn(new ManagedUser(userId, "student@example.test", "Student", "STUDENT", "ACTIVE", Instant.now()));
         student = UsernamePasswordAuthenticationToken.authenticated("student@example.test", "",
@@ -45,13 +48,13 @@ class VocabularyControllerTest {
         controller.adminListSets("TOEIC", student);
         controller.adminListSetSummaries("TOEIC");
         controller.adminGetSetDetails("set-1", student);
-        controller.createSet(null);
-        controller.updateSet("set-1", null);
-        controller.deleteSet("set-1");
-        controller.addWord("set-1", null);
-        controller.addWordsBulk("set-1", List.of());
-        controller.updateWord("word-1", null);
-        controller.deleteWord("word-1");
+        controller.createSet(null, null);
+        controller.updateSet("set-1", null, null);
+        controller.deleteSet("set-1", null);
+        controller.addWord("set-1", null, null);
+        controller.addWordsBulk("set-1", List.of(), null);
+        controller.updateWord("word-1", null, null);
+        controller.deleteWord("word-1", null);
 
         verify(vocabulary).listSets("TOEIC", null);
         verify(vocabulary).listSets("TOEIC", userId, true);
@@ -102,14 +105,21 @@ class VocabularyControllerTest {
         controller.getWeakVocabularyWords(7, student);
         controller.getDailyVocabularyStats(student);
         controller.getLearningHistory(12, "REVIEW", student);
-        when(vocabulary.fillMissingAudioUrls("set-1")).thenReturn(3);
-        assertThat(controller.fillMissingAudioUrls("set-1").updatedCount()).isEqualTo(3);
+        when(vocabulary.fillMissingAudioUrls("set-1", null)).thenReturn(3);
+        assertThat(controller.fillMissingAudioUrls("set-1", null, null).updatedCount()).isEqualTo(3);
 
         verify(vocabulary).toggleStar("word-1", userId);
         verify(vocabulary).updateWordStatus("word-1", "MASTERED", userId);
         verify(vocabulary).getDueReviewWords(userId, "set-1", 25);
         verify(vocabulary).getGameScores(userId, "set-1");
         verify(vocabulary).getLearningHistory(userId, 12, "REVIEW");
+    }
+
+    @Test
+    void guardsWeakWordContentWithVocabularyFeature() {
+        controller.getWeakVocabularyWords(10, student);
+
+        verify(guard).check(student, "VOCABULARY");
     }
 
     private void assertUnauthorized(Runnable action) {

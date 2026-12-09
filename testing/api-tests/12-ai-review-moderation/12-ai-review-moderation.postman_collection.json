@@ -1,0 +1,523 @@
+{
+  "info": {
+    "_postman_id": "toeic-ai-12-ai-review-moderation",
+    "name": "TOEIC AI - 12. AI Review & Moderation Audit (Read & Validation)",
+    "description": "Kiem tra RBAC, hang doi kiem duyet AI, audit log va validation (chi doc & test loi 400/403/404, khong sinh/xuat ban du lieu hoc tap gia).",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "event": [
+    {
+      "listen": "prerequest",
+      "script": {
+        "type": "text/javascript",
+        "exec": [
+          "const baseUrl = pm.environment.get('baseUrl') || 'http://localhost:8080';",
+          "const isAnon = pm.request.headers.has('X-Test-Anonymous');",
+          "if (isAnon) pm.request.headers.remove('X-Test-Anonymous');",
+          "const skipCsrf = pm.request.headers.has('X-Skip-Csrf');",
+          "if (skipCsrf) {",
+          "  pm.request.headers.remove('X-Skip-Csrf');",
+          "  pm.request.headers.remove('X-CSRF-TOKEN');",
+          "}",
+          "const method = (pm.request.method || 'GET').toUpperCase();",
+          "const urlStr = pm.request.url ? pm.request.url.toString() : '';",
+          "const isAuthBoundary = /\\/api\\/auth\\/(login|logout|logout-all|me)(\\?|$)/.test(urlStr);",
+          "function sendWithFreshCsrf(clearBoundAfter) {",
+          "  pm.sendRequest({ url: `${baseUrl}/api/auth/csrf`, method: 'GET' }, function (err, res) {",
+          "    if (!err && res && res.code === 200) {",
+          "      try {",
+          "        const data = res.json();",
+          "        if (data && data.token) {",
+          "          const hdr = data.headerName || 'X-CSRF-TOKEN';",
+          "          pm.environment.set('csrfToken', data.token);",
+          "          pm.environment.set('csrfHeaderName', hdr);",
+          "          pm.environment.set('csrfSessionBound', clearBoundAfter ? '0' : '1');",
+          "          pm.request.headers.upsert({ key: hdr, value: data.token });",
+          "        }",
+          "      } catch (e) {}",
+          "    }",
+          "  });",
+          "}",
+          "function injectCsrf(forceRefresh) {",
+          "  if (!skipCsrf && ['POST', 'PUT', 'PATCH', 'DELETE'].includes(method) && !urlStr.includes('/api/webhooks/sepay')) {",
+          "    const cached = pm.environment.get('csrfToken');",
+          "    const bound = pm.environment.get('csrfSessionBound') === '1';",
+          "    if (!forceRefresh && !isAuthBoundary && bound && cached) {",
+          "      const hdr = pm.environment.get('csrfHeaderName') || 'X-CSRF-TOKEN';",
+          "      pm.request.headers.upsert({ key: hdr, value: cached });",
+          "    } else {",
+          "      sendWithFreshCsrf(isAuthBoundary);",
+          "    }",
+          "  }",
+          "}",
+          "if (isAnon) {",
+          "  pm.environment.set('csrfSessionBound', '0');",
+          "  const jar = pm.cookies.jar();",
+          "  jar.clear(baseUrl, function () { injectCsrf(true); });",
+          "} else {",
+          "  injectCsrf(false);",
+          "}"
+        ]
+      }
+    }
+  ],
+  "item": [
+    {
+      "name": "[SETUP] 00. Clear Session (Logout) for Anonymous Tests",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Session cleared (200/204)', () => pm.expect([200, 204]).to.include(pm.response.code));"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [],
+        "url": {
+          "raw": "{{baseUrl}}/api/auth/logout",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "api",
+            "auth",
+            "logout"
+          ]
+        }
+      }
+    },
+    {
+      "name": "[NEG] 01. Anonymous GET /api/admin/ai-review -> 401",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Unauthorized 401', () => pm.response.to.have.status(401));"
+            ]
+          }
+        }
+      ],
+      "protocolProfileBehavior": {
+        "disableCookieJar": true
+      },
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "X-Test-Anonymous",
+            "value": "1"
+          }
+        ],
+        "url": {
+          "raw": "{{baseUrl}}/api/admin/ai-review",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "api",
+            "admin",
+            "ai-review"
+          ]
+        }
+      }
+    },
+    {
+      "name": "[SETUP] 02. Login Student",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Student login returns 200 OK', () => pm.response.to.have.status(200));",
+              "const d = pm.response.json();",
+              "pm.test('User role is STUDENT', () => pm.expect(d.role).to.eql('STUDENT'));",
+              "pm.environment.set('studentUserId', d.id);"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json; charset=utf-8"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"email\": \"{{studentEmail}}\",\n  \"password\": \"{{studentPassword}}\"\n}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        },
+        "url": {
+          "raw": "{{baseUrl}}/api/auth/login",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "api",
+            "auth",
+            "login"
+          ]
+        }
+      }
+    },
+    {
+      "name": "[NEG] 03. Student Reads AI Review Queue -> 403",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Forbidden 403', () => pm.response.to.have.status(403));"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": {
+          "raw": "{{baseUrl}}/api/admin/ai-review",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "api",
+            "admin",
+            "ai-review"
+          ]
+        }
+      }
+    },
+    {
+      "name": "[NEG] 04. Student Reads AI Audit Overview -> 403",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Forbidden 403', () => pm.response.to.have.status(403));"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": {
+          "raw": "{{baseUrl}}/api/admin/ai-review/audit",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "api",
+            "admin",
+            "ai-review",
+            "audit"
+          ]
+        }
+      }
+    },
+    {
+      "name": "[SETUP] 05. Login Admin",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Admin login returns 200 OK', () => pm.response.to.have.status(200));",
+              "const d = pm.response.json();",
+              "pm.test('User role is ADMIN', () => pm.expect(d.role).to.eql('ADMIN'));",
+              "pm.environment.set('adminUserId', d.id);"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json; charset=utf-8"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"email\": \"{{adminEmail}}\",\n  \"password\": \"{{adminPassword}}\"\n}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        },
+        "url": {
+          "raw": "{{baseUrl}}/api/auth/login",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "api",
+            "auth",
+            "login"
+          ]
+        }
+      }
+    },
+    {
+      "name": "[POS] 06. Admin Lists Pending AI Review Queue -> 200",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Status 200', () => pm.response.to.have.status(200));"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": {
+          "raw": "{{baseUrl}}/api/admin/ai-review?status=PENDING&limit=20",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "api",
+            "admin",
+            "ai-review"
+          ],
+          "query": [
+            {
+              "key": "status",
+              "value": "PENDING"
+            },
+            {
+              "key": "limit",
+              "value": "20"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "[POS] 07. Admin Gets AI Review Audit Overview -> 200",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Status 200', () => pm.response.to.have.status(200));",
+              "pm.test('Has stats object', () => pm.expect(pm.response.json().stats).to.be.an('object'));"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": {
+          "raw": "{{baseUrl}}/api/admin/ai-review/audit?limit=20",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "api",
+            "admin",
+            "ai-review",
+            "audit"
+          ],
+          "query": [
+            {
+              "key": "limit",
+              "value": "20"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "[NEG] 08. Admin Generate AI Content With Invalid Type -> 400",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Invalid contentType rejected 400', () => pm.response.to.have.status(400));"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json; charset=utf-8"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"contentType\": \"INVALID_TYPE\",\n  \"topic\": \"Business travel\",\n  \"part\": \"PART_5\",\n  \"difficulty\": \"INTERMEDIATE\"\n}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        },
+        "url": {
+          "raw": "{{baseUrl}}/api/admin/ai-review/generate",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "api",
+            "admin",
+            "ai-review",
+            "generate"
+          ]
+        }
+      }
+    },
+    {
+      "name": "[NEG] 09. Admin Approve Non-Existent AI Content -> 404",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Not found 404', () => pm.response.to.have.status(404));"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [],
+        "url": {
+          "raw": "{{baseUrl}}/api/admin/ai-review/00000000-0000-0000-0000-000000000099/approve",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "api",
+            "admin",
+            "ai-review",
+            "00000000-0000-0000-0000-000000000099",
+            "approve"
+          ]
+        }
+      }
+    },
+    {
+      "name": "[NEG] 10. Admin Update Non-Existent AI Content -> 404",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Not found 404', () => pm.response.to.have.status(404));"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "PUT",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json; charset=utf-8"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"title\": \"Missing AI Item\"\n}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        },
+        "url": {
+          "raw": "{{baseUrl}}/api/admin/ai-review/00000000-0000-0000-0000-000000000099",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "api",
+            "admin",
+            "ai-review",
+            "00000000-0000-0000-0000-000000000099"
+          ]
+        }
+      }
+    },
+    {
+      "name": "[NEG] 11. Admin Reject Non-Existent AI Content -> 404",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Not found 404', () => pm.response.to.have.status(404));"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json; charset=utf-8"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"category\": \"OTHER\",\n  \"reason\": \"Not found check\"\n}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        },
+        "url": {
+          "raw": "{{baseUrl}}/api/admin/ai-review/00000000-0000-0000-0000-000000000099/reject",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "api",
+            "admin",
+            "ai-review",
+            "00000000-0000-0000-0000-000000000099",
+            "reject"
+          ]
+        }
+      }
+    }
+  ]
+}

@@ -17,6 +17,7 @@ import {
   extractYearAndTestFromText,
   normalizeMockMediaUrl,
 } from "@/lib/mockTestImportParser";
+import { resolveQuestionMediaUrl } from "@/lib/mediaUrl";
 import {
   ArrowLeft,
   Languages,
@@ -96,8 +97,12 @@ interface MockTestPracticeModalProps {
   setIsVocabExpanded: (val: boolean) => void;
   isPlayingAudio: boolean;
   setIsPlayingAudio: (val: boolean) => void;
+  savedVocabBag?: string[];
+  onToggleSaveVocab?: (word: string) => void;
+  isRedoMode?: boolean;
   playSfx: (type: "correct" | "wrong" | "click") => void;
   triggerToast: (msg: string) => void;
+  onConsumePracticeQuota: () => Promise<boolean>;
   onClose: () => void;
 }
 
@@ -143,8 +148,12 @@ export const MockTestPracticeModal: React.FC<MockTestPracticeModalProps> = ({
   setIsVocabExpanded,
   isPlayingAudio,
   setIsPlayingAudio,
+  savedVocabBag = [],
+  onToggleSaveVocab,
+  isRedoMode = false,
   playSfx,
   triggerToast,
+  onConsumePracticeQuota,
   onClose,
 }) => {
   // Chế độ cấu hình chọn Part luyện tập trước khi bắt đầu
@@ -154,45 +163,106 @@ export const MockTestPracticeModal: React.FC<MockTestPracticeModalProps> = ({
     "Part 1"
   ]);
   const [internalQuestions, setInternalQuestions] = React.useState<PracticeQuestion[]>(filteredPracticeQuestions);
+  const [dictationInput, setDictationInput] = React.useState("");
+  const [showDictationAnswer, setShowDictationAnswer] = React.useState(false);
+  const [flippedWords, setFlippedWords] = React.useState<Record<string, boolean>>({});
+  const [isVocabBagOpen, setIsVocabBagOpen] = React.useState(false);
+  const [isDictLookupOpen, setIsDictLookupOpen] = React.useState(false);
+  const [dictLookupQuery, setDictLookupQuery] = React.useState("");
+
+  const partCountMap = React.useMemo(() => {
+    const counts: Record<string, number> = {
+      "Part 1": 0,
+      "Part 2": 0,
+      "Part 3": 0,
+      "Part 4": 0,
+      "Part 5": 0,
+      "Part 6": 0,
+      "Part 7": 0,
+    };
+    (filteredPracticeQuestions || []).forEach((q) => {
+      const p = normalizeToeicPart(q.part);
+      counts[p] = (counts[p] || 0) + 1;
+    });
+    return counts;
+  }, [filteredPracticeQuestions]);
+
+  const totalAvailableCount = filteredPracticeQuestions.length;
+  const listeningAvailableCount =
+    (partCountMap["Part 1"] || 0) +
+    (partCountMap["Part 2"] || 0) +
+    (partCountMap["Part 3"] || 0) +
+    (partCountMap["Part 4"] || 0);
+  const readingAvailableCount =
+    (partCountMap["Part 5"] || 0) +
+    (partCountMap["Part 6"] || 0) +
+    (partCountMap["Part 7"] || 0);
 
   React.useEffect(() => {
     if (filteredPracticeQuestions && filteredPracticeQuestions.length > 0) {
       setInternalQuestions(filteredPracticeQuestions);
+      const firstAvail = ["Part 1", "Part 2", "Part 3", "Part 4", "Part 5", "Part 6", "Part 7"].find((p) =>
+        filteredPracticeQuestions.some((q) => normalizeToeicPart(q.part) === p)
+      );
+      if (firstAvail) {
+        setSelectedPracticeParts((prev) => {
+          const valid = prev.filter((p) => filteredPracticeQuestions.some((q) => normalizeToeicPart(q.part) === p));
+          return valid.length > 0 ? valid : [firstAvail];
+        });
+      }
     }
   }, [filteredPracticeQuestions]);
 
-  const startFullPractice = () => {
+  const startFullPractice = async () => {
+    if (filteredPracticeQuestions.length === 0) {
+      triggerToast("Đề thi này chưa có câu hỏi!");
+      return;
+    }
+    if (!(await onConsumePracticeQuota())) return;
     setInternalQuestions(filteredPracticeQuestions);
     setSelectedPracticeParts(["Part 1", "Part 2", "Part 3", "Part 4", "Part 5", "Part 6", "Part 7"]);
     setPracticeCurrentQIndex(0);
     setPracticeAnswers({});
     setPracticeChecked({});
+    setIsPracticeCompleted(false);
     setPracticeStarted(true);
   };
 
-  const startListeningPractice = () => {
+  const startListeningPractice = async () => {
     const parts = ["Part 1", "Part 2", "Part 3", "Part 4"];
     const filtered = filteredPracticeQuestions.filter((q) => parts.includes(normalizeToeicPart(q.part)));
-    setInternalQuestions(filtered.length > 0 ? filtered : filteredPracticeQuestions);
+    if (filtered.length === 0) {
+      triggerToast("Không có câu hỏi Listening trong danh sách hiện tại!");
+      return;
+    }
+    if (!(await onConsumePracticeQuota())) return;
+    setInternalQuestions(filtered);
     setSelectedPracticeParts(parts);
     setPracticeCurrentQIndex(0);
     setPracticeAnswers({});
     setPracticeChecked({});
+    setIsPracticeCompleted(false);
     setPracticeStarted(true);
   };
 
-  const startReadingPractice = () => {
+  const startReadingPractice = async () => {
     const parts = ["Part 5", "Part 6", "Part 7"];
     const filtered = filteredPracticeQuestions.filter((q) => parts.includes(normalizeToeicPart(q.part)));
-    setInternalQuestions(filtered.length > 0 ? filtered : filteredPracticeQuestions);
+    if (filtered.length === 0) {
+      triggerToast("Không có câu hỏi Reading trong danh sách hiện tại!");
+      return;
+    }
+    if (!(await onConsumePracticeQuota())) return;
+    setInternalQuestions(filtered);
     setSelectedPracticeParts(parts);
     setPracticeCurrentQIndex(0);
     setPracticeAnswers({});
     setPracticeChecked({});
+    setIsPracticeCompleted(false);
     setPracticeStarted(true);
   };
 
-  const startCustomPartsPractice = () => {
+  const startCustomPartsPractice = async () => {
     if (selectedPracticeParts.length === 0) {
       triggerToast("Vui lòng chọn ít nhất một Part để bắt đầu!");
       return;
@@ -203,10 +273,12 @@ export const MockTestPracticeModal: React.FC<MockTestPracticeModalProps> = ({
       triggerToast("Chưa có câu hỏi cho các Part đã chọn!");
       return;
     }
+    if (!(await onConsumePracticeQuota())) return;
     setInternalQuestions(filtered);
     setPracticeCurrentQIndex(0);
     setPracticeAnswers({});
     setPracticeChecked({});
+    setIsPracticeCompleted(false);
     setPracticeStarted(true);
   };
 
@@ -252,6 +324,9 @@ export const MockTestPracticeModal: React.FC<MockTestPracticeModalProps> = ({
   React.useEffect(() => {
     setIsPlayingAudio(false);
     setShowTranscript(false);
+    setDictationInput("");
+    setShowDictationAnswer(false);
+    setFlippedWords({});
   }, [practiceCurrentQIndex, setIsPlayingAudio]);
 
   const details = currentQ
@@ -278,8 +353,12 @@ export const MockTestPracticeModal: React.FC<MockTestPracticeModalProps> = ({
           {/* Header Modal */}
           <div className="p-5 sm:p-6 border-b border-slate-100 flex items-start justify-between bg-white shrink-0">
             <div>
-              <h2 className="text-xl sm:text-2xl font-black text-slate-900">Chọn chế độ luyện tập</h2>
-              <p className="text-sm font-bold text-slate-500 mt-0.5">{test.title}</p>
+              <h2 className="text-xl sm:text-2xl font-black text-slate-900">
+                {isRedoMode ? "Ôn tập lại câu làm sai" : "Chọn chế độ luyện tập"}
+              </h2>
+              <p className="text-sm font-bold text-slate-500 mt-0.5">
+                {test.title} • {totalAvailableCount} câu khả dụng
+              </p>
             </div>
             <button
               type="button"
@@ -291,7 +370,14 @@ export const MockTestPracticeModal: React.FC<MockTestPracticeModalProps> = ({
           </div>
 
           <div className="p-5 sm:p-6 space-y-5 overflow-y-auto custom-scrollbar bg-slate-50/50 flex-1">
-
+            {isRedoMode && (
+              <div className="p-3.5 rounded-2xl bg-amber-50 border border-amber-200 text-xs font-bold text-amber-900 flex items-center gap-2">
+                <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0" />
+                <span>
+                  Đang lọc {totalAvailableCount} câu bạn từng trả lời sai hoặc chưa vững để ôn tập chuyên sâu.
+                </span>
+              </div>
+            )}
 
             {/* CONTENT FOR PRACTICE TAB */}
             {selectedModeTab === "practice" && (
@@ -305,14 +391,18 @@ export const MockTestPracticeModal: React.FC<MockTestPracticeModalProps> = ({
                           <FileText className="w-5 h-5" />
                         </div>
                         <div>
-                          <h3 className="font-extrabold text-slate-900 text-base">Full Test</h3>
-                          <p className="text-xs text-slate-500 font-medium">Làm trọn vẹn 200 câu</p>
+                          <h3 className="font-extrabold text-slate-900 text-base">
+                            {isRedoMode ? "Ôn toàn bộ câu sai" : "Full Test"}
+                          </h3>
+                          <p className="text-xs text-slate-500 font-medium">
+                            Làm trọn vẹn {totalAvailableCount} câu
+                          </p>
                         </div>
                       </div>
 
                       <button
                         type="button"
-                        onClick={startFullPractice}
+                        onClick={() => void startFullPractice()}
                         className="w-full py-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white font-bold text-xs sm:text-sm inline-flex items-center justify-center gap-1.5 transition shadow-xs cursor-pointer active:scale-95"
                       >
                         <Play className="w-4 h-4 fill-white ml-0.5" />
@@ -322,10 +412,10 @@ export const MockTestPracticeModal: React.FC<MockTestPracticeModalProps> = ({
 
                     <div className="flex items-center justify-between gap-1 text-[11px] pt-2 border-t border-slate-100">
                       <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-blue-50 text-blue-700 font-bold border border-blue-100">
-                        <Clock className="w-3.5 h-3.5" /> 120 phút
+                        <Clock className="w-3.5 h-3.5" /> {test.durationMinutes || 120} phút
                       </span>
                       <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-blue-50 text-blue-700 font-bold border border-blue-100">
-                        <FileText className="w-3.5 h-3.5" /> 200 câu
+                        <FileText className="w-3.5 h-3.5" /> {totalAvailableCount} câu
                       </span>
                     </div>
                   </div>
@@ -338,18 +428,19 @@ export const MockTestPracticeModal: React.FC<MockTestPracticeModalProps> = ({
                           <Headphones className="w-5 h-5" />
                         </div>
                         <div>
-                          <h3 className="font-extrabold text-slate-900 text-base">Thi Listening</h3>
+                          <h3 className="font-extrabold text-slate-900 text-base">Luyện Listening</h3>
                           <p className="text-xs text-slate-500 font-medium">Part 1 - Part 4</p>
                         </div>
                       </div>
 
                       <button
                         type="button"
-                        onClick={startListeningPractice}
-                        className="w-full py-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white font-bold text-xs sm:text-sm inline-flex items-center justify-center gap-1.5 transition shadow-xs cursor-pointer active:scale-95"
+                        disabled={listeningAvailableCount === 0}
+                        onClick={() => void startListeningPractice()}
+                        className="w-full py-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 disabled:opacity-45 disabled:cursor-not-allowed text-white font-bold text-xs sm:text-sm inline-flex items-center justify-center gap-1.5 transition shadow-xs cursor-pointer active:scale-95"
                       >
                         <Play className="w-4 h-4 fill-white ml-0.5" />
-                        <span>Bắt đầu</span>
+                        <span>{listeningAvailableCount > 0 ? "Bắt đầu" : "Không có câu"}</span>
                       </button>
                     </div>
 
@@ -358,7 +449,7 @@ export const MockTestPracticeModal: React.FC<MockTestPracticeModalProps> = ({
                         <Clock className="w-3.5 h-3.5" /> 45 phút
                       </span>
                       <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-blue-50 text-blue-700 font-bold border border-blue-100">
-                        <FileText className="w-3.5 h-3.5" /> 100 câu
+                        <FileText className="w-3.5 h-3.5" /> {listeningAvailableCount} câu
                       </span>
                     </div>
                   </div>
@@ -371,18 +462,19 @@ export const MockTestPracticeModal: React.FC<MockTestPracticeModalProps> = ({
                           <BookOpen className="w-5 h-5" />
                         </div>
                         <div>
-                          <h3 className="font-extrabold text-slate-900 text-base">Thi Reading</h3>
+                          <h3 className="font-extrabold text-slate-900 text-base">Luyện Reading</h3>
                           <p className="text-xs text-slate-500 font-medium">Part 5 - Part 7</p>
                         </div>
                       </div>
 
                       <button
                         type="button"
-                        onClick={startReadingPractice}
-                        className="w-full py-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white font-bold text-xs sm:text-sm inline-flex items-center justify-center gap-1.5 transition shadow-xs cursor-pointer active:scale-95"
+                        disabled={readingAvailableCount === 0}
+                        onClick={() => void startReadingPractice()}
+                        className="w-full py-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 disabled:opacity-45 disabled:cursor-not-allowed text-white font-bold text-xs sm:text-sm inline-flex items-center justify-center gap-1.5 transition shadow-xs cursor-pointer active:scale-95"
                       >
                         <Play className="w-4 h-4 fill-white ml-0.5" />
-                        <span>Bắt đầu</span>
+                        <span>{readingAvailableCount > 0 ? "Bắt đầu" : "Không có câu"}</span>
                       </button>
                     </div>
 
@@ -391,7 +483,7 @@ export const MockTestPracticeModal: React.FC<MockTestPracticeModalProps> = ({
                         <Clock className="w-3.5 h-3.5" /> 75 phút
                       </span>
                       <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-blue-50 text-blue-700 font-bold border border-blue-100">
-                        <FileText className="w-3.5 h-3.5" /> 100 câu
+                        <FileText className="w-3.5 h-3.5" /> {readingAvailableCount} câu
                       </span>
                     </div>
                   </div>
@@ -412,7 +504,7 @@ export const MockTestPracticeModal: React.FC<MockTestPracticeModalProps> = ({
 
                     <button
                       type="button"
-                      onClick={startCustomPartsPractice}
+                      onClick={() => void startCustomPartsPractice()}
                       className="px-5 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white font-extrabold text-xs sm:text-sm inline-flex items-center gap-1.5 transition shadow-md hover:shadow-lg cursor-pointer active:scale-95"
                     >
                       <Play className="w-4 h-4 fill-white" />
@@ -425,27 +517,26 @@ export const MockTestPracticeModal: React.FC<MockTestPracticeModalProps> = ({
                     <div className="space-y-2">
                       <span className="text-[11px] font-black uppercase text-slate-400 tracking-wider">Listening</span>
                       <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                        {[
-                          { id: "Part 1", count: "6 câu" },
-                          { id: "Part 2", count: "25 câu" },
-                          { id: "Part 3", count: "39 câu" },
-                          { id: "Part 4", count: "30 câu" },
-                        ].map((p) => {
-                          const isSelected = selectedPracticeParts.includes(p.id);
+                        {(["Part 1", "Part 2", "Part 3", "Part 4"] as const).map((pId) => {
+                          const pCount = partCountMap[pId] || 0;
+                          const isSelected = selectedPracticeParts.includes(pId);
                           return (
                             <div
-                              key={p.id}
+                              key={pId}
                               onClick={() => {
+                                if (pCount === 0) return;
                                 if (isSelected) {
-                                  setSelectedPracticeParts(selectedPracticeParts.filter((item) => item !== p.id));
+                                  setSelectedPracticeParts(selectedPracticeParts.filter((item) => item !== pId));
                                 } else {
-                                  setSelectedPracticeParts([...selectedPracticeParts, p.id]);
+                                  setSelectedPracticeParts([...selectedPracticeParts, pId]);
                                 }
                               }}
-                              className={`p-3.5 rounded-xl border flex items-center justify-between cursor-pointer transition select-none ${
-                                isSelected
-                                  ? "border-blue-500 bg-white ring-1 ring-blue-500 text-slate-900 font-bold shadow-2xs"
-                                  : "border-slate-200 hover:border-blue-300 bg-white text-slate-800"
+                              className={`p-3.5 rounded-xl border flex items-center justify-between transition select-none ${
+                                pCount === 0
+                                  ? "border-slate-100 bg-slate-50 text-slate-400 cursor-not-allowed opacity-60"
+                                  : isSelected
+                                    ? "border-blue-500 bg-white ring-1 ring-blue-500 text-slate-900 font-bold shadow-2xs cursor-pointer"
+                                    : "border-slate-200 hover:border-blue-300 bg-white text-slate-800 cursor-pointer"
                               }`}
                             >
                               <div className="flex items-center gap-3">
@@ -457,10 +548,10 @@ export const MockTestPracticeModal: React.FC<MockTestPracticeModalProps> = ({
                                   <div className="w-5 h-5 rounded-full border-2 border-blue-400/60 bg-white shrink-0" />
                                 )}
                                 <span className={`text-sm ${isSelected ? "font-bold text-slate-900" : "font-medium text-slate-800"}`}>
-                                  {p.id}
+                                  {pId}
                                 </span>
                               </div>
-                              <span className="text-xs font-semibold text-slate-400">{p.count}</span>
+                              <span className="text-xs font-semibold text-slate-400">{pCount} câu</span>
                             </div>
                           );
                         })}
@@ -471,26 +562,26 @@ export const MockTestPracticeModal: React.FC<MockTestPracticeModalProps> = ({
                     <div className="space-y-2">
                       <span className="text-[11px] font-black uppercase text-slate-400 tracking-wider">Reading</span>
                       <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                        {[
-                          { id: "Part 5", count: "30 câu" },
-                          { id: "Part 6", count: "16 câu" },
-                          { id: "Part 7", count: "54 câu" },
-                        ].map((p) => {
-                          const isSelected = selectedPracticeParts.includes(p.id);
+                        {(["Part 5", "Part 6", "Part 7"] as const).map((pId) => {
+                          const pCount = partCountMap[pId] || 0;
+                          const isSelected = selectedPracticeParts.includes(pId);
                           return (
                             <div
-                              key={p.id}
+                              key={pId}
                               onClick={() => {
+                                if (pCount === 0) return;
                                 if (isSelected) {
-                                  setSelectedPracticeParts(selectedPracticeParts.filter((item) => item !== p.id));
+                                  setSelectedPracticeParts(selectedPracticeParts.filter((item) => item !== pId));
                                 } else {
-                                  setSelectedPracticeParts([...selectedPracticeParts, p.id]);
+                                  setSelectedPracticeParts([...selectedPracticeParts, pId]);
                                 }
                               }}
-                              className={`p-3.5 rounded-xl border flex items-center justify-between cursor-pointer transition select-none ${
-                                isSelected
-                                  ? "border-blue-500 bg-white ring-1 ring-blue-500 text-slate-900 font-bold shadow-2xs"
-                                  : "border-slate-200 hover:border-blue-300 bg-white text-slate-800"
+                              className={`p-3.5 rounded-xl border flex items-center justify-between transition select-none ${
+                                pCount === 0
+                                  ? "border-slate-100 bg-slate-50 text-slate-400 cursor-not-allowed opacity-60"
+                                  : isSelected
+                                    ? "border-blue-500 bg-white ring-1 ring-blue-500 text-slate-900 font-bold shadow-2xs cursor-pointer"
+                                    : "border-slate-200 hover:border-blue-300 bg-white text-slate-800 cursor-pointer"
                               }`}
                             >
                               <div className="flex items-center gap-3">
@@ -502,10 +593,10 @@ export const MockTestPracticeModal: React.FC<MockTestPracticeModalProps> = ({
                                   <div className="w-5 h-5 rounded-full border-2 border-blue-400/60 bg-white shrink-0" />
                                 )}
                                 <span className={`text-sm ${isSelected ? "font-bold text-slate-900" : "font-medium text-slate-800"}`}>
-                                  {p.id}
+                                  {pId}
                                 </span>
                               </div>
-                              <span className="text-xs font-semibold text-slate-400">{p.count}</span>
+                              <span className="text-xs font-semibold text-slate-400">{pCount} câu</span>
                             </div>
                           );
                         })}
@@ -538,16 +629,23 @@ export const MockTestPracticeModal: React.FC<MockTestPracticeModalProps> = ({
                       type="button"
                       onClick={() => {
                         if (item.id === "ALL") {
-                          startFullPractice();
+                          void startFullPractice();
                         } else {
                           const normSelected = normalizeToeicPart(item.id);
                           const filtered = filteredPracticeQuestions.filter((q) => normalizeToeicPart(q.part) === normSelected);
-                          setInternalQuestions(filtered.length > 0 ? filtered : filteredPracticeQuestions);
-                          setSelectedPracticeParts([item.id]);
-                          setPracticeCurrentQIndex(0);
-                          setPracticeAnswers({});
-                          setPracticeChecked({});
-                          setPracticeStarted(true);
+                          if (filtered.length === 0) {
+                            triggerToast(`Đề thi này chưa có câu hỏi thuộc ${item.id}!`);
+                            return;
+                          }
+                          void (async () => {
+                            if (!(await onConsumePracticeQuota())) return;
+                            setInternalQuestions(filtered);
+                            setSelectedPracticeParts([item.id]);
+                            setPracticeCurrentQIndex(0);
+                            setPracticeAnswers({});
+                            setPracticeChecked({});
+                            setPracticeStarted(true);
+                          })();
                         }
                       }}
                       className="p-4 rounded-2xl bg-white border border-slate-200/90 hover:border-blue-400 hover:bg-blue-50/40 text-left transition shadow-2xs group cursor-pointer"
@@ -1056,6 +1154,24 @@ export const MockTestPracticeModal: React.FC<MockTestPracticeModalProps> = ({
                       {currentQ.passage}
                     </div>
 
+                    {showEvidence && (details.trapNote || currentQ.explanation) && (
+                      <div className="bg-amber-50 border border-amber-300 rounded-2xl p-3.5 text-xs text-amber-950 leading-relaxed shadow-xs space-y-1">
+                        <p className="font-extrabold text-amber-900 flex items-center gap-1.5">
+                          <Sparkles className="w-3.5 h-3.5 text-amber-600" />
+                          <span>Dẫn chứng &amp; Gợi ý câu {currentQ.questionNum || practiceCurrentQIndex + 1}:</span>
+                        </p>
+                        {isChecked ? (
+                          <p className="font-medium whitespace-pre-line">
+                            {details.trapNote || currentQ.explanation}
+                          </p>
+                        ) : (
+                          <p className="italic text-amber-800">
+                            Chọn một đáp án ở bên phải để mở khóa dẫn chứng chi tiết trong đoạn văn.
+                          </p>
+                        )}
+                      </div>
+                    )}
+
                     {showBilingualPassage && currentQ.bilingualPassage && (
                       <div className="bg-indigo-50/70 border border-indigo-200 rounded-2xl p-4 text-xs text-indigo-950 whitespace-pre-line leading-relaxed shadow-xs">
                         <p className="font-bold text-indigo-700 mb-1 flex items-center gap-1.5">
@@ -1071,12 +1187,12 @@ export const MockTestPracticeModal: React.FC<MockTestPracticeModalProps> = ({
                 {currentQ && currentQ.imageUrl && (
                   <div className="bg-white rounded-2xl border border-slate-200/90 p-4 shadow-xs flex items-center justify-center overflow-hidden">
                     <img
-                      src={
+                      src={resolveQuestionMediaUrl(
                         normalizeMockMediaUrl(
                           currentQ.imageUrl,
                           extractYearAndTestFromText(test.volId, test.title)
                         ) || currentQ.imageUrl
-                      }
+                      )}
                       alt="Question stimulus"
                       className="max-h-[380px] w-auto max-w-full rounded-xl object-contain"
                     />
@@ -1086,18 +1202,59 @@ export const MockTestPracticeModal: React.FC<MockTestPracticeModalProps> = ({
                 {/* Âm thanh bài nghe */}
                 {currentQ && currentQ.audioUrl && (
                   <AudioWaveformPlayer
-                    audioUrl={
+                    audioUrl={resolveQuestionMediaUrl(
                       normalizeMockMediaUrl(
                         currentQ.audioUrl,
                         extractYearAndTestFromText(test.volId, test.title)
                       ) || currentQ.audioUrl
-                    }
+                    )}
                     isPlaying={isPlayingAudio}
                     onPlayPauseChange={(playing) => setIsPlayingAudio(playing)}
+                    onAudioEnded={() => {
+                      if (isAutoPlayNext && practiceCurrentQIndex < totalQuestions - 1) {
+                        window.setTimeout(() => {
+                          setPracticeCurrentQIndex((prev) => Math.min(totalQuestions - 1, prev + 1));
+                        }, 600);
+                      }
+                    }}
                     showSpeedControl={true}
                     showReplayButton={true}
-                    title={`Audio ${currentQ.part || "Listening"} • Câu ${practiceCurrentQIndex + 1}`}
+                    title={`Audio ${currentQ.part || "Listening"} • Câu ${currentQ.questionNum || practiceCurrentQIndex + 1}`}
                   />
+                )}
+
+                {/* Chế độ Điền Từ (Dictation) */}
+                {isListeningPart && isDictationMode && currentQ && (
+                  <div className="rounded-2xl border border-amber-200 bg-amber-50/70 p-4 space-y-2.5 shadow-2xs">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-xs font-extrabold text-amber-900 flex items-center gap-1.5">
+                        <Pencil className="w-3.5 h-3.5 text-amber-600" />
+                        <span>Chế độ Điền Từ (Nghe và chép lại lời thoại)</span>
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => setShowDictationAnswer((prev) => !prev)}
+                        className="px-2.5 py-1 rounded-lg bg-white border border-amber-300 text-[11px] font-bold text-amber-900 hover:bg-amber-100 cursor-pointer"
+                      >
+                        {showDictationAnswer ? "Ẩn đáp án chép" : "Đối chiếu lời thoại"}
+                      </button>
+                    </div>
+                    <textarea
+                      rows={3}
+                      value={dictationInput}
+                      onChange={(e) => setDictationInput(e.target.value)}
+                      placeholder="Nghe audio ở trên và gõ lại những gì bạn nghe được..."
+                      className="w-full p-3 rounded-xl border border-amber-200 bg-white text-xs text-slate-800 focus:outline-none focus:border-blue-500"
+                    />
+                    {showDictationAnswer && (
+                      <div className="p-3 rounded-xl bg-white border border-amber-200 text-xs space-y-1">
+                        <p className="font-bold text-emerald-700">Lời thoại chuẩn:</p>
+                        <p className="font-mono text-slate-800 whitespace-pre-line">
+                          {currentQ.transcript || currentQ.passage || currentQ.questionText}
+                        </p>
+                      </div>
+                    )}
+                  </div>
                 )}
 
                 {/* Đối với bài nghe (Part 1, 2, 3, 4): CHỈ HIỂN THỊ TRANSCRIPT KHI ĐÃ TRẢ LỜI/KIỂM TRA */}
@@ -1447,10 +1604,48 @@ export const MockTestPracticeModal: React.FC<MockTestPracticeModalProps> = ({
                           <div className="space-y-3 pt-1 border-t border-amber-100">
                             {vocabList.map((v: any, idx: number) => {
                               const isExpanded = !!expandedWords[v.word] || isVocabExpanded;
+                              const isFlipped = !!flippedWords[v.word];
+                              const isInBag = savedVocabBag.includes(v.word);
+
+                              if (isFlipCardMode) {
+                                return (
+                                  <div
+                                    key={idx}
+                                    onClick={() =>
+                                      setFlippedWords((prev) => ({ ...prev, [v.word]: !prev[v.word] }))
+                                    }
+                                    className={`p-4 rounded-2xl border shadow-2xs transition cursor-pointer select-none ${
+                                      isFlipped
+                                        ? "bg-indigo-50 border-indigo-300"
+                                        : "bg-white border-amber-200/80 hover:border-amber-400"
+                                    }`}
+                                  >
+                                    <div className="flex items-center justify-between gap-2">
+                                      <div className="flex items-center gap-2 flex-wrap">
+                                        <span className="font-extrabold text-sm text-slate-900">{v.word}</span>
+                                        {v.ipa && <span className="text-slate-400 font-mono text-[11px]">{v.ipa}</span>}
+                                        {v.pos && (
+                                          <span className="px-2 py-0.5 rounded bg-amber-100 text-amber-800 text-[10px] font-bold uppercase">
+                                            {v.pos}
+                                          </span>
+                                        )}
+                                      </div>
+                                      <span className="text-[11px] font-bold text-indigo-600">
+                                        {isFlipped ? "Mặt sau (Nghĩa)" : "Bấm để lật nghĩa ↻"}
+                                      </span>
+                                    </div>
+                                    {isFlipped && (
+                                      <p className="font-bold text-indigo-950 text-xs mt-2.5 pt-2 border-t border-indigo-200/70">
+                                        👉 {v.meaning}
+                                      </p>
+                                    )}
+                                  </div>
+                                );
+                              }
 
                               return (
                                 <div key={idx} className="p-4 rounded-2xl bg-white border border-amber-200/80 shadow-2xs space-y-3 text-xs">
-                                  <div className="flex items-center justify-between gap-2">
+                                  <div className="flex items-center justify-between gap-2 flex-wrap">
                                     <div className="flex flex-wrap items-center gap-2">
                                       <span className="font-extrabold text-sm text-slate-900">{v.word}</span>
                                       <span className="px-2 py-0.5 rounded bg-amber-100 text-amber-800 text-[10px] font-bold uppercase">{v.pos}</span>
@@ -1458,14 +1653,37 @@ export const MockTestPracticeModal: React.FC<MockTestPracticeModalProps> = ({
                                       {v.ipa && <span className="text-slate-400 font-mono text-[11px]">{v.ipa}</span>}
                                     </div>
 
-                                    <button
-                                      type="button"
-                                      onClick={() => setExpandedWords((prev) => ({ ...prev, [v.word]: !prev[v.word] }))}
-                                      className="px-2.5 py-1 rounded-lg bg-blue-50 hover:bg-blue-100 text-blue-700 text-[11px] font-bold transition cursor-pointer flex items-center gap-1 border border-blue-200"
-                                    >
-                                      <Search className="w-3 h-3" />
-                                      <span>{isExpanded ? "Thu gọn" : "🔍 Xem chi tiết"}</span>
-                                    </button>
+                                    <div className="flex items-center gap-1.5">
+                                      {onToggleSaveVocab && (
+                                        <button
+                                          type="button"
+                                          onClick={() => {
+                                            onToggleSaveVocab(v.word);
+                                            triggerToast(
+                                              isInBag
+                                                ? `Đã bỏ "${v.word}" khỏi giỏ từ`
+                                                : `Đã lưu "${v.word}" vào giỏ từ vựng!`
+                                            );
+                                          }}
+                                          className={`px-2 py-1 rounded-lg border text-[11px] font-bold transition cursor-pointer flex items-center gap-1 ${
+                                            isInBag
+                                              ? "bg-amber-100 border-amber-300 text-amber-800"
+                                              : "bg-slate-50 border-slate-200 text-slate-600 hover:bg-amber-50"
+                                          }`}
+                                        >
+                                          <Bookmark className={`w-3 h-3 ${isInBag ? "fill-amber-600" : ""}`} />
+                                          <span>{isInBag ? "Đã lưu" : "Lưu"}</span>
+                                        </button>
+                                      )}
+                                      <button
+                                        type="button"
+                                        onClick={() => setExpandedWords((prev) => ({ ...prev, [v.word]: !prev[v.word] }))}
+                                        className="px-2.5 py-1 rounded-lg bg-blue-50 hover:bg-blue-100 text-blue-700 text-[11px] font-bold transition cursor-pointer flex items-center gap-1 border border-blue-200"
+                                      >
+                                        <Search className="w-3 h-3" />
+                                        <span>{isExpanded ? "Thu gọn" : "🔍 Xem chi tiết"}</span>
+                                      </button>
+                                    </div>
                                   </div>
 
                                   <p className="font-bold text-slate-800">{v.meaning}</p>
@@ -1557,14 +1775,16 @@ export const MockTestPracticeModal: React.FC<MockTestPracticeModalProps> = ({
 
               <button
                 type="button"
+                onClick={() => setIsVocabBagOpen(true)}
                 className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-blue-200 bg-blue-50/50 hover:bg-blue-100 text-blue-700 text-xs font-bold transition cursor-pointer"
               >
                 <ShoppingBag className="w-3.5 h-3.5 text-blue-600" />
-                <span>Giỏ từ (0)</span>
+                <span>Giỏ từ ({savedVocabBag.length})</span>
               </button>
 
               <button
                 type="button"
+                onClick={() => setIsDictLookupOpen(true)}
                 className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-slate-200 hover:bg-slate-50 text-slate-700 text-xs font-semibold transition cursor-pointer"
               >
                 <Search className="w-3.5 h-3.5 text-slate-500" />
@@ -1716,6 +1936,30 @@ export const MockTestPracticeModal: React.FC<MockTestPracticeModalProps> = ({
                   <button
                     type="button"
                     onClick={() => {
+                      const answeredIds = Object.keys(practiceAnswers);
+                      const wrongIds: (string | number)[] = [];
+                      let finalCorrect = 0;
+                      answeredIds.forEach((qId) => {
+                        const q = internalQuestions.find((item) => String(item.id) === String(qId));
+                        if (q) {
+                          if ((practiceAnswers as Record<string, string>)[qId] === q.correctAnswer) {
+                            finalCorrect++;
+                          } else {
+                            wrongIds.push(qId);
+                          }
+                        }
+                      });
+                      saveItemProgress(
+                        `mock-test-${test.id}`,
+                        answeredIds.length,
+                        filteredPracticeQuestions.length || totalQuestions || 0,
+                        undefined,
+                        finalCorrect,
+                        wrongIds.length,
+                        wrongIds,
+                        undefined,
+                        answeredIds
+                      );
                       setShowPracticeSubmitConfirm(false);
                       setIsPracticeCompleted(true);
                       triggerToast("Đã nộp bài luyện tập thành công! 🎉");
@@ -1726,6 +1970,122 @@ export const MockTestPracticeModal: React.FC<MockTestPracticeModalProps> = ({
                     <span>Xác nhận nộp bài</span>
                   </button>
                 </div>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* MODAL GIỎ TỪ VỰNG ĐÃ LƯU */}
+        {isVocabBagOpen && (
+          <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4 font-sans">
+            <div className="bg-white rounded-3xl max-w-lg w-full max-h-[80vh] flex flex-col p-6 shadow-2xl border border-slate-200 space-y-4">
+              <div className="flex items-center justify-between pb-3 border-b border-slate-100">
+                <h3 className="font-extrabold text-base text-slate-900 flex items-center gap-2">
+                  <ShoppingBag className="w-5 h-5 text-blue-600" />
+                  <span>Giỏ từ vựng đã lưu ({savedVocabBag.length})</span>
+                </h3>
+                <button
+                  type="button"
+                  onClick={() => setIsVocabBagOpen(false)}
+                  className="p-1.5 rounded-full hover:bg-slate-100 text-slate-400 hover:text-slate-600 cursor-pointer"
+                >
+                  <X className="w-5 h-5" />
+                </button>
+              </div>
+              <div className="flex-1 overflow-y-auto space-y-2 custom-scrollbar">
+                {savedVocabBag.length === 0 ? (
+                  <p className="py-8 text-center text-xs text-slate-500">
+                    Chưa có từ nào trong giỏ. Sau khi kiểm tra câu hỏi, hãy bấm &quot;Lưu&quot; ở thẻ Từ vựng trọng tâm.
+                  </p>
+                ) : (
+                  savedVocabBag.map((word) => {
+                    const matched = internalQuestions
+                      .flatMap((q) => q.vocabList || [])
+                      .find((v) => v.word?.toLowerCase() === word.toLowerCase());
+                    return (
+                      <div key={word} className="p-3 rounded-xl bg-slate-50 border border-slate-200 flex items-center justify-between gap-2">
+                        <div>
+                          <p className="font-bold text-sm text-slate-900">
+                            {word} {matched?.ipa && <span className="text-xs font-mono text-indigo-600">{matched.ipa}</span>}
+                          </p>
+                          {matched?.meaning && <p className="text-xs text-slate-600">{matched.meaning}</p>}
+                        </div>
+                        {onToggleSaveVocab && (
+                          <button
+                            type="button"
+                            onClick={() => onToggleSaveVocab(word)}
+                            className="px-2.5 py-1 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-700 text-[11px] font-bold cursor-pointer"
+                          >
+                            Bỏ lưu
+                          </button>
+                        )}
+                      </div>
+                    );
+                  })
+                )}
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* MODAL TRA TỪ NHANH */}
+        {isDictLookupOpen && (
+          <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4 font-sans">
+            <div className="bg-white rounded-3xl max-w-lg w-full max-h-[80vh] flex flex-col p-6 shadow-2xl border border-slate-200 space-y-4">
+              <div className="flex items-center justify-between pb-3 border-b border-slate-100">
+                <h3 className="font-extrabold text-base text-slate-900 flex items-center gap-2">
+                  <Search className="w-5 h-5 text-blue-600" />
+                  <span>Tra nhanh từ vựng trong đề</span>
+                </h3>
+                <button
+                  type="button"
+                  onClick={() => setIsDictLookupOpen(false)}
+                  className="p-1.5 rounded-full hover:bg-slate-100 text-slate-400 hover:text-slate-600 cursor-pointer"
+                >
+                  <X className="w-5 h-5" />
+                </button>
+              </div>
+              <input
+                type="text"
+                value={dictLookupQuery}
+                onChange={(e) => setDictLookupQuery(e.target.value)}
+                placeholder="Nhập từ tiếng Anh hoặc nghĩa tiếng Việt..."
+                className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 text-xs focus:outline-none focus:border-blue-500"
+              />
+              <div className="flex-1 overflow-y-auto space-y-2 custom-scrollbar">
+                {(() => {
+                  const q = dictLookupQuery.trim().toLowerCase();
+                  const seen = new Set<string>();
+                  const allVocabs = internalQuestions.flatMap((item) => item.vocabList || []).filter((v) => {
+                    const key = (v.word || "").toLowerCase();
+                    if (!key || seen.has(key)) return false;
+                    seen.add(key);
+                    return !q || key.includes(q) || (v.meaning || "").toLowerCase().includes(q);
+                  });
+                  if (allVocabs.length === 0) {
+                    return <p className="py-8 text-center text-xs text-slate-500">Không tìm thấy từ vựng khớp.</p>;
+                  }
+                  return allVocabs.slice(0, 40).map((v, i) => (
+                    <div key={`${v.word}-${i}`} className="p-3 rounded-xl bg-slate-50 border border-slate-200 flex items-start justify-between gap-2">
+                      <div>
+                        <p className="font-bold text-xs text-slate-900">
+                          {v.word} {v.ipa && <span className="font-mono text-indigo-600">{v.ipa}</span>}{" "}
+                          {v.pos && <span className="text-[10px] uppercase text-slate-500">({v.pos})</span>}
+                        </p>
+                        <p className="text-xs text-slate-700 mt-0.5">{v.meaning}</p>
+                      </div>
+                      {onToggleSaveVocab && (
+                        <button
+                          type="button"
+                          onClick={() => onToggleSaveVocab(v.word)}
+                          className="px-2 py-1 rounded-lg bg-white border border-slate-200 hover:bg-amber-50 text-[11px] font-bold text-slate-700 cursor-pointer shrink-0"
+                        >
+                          {savedVocabBag.includes(v.word) ? "Đã lưu" : "+ Giỏ từ"}
+                        </button>
+                      )}
+                    </div>
+                  ));
+                })()}
               </div>
             </div>
           </div>

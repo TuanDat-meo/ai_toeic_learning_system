@@ -18,6 +18,7 @@ import { QuestionErrorReportButton } from "@/components/support/QuestionErrorRep
 import { getQuestionCorrection, type QuestionCorrection } from "@/lib/api/support";
 import { getEnrichedVocabDetail } from "@/lib/toeicVocabDetailEnricher";
 import { API_BASE_URL } from "@/lib/api/client";
+import { resolveQuestionMediaUrl } from "@/lib/mediaUrl";
 
 function toDisplayText(value: unknown): string {
   if (typeof value === "string" || typeof value === "number") return String(value);
@@ -321,7 +322,7 @@ export const QuestionPreviewModal: React.FC<QuestionPreviewModalProps> = ({
                 </span>
                 <div className="rounded-2xl overflow-hidden border border-slate-200 bg-slate-100/70 p-2 shadow-xs flex items-center justify-center">
                   <img
-                    src={imageUrl}
+                    src={resolveQuestionMediaUrl(imageUrl)}
                     alt="Question visual"
                     className="w-auto max-w-full max-h-80 rounded-xl object-contain"
                   />
@@ -346,7 +347,7 @@ export const QuestionPreviewModal: React.FC<QuestionPreviewModalProps> = ({
             {/* Trình phát Audio nếu có (Part 1 - Part 4) */}
             {audioUrl && (
               <AudioWaveformPlayer
-                audioUrl={audioUrl}
+                audioUrl={resolveQuestionMediaUrl(audioUrl)}
                 isPlaying={localIsPlayingAudio}
                 onPlayPauseChange={(playing) => setLocalIsPlayingAudio(playing)}
                 showSpeedControl={true}

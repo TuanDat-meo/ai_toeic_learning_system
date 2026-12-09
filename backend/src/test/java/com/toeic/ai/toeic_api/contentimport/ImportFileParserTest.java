@@ -111,8 +111,11 @@ class ImportFileParserTest {
                   "questions":[
                     {
                       "questionNumber":1,
+                      "id":"ETS_2022_TEST_01_Q1",
                       "part":"Part 1: Photographs",
                       "questionEn":"A person is working.",
+                      "sourceDocumentVersion":"2022",
+                      "pageNumber":7,
                       "imageUrl":"https://example.test/photo.jpg",
                       "audioUrl":"https://example.test/audio.mp3",
                       "options":{"A":"First","B":"Second","C":"Third","D":"Fourth"},
@@ -132,6 +135,9 @@ class ImportFileParserTest {
         assertThat(rows.getFirst().data().path("questionText").asText()).isEqualTo("A person is working.");
         assertThat(rows.getFirst().data().path("options")).hasSize(4);
         assertThat(rows.getFirst().data().path("code").asText()).isEqualTo("ETS_2022_TEST_01_1");
+        assertThat(rows.getFirst().data().path("sourceQuestionKey").asText()).isEqualTo("ETS_2022_TEST_01_Q1");
+        assertThat(rows.getFirst().data().path("sourceDocumentVersion").asText()).isEqualTo("2022");
+        assertThat(rows.getFirst().data().path("sourcePage").asText()).isEqualTo("7");
         assertThat(validation.valid()).isTrue();
     }
 

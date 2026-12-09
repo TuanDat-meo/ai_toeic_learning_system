@@ -17,6 +17,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
 import java.util.regex.Pattern;
@@ -57,10 +58,14 @@ public class VocabularyService {
     public List<VocabularyTestSet> listSetSummaries(String category) {
         StringBuilder query = new StringBuilder(
                 "SELECT s.id, s.title, s.year, s.category, "
-                        + "COALESCE((SELECT COUNT(*) FROM vocabulary_items w WHERE w.set_id = s.id), s.word_count, 0) AS word_count, "
+                        + "COALESCE((SELECT COUNT(*) FROM vocabulary_set_words sw "
+                        + "JOIN vocabulary_items w ON w.id = sw.word_id "
+                        + "WHERE sw.set_id = s.id AND sw.deleted_at IS NULL "
+                        + "AND w.deleted_at IS NULL AND w.approval_status = 'APPROVED'), 0) AS word_count, "
                         + "s.status, s.release_at "
                         + "FROM vocabulary_test_sets s "
-                        + "WHERE s.status = 'PUBLISHED' AND (s.release_at IS NULL OR s.release_at <= now())");
+                        + "WHERE s.deleted_at IS NULL AND s.status = 'PUBLISHED' "
+                        + "AND (s.release_at IS NULL OR s.release_at <= now())");
         List<Object> args = new ArrayList<>();
         if (category != null && !category.isBlank() && !"all".equalsIgnoreCase(category)) {
             query.append(" AND s.category = ?");
@@ -73,9 +78,11 @@ public class VocabularyService {
     public List<VocabularyTestSet> listAdminSetSummaries(String category) {
         StringBuilder query = new StringBuilder(
                 "SELECT s.id, s.title, s.year, s.category, "
-                        + "COALESCE((SELECT COUNT(*) FROM vocabulary_items w WHERE w.set_id = s.id), s.word_count, 0) AS word_count, "
+                        + "COALESCE((SELECT COUNT(*) FROM vocabulary_set_words sw "
+                        + "JOIN vocabulary_items w ON w.id = sw.word_id "
+                        + "WHERE sw.set_id = s.id AND sw.deleted_at IS NULL AND w.deleted_at IS NULL), 0) AS word_count, "
                         + "s.status, s.release_at "
-                        + "FROM vocabulary_test_sets s WHERE 1=1");
+                        + "FROM vocabulary_test_sets s WHERE s.deleted_at IS NULL");
         List<Object> args = new ArrayList<>();
         if (category != null && !category.isBlank() && !"all".equalsIgnoreCase(category)) {
             query.append(" AND s.category = ?");
@@ -88,8 +95,12 @@ public class VocabularyService {
     public List<VocabularyTestSet> listSets(String category, UUID userId, boolean includeUnpublished) {
         StringBuilder setSql = new StringBuilder(
                 "SELECT s.id, s.title, s.year, s.category, "
-                        + "COALESCE((SELECT COUNT(*) FROM vocabulary_items w WHERE w.set_id = s.id), s.word_count, 0) AS word_count, "
-                        + "s.status, s.release_at FROM vocabulary_test_sets s WHERE 1=1");
+                        + "COALESCE((SELECT COUNT(*) FROM vocabulary_set_words sw "
+                        + "JOIN vocabulary_items w ON w.id = sw.word_id "
+                        + "WHERE sw.set_id = s.id AND sw.deleted_at IS NULL AND w.deleted_at IS NULL"
+                        + (includeUnpublished ? "" : " AND w.approval_status = 'APPROVED'")
+                        + "), 0) AS word_count, "
+                        + "s.status, s.release_at FROM vocabulary_test_sets s WHERE s.deleted_at IS NULL");
         List<Object> setArgs = new ArrayList<>();
         if (category != null && !category.isBlank() && !"all".equalsIgnoreCase(category)) {
             setSql.append(" AND s.category = ?");
@@ -101,18 +112,22 @@ public class VocabularyService {
         setSql.append(" ORDER BY s.id ASC");
         List<VocabularyTestSet> sets = jdbc.query(setSql.toString(), (rs, rowNum) -> mapSetSummary(rs), setArgs.toArray());
 
-        // Fetch words for all sets with user progress
+        // Fetch words for all sets via vocabulary_set_words with user progress
         String wordSql = """
-                SELECT w.id, w.set_id, w.word, w.ipa, w.part_of_speech, w.meaning,
+                SELECT w.id, sw.set_id, w.word, w.ipa, w.part_of_speech, w.meaning,
                        w.meaning_source, w.meaning_edited,
                        w.example, w.example_meaning, w.level,
                        w.audio_url, w.audio_region, w.word_family, w.term_type, w.dictionary_source_url,
                        COALESCE(p.starred, w.starred) AS starred,
                        COALESCE(p.status, 'NEW') AS status
-                FROM vocabulary_items w
+                FROM vocabulary_set_words sw
+                JOIN vocabulary_items w ON w.id = sw.word_id
                 LEFT JOIN user_vocabulary_progress p ON p.word_id = w.id AND p.user_id = ?
-                ORDER BY w.set_id, w.order_index ASC, w.id ASC
-                """;
+                WHERE sw.deleted_at IS NULL
+                  AND w.deleted_at IS NULL
+                """
+                + (includeUnpublished ? "" : "  AND w.approval_status = 'APPROVED'\n")
+                + "ORDER BY sw.set_id, sw.order_index ASC, w.id ASC";
 
         List<VocabularyWord> allWords = loadSenses(jdbc.query(wordSql, (rs, rowNum) -> mapWord(rs), userId));
         Map<String, List<VocabularyWord>> wordsBySet = new HashMap<>();
@@ -143,7 +158,7 @@ public class VocabularyService {
 
     public VocabularyTestSet getSetDetails(String setId, UUID userId, boolean includeUnpublished) {
         String query = "SELECT id, title, year, category, word_count, status, release_at "
-                + "FROM vocabulary_test_sets WHERE id = ?";
+                + "FROM vocabulary_test_sets WHERE id = ? AND deleted_at IS NULL";
         if (!includeUnpublished) {
             query += " AND status = 'PUBLISHED' AND (release_at IS NULL OR release_at <= now())";
         }
@@ -155,24 +170,32 @@ public class VocabularyService {
         }
 
         VocabularyTestSet set = sets.get(0);
-        List<VocabularyWord> words = getWordsForSet(setId, userId);
+        List<VocabularyWord> words = getWordsForSet(setId, userId, includeUnpublished);
         return new VocabularyTestSet(set.id(), set.title(), set.year(), set.category(), words.size(),
                 set.status(), set.releaseAt(), words);
     }
 
     public List<VocabularyWord> getWordsForSet(String setId, UUID userId) {
+        return getWordsForSet(setId, userId, false);
+    }
+
+    public List<VocabularyWord> getWordsForSet(String setId, UUID userId, boolean includeUnpublished) {
         String sql = """
-                SELECT w.id, w.set_id, w.word, w.ipa, w.part_of_speech, w.meaning,
+                SELECT w.id, sw.set_id, w.word, w.ipa, w.part_of_speech, w.meaning,
                        w.meaning_source, w.meaning_edited,
                        w.example, w.example_meaning, w.level,
                        w.audio_url, w.audio_region, w.word_family, w.term_type, w.dictionary_source_url,
                        COALESCE(p.starred, w.starred) AS starred,
                        COALESCE(p.status, 'NEW') AS status
-                FROM vocabulary_items w
+                FROM vocabulary_set_words sw
+                JOIN vocabulary_items w ON w.id = sw.word_id
                 LEFT JOIN user_vocabulary_progress p ON p.word_id = w.id AND p.user_id = ?
-                WHERE w.set_id = ?
-                ORDER BY w.order_index ASC, w.id ASC
-                """;
+                WHERE sw.set_id = ?
+                  AND sw.deleted_at IS NULL
+                  AND w.deleted_at IS NULL
+                """
+                + (includeUnpublished ? "" : "  AND w.approval_status = 'APPROVED'\n")
+                + "ORDER BY sw.order_index ASC, w.id ASC";
 
         return loadSenses(jdbc.query(sql, (rs, rowNum) -> mapWord(rs), userId, setId));
     }
@@ -191,10 +214,16 @@ public class VocabularyService {
                     COUNT(DISTINCT CASE WHEN p.review_count > 0 AND p.status = 'REVIEWING' THEN w.id END) AS reviewing_words,
                     COUNT(DISTINCT CASE WHEN p.next_review_at <= now() THEN w.id END) AS due_for_review,
                     COUNT(DISTINCT s.id) AS total_sets
-                FROM vocabulary_items w
-                JOIN vocabulary_test_sets s ON s.id = w.set_id
+                FROM vocabulary_set_words sw
+                JOIN vocabulary_items w ON w.id = sw.word_id
+                JOIN vocabulary_test_sets s ON s.id = sw.set_id
                 LEFT JOIN user_vocabulary_progress p ON p.word_id = w.id AND p.user_id = ?
-                WHERE s.status = 'PUBLISHED' AND (s.release_at IS NULL OR s.release_at <= now())
+                WHERE sw.deleted_at IS NULL
+                  AND w.deleted_at IS NULL
+                  AND w.approval_status = 'APPROVED'
+                  AND s.deleted_at IS NULL
+                  AND s.status = 'PUBLISHED'
+                  AND (s.release_at IS NULL OR s.release_at <= now())
                 """;
 
         var summary = jdbc.queryForObject(summarySql, (rs, rowNum) -> new StudentProgressSummary(
@@ -365,19 +394,25 @@ public class VocabularyService {
         }
         int limit = Math.max(1, Math.min(requestedLimit, 500));
         String sql = """
-                SELECT w.id, w.set_id, w.word, w.ipa, w.part_of_speech, w.meaning,
+                SELECT DISTINCT ON (w.id)
+                       w.id, sw.set_id, w.word, w.ipa, w.part_of_speech, w.meaning,
                        w.meaning_source, w.meaning_edited,
                        w.example, w.example_meaning, w.level,
                        w.audio_url, w.audio_region, w.word_family, w.term_type, w.dictionary_source_url,
                        COALESCE(p.starred, w.starred) AS starred,
                        p.status AS status
-                FROM vocabulary_items w
-                JOIN vocabulary_test_sets s ON s.id = w.set_id
+                FROM vocabulary_set_words sw
+                JOIN vocabulary_items w ON w.id = sw.word_id
+                JOIN vocabulary_test_sets s ON s.id = sw.set_id
                 JOIN user_vocabulary_progress p ON p.word_id = w.id AND p.user_id = ?
                 WHERE p.next_review_at <= now()
+                  AND sw.deleted_at IS NULL
+                  AND w.deleted_at IS NULL
+                  AND w.approval_status = 'APPROVED'
+                  AND s.deleted_at IS NULL
                   AND s.status = 'PUBLISHED' AND (s.release_at IS NULL OR s.release_at <= now())
-                  AND (?::varchar IS NULL OR w.set_id = ?)
-                ORDER BY p.incorrect_count DESC, p.next_review_at ASC
+                  AND (?::varchar IS NULL OR sw.set_id = ?)
+                ORDER BY w.id, p.incorrect_count DESC, p.next_review_at ASC
                 LIMIT ?
                 """;
         return loadSenses(jdbc.query(sql, (rs, rowNum) -> mapWord(rs), userId, setId, setId, limit));
@@ -392,12 +427,12 @@ public class VocabularyService {
                 ? null
                 : normalizeActivityType(requestedActivity);
         return jdbc.query("""
-                SELECT e.id, e.word_id, w.word, w.set_id, s.title AS set_title,
+                SELECT e.id, e.word_id, w.word, w.set_id, COALESCE(s.title, 'Chưa gán bộ') AS set_title,
                        e.activity_type, e.question_type, e.student_answer, e.correct_answer,
                        e.is_correct, e.rating, e.response_time_ms, e.attempted_at
                 FROM vocabulary_learning_events e
                 JOIN vocabulary_items w ON w.id = e.word_id
-                JOIN vocabulary_test_sets s ON s.id = w.set_id
+                LEFT JOIN vocabulary_test_sets s ON s.id = w.set_id AND s.deleted_at IS NULL
                 WHERE e.user_id = ? AND (?::varchar IS NULL OR e.activity_type = ?)
                 ORDER BY e.attempted_at DESC, e.id DESC
                 LIMIT ?
@@ -457,7 +492,7 @@ public class VocabularyService {
         }
         Integer publishedSetCount = jdbc.queryForObject("""
                 SELECT count(*) FROM vocabulary_test_sets
-                WHERE id = ? AND status = 'PUBLISHED'
+                WHERE id = ? AND deleted_at IS NULL AND status = 'PUBLISHED'
                   AND (release_at IS NULL OR release_at <= now())
                 """, Integer.class, request.setId().trim());
         if (publishedSetCount == null || publishedSetCount == 0) {
@@ -473,7 +508,7 @@ public class VocabularyService {
         for (String deckId : deckIds) {
             Integer available = jdbc.queryForObject("""
                     SELECT count(*) FROM vocabulary_test_sets
-                    WHERE id = ? AND status = 'PUBLISHED'
+                    WHERE id = ? AND deleted_at IS NULL AND status = 'PUBLISHED'
                       AND (release_at IS NULL OR release_at <= now())
                     """, Integer.class, deckId);
             if (available == null || available == 0) {
@@ -821,7 +856,7 @@ public class VocabularyService {
                     }
                 }
                 Set<String> wrongWordIds = mmResult.wrongWords().stream()
-                        .map(GameScoringCalculator.WrongWordDetail::vocabularyId)
+                        .map(detail -> Objects.requireNonNull(detail).vocabularyId())
                         .collect(Collectors.toSet());
                 Set<String> rewardedWordIds = new HashSet<>();
                 for (var a : attempts) {
@@ -902,13 +937,24 @@ public class VocabularyService {
         }
         int limit = Math.max(1, Math.min(requestedLimit, 500));
         return jdbc.query("""
-                SELECT w.id AS word_id, w.word, w.set_id, s.title AS set_title,
+                SELECT w.id AS word_id, w.word, w.set_id, COALESCE(s.title, 'Chưa gán bộ') AS set_title,
                        w.meaning, p.status, p.correct_count, p.incorrect_count, p.next_review_at
                 FROM user_vocabulary_progress p
                 JOIN vocabulary_items w ON w.id = p.word_id
-                JOIN vocabulary_test_sets s ON s.id = w.set_id
+                LEFT JOIN vocabulary_test_sets s ON s.id = w.set_id AND s.deleted_at IS NULL
                 WHERE p.user_id = ? AND p.incorrect_count > 0
-                  AND s.status = 'PUBLISHED' AND (s.release_at IS NULL OR s.release_at <= now())
+                  AND w.deleted_at IS NULL
+                  AND w.approval_status = 'APPROVED'
+                  AND EXISTS (
+                      SELECT 1
+                      FROM vocabulary_set_words sw
+                      JOIN vocabulary_test_sets pub ON pub.id = sw.set_id
+                      WHERE sw.word_id = w.id
+                        AND sw.deleted_at IS NULL
+                        AND pub.deleted_at IS NULL
+                        AND pub.status = 'PUBLISHED'
+                        AND (pub.release_at IS NULL OR pub.release_at <= now())
+                  )
                 ORDER BY p.incorrect_count DESC, p.next_review_at ASC NULLS FIRST, w.word
                 LIMIT ?
                 """, (rs, rowNum) -> new WeakVocabularyWord(
@@ -1129,15 +1175,16 @@ public class VocabularyService {
         if (request == null || request.requestId() == null) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Thiếu mã yêu cầu.");
         }
-        String effectiveWordId = request.firstWordId() != null && !request.firstWordId().isBlank()
+        String rawWordId = request.firstWordId() != null && !request.firstWordId().isBlank()
                 ? request.firstWordId().trim()
                 : (request.wordId() != null ? request.wordId().trim() : "");
-        if (effectiveWordId.isBlank()) {
+        if (rawWordId.isBlank()) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Thiếu mã yêu cầu hoặc từ vựng.");
         }
-        if (effectiveWordId.length() > 64) {
+        if (rawWordId.length() > 64) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Mã từ vựng không hợp lệ.");
         }
+        String effectiveWordId = resolveCanonicalWordId(rawWordId);
         if (request.responseTimeMs() < 0 || request.responseTimeMs() > 600_000) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Thời gian trả lời phải từ 0 đến 600.000 ms.");
         }
@@ -1209,10 +1256,20 @@ public class VocabularyService {
         List<VocabularyAnswerKey> keys = jdbc.query("""
                 SELECT w.word, w.meaning, s.meaning AS sense_meaning, s.synonyms
                 FROM vocabulary_items w
-                JOIN vocabulary_test_sets set_info ON set_info.id = w.set_id
                 LEFT JOIN vocabulary_item_senses s ON s.vocabulary_item_id = w.id
-                WHERE w.id = ? AND set_info.status = 'PUBLISHED'
-                  AND (set_info.release_at IS NULL OR set_info.release_at <= now())
+                WHERE w.id = ?
+                  AND w.deleted_at IS NULL
+                  AND w.approval_status = 'APPROVED'
+                  AND EXISTS (
+                      SELECT 1
+                      FROM vocabulary_set_words sw
+                      JOIN vocabulary_test_sets set_info ON set_info.id = sw.set_id
+                      WHERE sw.word_id = w.id
+                        AND sw.deleted_at IS NULL
+                        AND set_info.deleted_at IS NULL
+                        AND set_info.status = 'PUBLISHED'
+                        AND (set_info.release_at IS NULL OR set_info.release_at <= now())
+                  )
                 """,
                 (rs, rowNum) -> new VocabularyAnswerKey(
                         rs.getString("word"),
@@ -1232,17 +1289,25 @@ public class VocabularyService {
         String secondWordId = null;
 
         if (isMatching) {
-            secondWordId = request.secondWordId() != null && !request.secondWordId().isBlank()
+            String rawSecondWordId = request.secondWordId() != null && !request.secondWordId().isBlank()
                     ? request.secondWordId().trim()
                     : (request.answer() != null ? request.answer().trim() : "");
-            if (secondWordId.isBlank()) {
+            if (rawSecondWordId.isBlank()) {
                 throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Cần gửi từ thứ hai cho lượt ghép cặp.");
             }
+            secondWordId = resolveCanonicalWordId(rawSecondWordId);
             Integer secondWordValid = jdbc.queryForObject("""
                     SELECT COUNT(*)
                     FROM vocabulary_game_sessions gs
                     JOIN vocabulary_items w ON w.id = ?
-                        AND (w.set_id = gs.set_id OR w.set_id = ANY(gs.deck_ids))
+                        AND w.deleted_at IS NULL
+                        AND w.approval_status = 'APPROVED'
+                        AND EXISTS (
+                            SELECT 1 FROM vocabulary_set_words sw
+                            WHERE sw.word_id = w.id
+                              AND sw.deleted_at IS NULL
+                              AND (sw.set_id = gs.set_id OR sw.set_id = ANY(gs.deck_ids))
+                        )
                     WHERE gs.id = ? AND gs.user_id = ?
                     """, Integer.class, secondWordId, request.gameSessionId(), userId);
             if (secondWordValid == null || secondWordValid == 0) {
@@ -1781,7 +1846,14 @@ public class VocabularyService {
                 SELECT gs.completed_at, gs.game_type
                 FROM vocabulary_game_sessions gs
                 JOIN vocabulary_items w ON w.id = ?
-                    AND (w.set_id = gs.set_id OR w.set_id = ANY(gs.deck_ids))
+                    AND w.deleted_at IS NULL
+                    AND w.approval_status = 'APPROVED'
+                    AND EXISTS (
+                        SELECT 1 FROM vocabulary_set_words sw
+                        WHERE sw.word_id = w.id
+                          AND sw.deleted_at IS NULL
+                          AND (sw.set_id = gs.set_id OR sw.set_id = ANY(gs.deck_ids))
+                    )
                 WHERE gs.id = ? AND gs.user_id = ?
                 FOR UPDATE OF gs
                 """, (rs, rowNum) -> new VocabularyGameSessionState(
@@ -2021,7 +2093,7 @@ public class VocabularyService {
                     status = ?,
                     release_at = ?,
                     updated_at = now()
-                WHERE id = ?
+                WHERE id = ? AND deleted_at IS NULL
                 """, title, title, year, category, status, releaseAt, setId);
 
         if (rows == 0) {
@@ -2032,27 +2104,77 @@ public class VocabularyService {
 
     @Transactional
     public void deleteSet(String setId) {
-        List<String> words = jdbc.query(
-                "SELECT DISTINCT word FROM vocabulary_items WHERE set_id = ?",
-                (rs, rowNum) -> rs.getString("word"), setId);
-        int rows = jdbc.update("DELETE FROM vocabulary_test_sets WHERE id = ?", setId);
-        if (rows == 0) {
+        String origin = jdbc.query(
+                "SELECT origin FROM vocabulary_test_sets WHERE id = ? AND deleted_at IS NULL",
+                rs -> rs.next() ? rs.getString("origin") : null, setId);
+        if (origin == null) {
             throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Không tìm thấy bộ từ vựng: " + setId);
         }
-        cleanupDeletedVocabularyImportHistoryBulk(words);
+
+        // Soft delete set and its links in vocabulary_set_words
+        jdbc.update("""
+                UPDATE vocabulary_test_sets
+                SET deleted_at = now(), word_count = 0, updated_at = now()
+                WHERE id = ? AND deleted_at IS NULL
+                """, setId);
+        jdbc.update("""
+                UPDATE vocabulary_set_words
+                SET deleted_at = now(), deleted_with_set = TRUE
+                WHERE set_id = ? AND deleted_at IS NULL
+                """, setId);
+
+        // Reassign primary set_id to another active set if the word still belongs to one;
+        // otherwise set set_id = NULL ("chưa gán bộ") and keep the word & all student progress intact.
+        List<AffectedVocabularyWord> affectedWords = jdbc.query("""
+                SELECT id, word FROM vocabulary_items
+                WHERE set_id = ? AND deleted_at IS NULL
+                """, (rs, rowNum) -> new AffectedVocabularyWord(
+                        rs.getString("id"), rs.getString("word")), setId);
+        List<String> deletedImportedWords = new ArrayList<>();
+        for (AffectedVocabularyWord word : affectedWords) {
+            List<String> otherSetIds = jdbc.queryForList("""
+                    SELECT sw.set_id
+                    FROM vocabulary_set_words sw
+                    JOIN vocabulary_test_sets s ON s.id = sw.set_id
+                    WHERE sw.word_id = ? AND sw.deleted_at IS NULL AND s.deleted_at IS NULL
+                    ORDER BY sw.created_at ASC, sw.set_id ASC
+                    LIMIT 1
+                    """, String.class, word.id());
+            String nextSetId = otherSetIds.isEmpty() ? null : otherSetIds.get(0);
+            if ("IMPORT".equalsIgnoreCase(origin) && nextSetId == null) {
+                jdbc.update("""
+                        UPDATE vocabulary_items
+                        SET set_id = NULL, deleted_at = now(), updated_at = now()
+                        WHERE id = ? AND deleted_at IS NULL
+                        """, word.id());
+                deletedImportedWords.add(word.word());
+            } else {
+                jdbc.update("""
+                        UPDATE vocabulary_items
+                        SET set_id = ?, updated_at = now()
+                        WHERE id = ?
+                        """, nextSetId, word.id());
+            }
+        }
+        if (!deletedImportedWords.isEmpty()) {
+            cleanupDeletedVocabularyImportHistoryBulk(deletedImportedWords);
+        }
     }
 
     @Transactional
     public VocabularyWord addWord(String setId, CreateWordRequest req) {
-        // Verify set exists
-        Integer count = jdbc.queryForObject("SELECT count(*) FROM vocabulary_test_sets WHERE id = ?", Integer.class, setId);
+        // Verify set exists and is not soft-deleted
+        Integer count = jdbc.queryForObject(
+                "SELECT count(*) FROM vocabulary_test_sets WHERE id = ? AND deleted_at IS NULL",
+                Integer.class, setId);
         if (count == null || count == 0) {
             throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Không tìm thấy bộ từ vựng: " + setId);
         }
 
         String wordId = req.id() != null && !req.id().isBlank() ? req.id().trim()
-                : "w-" + System.currentTimeMillis();
+                : "w-" + System.currentTimeMillis() + "-" + UUID.randomUUID().toString().substring(0, 6);
         String word = req.word() != null ? req.word().trim() : "";
+        String lemma = normalizeLemma(word);
         String ipa = req.ipa() != null ? req.ipa().trim() : "";
         String pos = req.partOfSpeech() != null ? req.partOfSpeech().trim() : "Noun";
         List<VocabularySenseInput> senses = normalizeSenses(req.senses(), pos, req.subCategory(), req.meaning(),
@@ -2071,19 +2193,25 @@ public class VocabularyService {
         String dictionarySourceUrl = normalizeDictionarySourceUrl(req.dictionarySourceUrl());
         String level = formatLevel(req.level());
 
-        List<String> existingWordIds = jdbc.query(
+        // 1. Check if word already exists in this set
+        List<String> existingInSet = jdbc.query(
                 """
-                SELECT id FROM vocabulary_items
-                WHERE set_id = ? AND LOWER(TRIM(word)) = LOWER(TRIM(?))
-                ORDER BY order_index, id
+                SELECT w.id
+                FROM vocabulary_set_words sw
+                JOIN vocabulary_items w ON w.id = sw.word_id
+                WHERE sw.set_id = ? AND sw.deleted_at IS NULL AND w.deleted_at IS NULL
+                  AND (w.lemma = ? OR LOWER(TRIM(w.word)) = LOWER(TRIM(?)))
+                  AND w.pos_norm = ?
+                ORDER BY sw.order_index, w.id
                 LIMIT 1
                 """,
                 (rs, rowNum) -> rs.getString("id"),
-                setId, word);
-        if (!existingWordIds.isEmpty()) {
-            String existingWordId = existingWordIds.get(0);
+                setId, lemma, word, normalizePosKey(pos));
+        if (!existingInSet.isEmpty()) {
+            String existingWordId = existingInSet.get(0);
             jdbc.update("""
                     UPDATE vocabulary_items SET
+                        lemma = COALESCE(NULLIF(lemma, ''), ?),
                         ipa = COALESCE(NULLIF(ipa, ''), ?),
                         audio_url = COALESCE(NULLIF(audio_url, ''), ?),
                         audio_region = CASE WHEN audio_region IS NULL OR audio_region = 'UNKNOWN' THEN ? ELSE audio_region END,
@@ -2092,33 +2220,71 @@ public class VocabularyService {
                         dictionary_source_url = COALESCE(NULLIF(?, ''), dictionary_source_url),
                         updated_at = now()
                     WHERE id = ?
-                    """, ipa, audioUrl, audioRegion, wordFamily, termType, dictionarySourceUrl, existingWordId);
+                    """, lemma, ipa, audioUrl, audioRegion, wordFamily, termType, dictionarySourceUrl, existingWordId);
             for (VocabularySenseInput sense : senses) {
                 upsertSense(existingWordId, sense.partOfSpeech(), sense.subCategory(), sense.meaning(),
                         sense.example(), sense.exampleMeaning(), sense.synonyms(), sense.antonyms(), sense.definitionEn());
             }
             addRelatedForms(existingWordId, req.relatedForms());
-            return getWordsForSet(setId, null).stream()
+            syncSetWordCount(setId);
+            return getWordsForSet(setId, null, true).stream()
                     .filter(existing -> existing.id().equals(existingWordId))
                     .findFirst()
                     .orElseThrow(() -> new ResponseStatusException(
                             HttpStatus.INTERNAL_SERVER_ERROR, "Không thể tải từ vựng vừa được cập nhật."));
         }
 
-        Integer maxOrder = jdbc.queryForObject("SELECT COALESCE(MAX(order_index) + 1, 0) FROM vocabulary_items WHERE set_id = ?", Integer.class, setId);
+        // 2. Reuse existing shared word across sets by (lemma, pos)
+        String reusableWordId = findReusableWordId(lemma, pos);
+        if (reusableWordId != null) {
+            linkWordToSet(setId, reusableWordId, example);
+            jdbc.update("""
+                    UPDATE vocabulary_items SET
+                        set_id = COALESCE(set_id, ?),
+                        ipa = COALESCE(NULLIF(ipa, ''), ?),
+                        audio_url = COALESCE(NULLIF(audio_url, ''), ?),
+                        audio_region = CASE WHEN audio_region IS NULL OR audio_region = 'UNKNOWN' THEN ? ELSE audio_region END,
+                        word_family = COALESCE(NULLIF(word_family, ''), ?),
+                        term_type = COALESCE(NULLIF(?, ''), term_type),
+                        dictionary_source_url = COALESCE(NULLIF(?, ''), dictionary_source_url),
+                        approval_status = 'APPROVED',
+                        updated_at = now()
+                    WHERE id = ?
+                    """, setId, ipa, audioUrl, audioRegion, wordFamily, termType, dictionarySourceUrl, reusableWordId);
+            for (VocabularySenseInput sense : senses) {
+                upsertSense(reusableWordId, sense.partOfSpeech(), sense.subCategory(), sense.meaning(),
+                        sense.example(), sense.exampleMeaning(), sense.synonyms(), sense.antonyms(), sense.definitionEn());
+            }
+            addRelatedForms(reusableWordId, req.relatedForms());
+            syncSetWordCount(setId);
+            return getWordsForSet(setId, null, true).stream()
+                    .filter(existing -> existing.id().equals(reusableWordId))
+                    .findFirst()
+                    .orElseThrow(() -> new ResponseStatusException(
+                            HttpStatus.INTERNAL_SERVER_ERROR, "Không thể tải từ vựng vừa được liên kết."));
+        }
+
+        // 3. Create new word (APPROVED because manual input) and link to set
+        Integer maxOrder = jdbc.queryForObject(
+                "SELECT COALESCE(MAX(order_index) + 1, 0) FROM vocabulary_set_words WHERE set_id = ? AND deleted_at IS NULL",
+                Integer.class, setId);
         int orderIndex = maxOrder != null ? maxOrder : 0;
 
         jdbc.update("""
-                INSERT INTO vocabulary_items (id, set_id, word, ipa, part_of_speech, meaning, meaning_source, meaning_edited, example, example_meaning, level, audio_url, audio_region, word_family, term_type, dictionary_source_url, starred, order_index, created_at, updated_at)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, false, ?, now(), now())
-                """, wordId, setId, word, ipa, pos, meaning, meaningSource, meaningEdited,
-                example, exampleMeaning, level, audioUrl, audioRegion, wordFamily, termType, dictionarySourceUrl, orderIndex);
+                INSERT INTO vocabulary_items (
+                    id, set_id, word, lemma, ipa, part_of_speech, pos_norm, meaning, meaning_source, meaning_edited,
+                    example, example_meaning, level, audio_url, audio_region, word_family, term_type,
+                    dictionary_source_url, approval_status, edited_by_admin, starred, order_index, created_at, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'APPROVED', ?, false, ?, now(), now())
+                """, wordId, setId, word, lemma, ipa, pos, normalizePosKey(pos), meaning, meaningSource, meaningEdited,
+                example, exampleMeaning, level, audioUrl, audioRegion, wordFamily, termType, dictionarySourceUrl,
+                meaningEdited, orderIndex);
+        linkWordToSet(setId, wordId, example);
         replaceSenses(wordId, senses);
         replaceRelatedForms(wordId, req.relatedForms());
+        syncSetWordCount(setId);
 
-        jdbc.update("UPDATE vocabulary_test_sets SET word_count = (SELECT count(*) FROM vocabulary_items WHERE set_id = ?), updated_at = now() WHERE id = ?", setId, setId);
-
-        return getWordsForSet(setId, null).stream()
+        return getWordsForSet(setId, null, true).stream()
                 .filter(created -> created.id().equals(wordId))
                 .findFirst()
                 .orElseThrow(() -> new ResponseStatusException(
@@ -2137,7 +2303,7 @@ public class VocabularyService {
             throw new IllegalArgumentException("Mỗi lần chỉ được nhập tối đa 5.000 từ.");
         }
         Integer setCount = jdbc.queryForObject(
-                "SELECT count(*) FROM vocabulary_test_sets WHERE id = ?", Integer.class, setId);
+                "SELECT count(*) FROM vocabulary_test_sets WHERE id = ? AND deleted_at IS NULL", Integer.class, setId);
         if (setCount == null || setCount == 0) {
             throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Không tìm thấy bộ từ vựng: " + setId);
         }
@@ -2161,22 +2327,42 @@ public class VocabularyService {
 
     @Transactional
     public int fillMissingAudioUrls(String setId) {
+        return fillMissingAudioUrls(setId, null);
+    }
+
+    @Transactional
+    public int fillMissingAudioUrls(String setId, String origin) {
         List<AudioSyncTarget> targets;
-        if (setId == null || setId.isBlank()) {
+        boolean hasSetId = setId != null && !setId.isBlank();
+        boolean hasOrigin = origin != null && !origin.isBlank() && !"ALL".equalsIgnoreCase(origin);
+        if (!hasSetId && !hasOrigin) {
             targets = jdbc.query(
                     """
                     SELECT id, word FROM vocabulary_items
-                    WHERE audio_url IS NULL OR BTRIM(audio_url) = ''
+                    WHERE deleted_at IS NULL AND (audio_url IS NULL OR BTRIM(audio_url) = '')
                     """,
                     (rs, rowNum) -> new AudioSyncTarget(rs.getString("id"), rs.getString("word")));
         } else {
-            targets = jdbc.query(
-                    """
-                    SELECT id, word FROM vocabulary_items
-                    WHERE set_id = ? AND (audio_url IS NULL OR BTRIM(audio_url) = '')
-                    """,
+            StringBuilder sql = new StringBuilder("""
+                    SELECT DISTINCT w.id, w.word
+                    FROM vocabulary_set_words sw
+                    JOIN vocabulary_items w ON w.id = sw.word_id
+                    JOIN vocabulary_test_sets s ON s.id = sw.set_id
+                    WHERE sw.deleted_at IS NULL AND w.deleted_at IS NULL AND s.deleted_at IS NULL
+                      AND (w.audio_url IS NULL OR BTRIM(w.audio_url) = '')
+                    """);
+            List<Object> args = new ArrayList<>();
+            if (setId != null && !setId.isBlank()) {
+                sql.append(" AND sw.set_id = ?");
+                args.add(setId.trim());
+            }
+            if (origin != null && !origin.isBlank() && !"ALL".equalsIgnoreCase(origin)) {
+                sql.append(" AND s.origin = ?");
+                args.add(origin.trim().toUpperCase(Locale.ROOT));
+            }
+            targets = jdbc.query(sql.toString(),
                     (rs, rowNum) -> new AudioSyncTarget(rs.getString("id"), rs.getString("word")),
-                    setId);
+                    args.toArray());
         }
         if (targets.isEmpty()) return 0;
 
@@ -2189,7 +2375,7 @@ public class VocabularyService {
         jdbc.batchUpdate(
                 """
                 UPDATE vocabulary_items SET audio_url = ?, updated_at = now()
-                WHERE id = ? AND (audio_url IS NULL OR BTRIM(audio_url) = '')
+                WHERE id = ? AND deleted_at IS NULL AND (audio_url IS NULL OR BTRIM(audio_url) = '')
                 """,
                 updates);
         return updates.size();
@@ -2198,6 +2384,7 @@ public class VocabularyService {
     @Transactional
     public VocabularyWord updateWord(String wordId, UpdateWordRequest req) {
         String word = req.word() != null ? req.word().trim() : "";
+        String lemma = word.isBlank() ? "" : normalizeLemma(word);
         String ipa = req.ipa() != null ? req.ipa().trim() : "";
         String pos = req.partOfSpeech() != null ? req.partOfSpeech().trim() : "";
         List<VocabularySenseInput> senses = normalizeSenses(req.senses(), pos, req.subCategory(), req.meaning(),
@@ -2220,11 +2407,14 @@ public class VocabularyService {
         int rows = jdbc.update("""
                 UPDATE vocabulary_items SET
                     word = CASE WHEN ? != '' THEN ? ELSE word END,
+                    lemma = CASE WHEN ? != '' THEN ? ELSE lemma END,
                     ipa = ?,
                     part_of_speech = ?,
+                    pos_norm = ?,
                     meaning = ?,
                     meaning_source = COALESCE(?, meaning_source),
                     meaning_edited = COALESCE(?, meaning_edited),
+                    edited_by_admin = TRUE,
                     example = ?,
                     example_meaning = ?,
                     level = ?,
@@ -2234,8 +2424,8 @@ public class VocabularyService {
                     term_type = COALESCE(?, term_type),
                     dictionary_source_url = COALESCE(?, dictionary_source_url),
                     updated_at = now()
-                WHERE id = ?
-                """, word, word, ipa, pos, meaning, meaningSource, meaningEdited,
+                WHERE id = ? AND deleted_at IS NULL
+                """, word, word, lemma, lemma, ipa, pos, normalizePosKey(pos), meaning, meaningSource, meaningEdited,
                 example, exampleMeaning, level, audioUrl, audioRegion, wordFamily, termType,
                 dictionarySourceUrl, wordId);
 
@@ -2247,25 +2437,128 @@ public class VocabularyService {
         if (req.relatedForms() != null) {
             replaceRelatedForms(wordId, req.relatedForms());
         }
-        List<VocabularyWord> found = jdbc.query("SELECT id, set_id, word, ipa, part_of_speech, meaning, meaning_source, meaning_edited, example, example_meaning, level, audio_url, audio_region, word_family, term_type, dictionary_source_url, starred, 'NEW' AS status FROM vocabulary_items WHERE id = ?", (rs, rowNum) -> mapWord(rs), wordId);
+        List<VocabularyWord> found = jdbc.query(
+                "SELECT id, set_id, word, ipa, part_of_speech, meaning, meaning_source, meaning_edited, example, example_meaning, level, audio_url, audio_region, word_family, term_type, dictionary_source_url, starred, 'NEW' AS status FROM vocabulary_items WHERE id = ? AND deleted_at IS NULL",
+                (rs, rowNum) -> mapWord(rs), wordId);
         return loadSenses(found).get(0);
     }
 
     @Transactional
     public void deleteWord(String wordId) {
         List<DeletedVocabularyWord> words = jdbc.query(
-                "SELECT set_id, word FROM vocabulary_items WHERE id = ?",
+                "SELECT set_id, word FROM vocabulary_items WHERE id = ? AND deleted_at IS NULL",
                 (rs, rowNum) -> new DeletedVocabularyWord(rs.getString("set_id"), rs.getString("word")),
                 wordId);
-        List<String> setIds = words.stream().map(DeletedVocabularyWord::setId).toList();
-        if (setIds.isEmpty()) {
+        if (words.isEmpty()) {
             throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Không tìm thấy từ vựng: " + wordId);
         }
-        String setId = setIds.get(0);
         String word = words.get(0).word();
-        jdbc.update("DELETE FROM vocabulary_items WHERE id = ?", wordId);
-        jdbc.update("UPDATE vocabulary_test_sets SET word_count = (SELECT count(*) FROM vocabulary_items WHERE set_id = ?), updated_at = now() WHERE id = ?", setId, setId);
+        List<String> affectedSetIds = jdbc.queryForList(
+                "SELECT DISTINCT set_id FROM vocabulary_set_words WHERE word_id = ? AND deleted_at IS NULL",
+                String.class, wordId);
+
+        jdbc.update("UPDATE vocabulary_set_words SET deleted_at = now(), deleted_with_set = FALSE WHERE word_id = ? AND deleted_at IS NULL", wordId);
+        jdbc.update("UPDATE vocabulary_items SET deleted_at = now(), updated_at = now() WHERE id = ? AND deleted_at IS NULL", wordId);
+
+        for (String affectedSetId : affectedSetIds) {
+            syncSetWordCount(affectedSetId);
+        }
+        if (words.get(0).setId() != null && !affectedSetIds.contains(words.get(0).setId())) {
+            syncSetWordCount(words.get(0).setId());
+        }
         cleanupDeletedVocabularyImportHistoryForWord(word);
+    }
+
+    @Transactional
+    public void moveWordToSet(String wordId, String fromSetId, String targetSetId) {
+        if (targetSetId == null || targetSetId.isBlank()) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Bộ từ vựng đích không hợp lệ.");
+        }
+        Integer wordExists = jdbc.queryForObject(
+                "SELECT count(*) FROM vocabulary_items WHERE id = ? AND deleted_at IS NULL", Integer.class, wordId);
+        if (wordExists == null || wordExists == 0) {
+            throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Không tìm thấy từ vựng: " + wordId);
+        }
+        Integer targetExists = jdbc.queryForObject(
+                "SELECT count(*) FROM vocabulary_test_sets WHERE id = ? AND deleted_at IS NULL", Integer.class, targetSetId);
+        if (targetExists == null || targetExists == 0) {
+            throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Không tìm thấy bộ từ vựng đích: " + targetSetId);
+        }
+
+        if (fromSetId != null && !fromSetId.isBlank() && !fromSetId.equals(targetSetId)) {
+            jdbc.update("""
+                    UPDATE vocabulary_set_words
+                    SET deleted_at = now()
+                    WHERE set_id = ? AND word_id = ? AND deleted_at IS NULL
+                    """, fromSetId, wordId);
+        }
+
+        linkWordToSet(targetSetId, wordId, null);
+
+        if (fromSetId == null || fromSetId.isBlank()) {
+            jdbc.update("UPDATE vocabulary_items SET set_id = ?, updated_at = now() WHERE id = ? AND set_id IS NULL", targetSetId, wordId);
+        } else {
+            jdbc.update("UPDATE vocabulary_items SET set_id = ?, updated_at = now() WHERE id = ? AND (set_id = ? OR set_id IS NULL)", targetSetId, wordId, fromSetId);
+            syncSetWordCount(fromSetId);
+        }
+        syncSetWordCount(targetSetId);
+    }
+
+    private String normalizeLemma(String word) {
+        if (word == null) return "";
+        return word.trim().replaceAll("\\s+", " ").toLowerCase(Locale.ROOT);
+    }
+
+    private String normalizePosKey(String pos) {
+        return VocabularyPartOfSpeech.normalizeCanonicalPosKey(pos);
+    }
+
+    private String findReusableWordId(String lemma, String pos) {
+        if (lemma == null || lemma.isBlank()) return null;
+        String posKey = normalizePosKey(pos);
+        List<String> found = jdbc.queryForList("""
+                SELECT id
+                FROM vocabulary_items
+                WHERE deleted_at IS NULL
+                  AND (lemma = ? OR lower(regexp_replace(trim(word), '\\s+', ' ', 'g')) = ?)
+                  AND pos_norm = ?
+                ORDER BY edited_by_admin DESC,
+                         CASE WHEN approval_status = 'APPROVED' THEN 0 ELSE 1 END,
+                         created_at ASC,
+                         id ASC
+                LIMIT 1
+                """, String.class, lemma, lemma, posKey);
+        return found.isEmpty() ? null : found.get(0);
+    }
+
+    private void linkWordToSet(String setId, String wordId, String contextSentence) {
+        Integer maxOrder = jdbc.queryForObject(
+                "SELECT COALESCE(MAX(order_index) + 1, 0) FROM vocabulary_set_words WHERE set_id = ? AND deleted_at IS NULL",
+                Integer.class, setId);
+        int orderIndex = maxOrder != null ? maxOrder : 0;
+        jdbc.update("""
+                INSERT INTO vocabulary_set_words (set_id, word_id, order_index, context_sentence, deleted_at, deleted_with_set, created_at)
+                VALUES (?, ?, ?, NULLIF(?, ''), NULL, FALSE, now())
+                ON CONFLICT (set_id, word_id) DO UPDATE SET
+                    deleted_at = NULL,
+                    deleted_with_set = FALSE,
+                    context_sentence = COALESCE(NULLIF(EXCLUDED.context_sentence, ''), vocabulary_set_words.context_sentence)
+                """, setId, wordId, orderIndex, contextSentence == null ? "" : contextSentence);
+    }
+
+    private void syncSetWordCount(String setId) {
+        if (setId == null || setId.isBlank()) return;
+        jdbc.update("""
+                UPDATE vocabulary_test_sets
+                SET word_count = (
+                    SELECT count(*)
+                    FROM vocabulary_set_words sw
+                    JOIN vocabulary_items w ON w.id = sw.word_id
+                    WHERE sw.set_id = ? AND sw.deleted_at IS NULL AND w.deleted_at IS NULL
+                ),
+                    updated_at = now()
+                WHERE id = ? AND deleted_at IS NULL
+                """, setId, setId);
     }
 
     private void cleanupDeletedVocabularyImportHistoryBulk(List<String> deletedWords) {
@@ -2309,7 +2602,8 @@ public class VocabularyService {
                   AND NOT EXISTS (
                       SELECT 1
                       FROM vocabulary_items remaining
-                      WHERE lower(trim(remaining.word)) = deleted.normalized_word
+                      WHERE remaining.deleted_at IS NULL
+                        AND lower(trim(remaining.word)) = deleted.normalized_word
                   )
                 """);
         jdbc.update("""
@@ -2372,7 +2666,7 @@ public class VocabularyService {
 
     private void cleanupDeletedVocabularyImportHistoryForWord(String normalizedWord) {
         Integer remainingWords = jdbc.queryForObject(
-                "SELECT count(*) FROM vocabulary_items WHERE lower(trim(word)) = lower(trim(?))",
+                "SELECT count(*) FROM vocabulary_items WHERE deleted_at IS NULL AND lower(trim(word)) = lower(trim(?))",
                 Integer.class, normalizedWord);
         if (remainingWords != null && remainingWords > 0) return;
 
@@ -2449,6 +2743,8 @@ public class VocabularyService {
         }
     }
 
+    private record AffectedVocabularyWord(String id, String word) { }
+
     private record DeletedVocabularyWord(String setId, String word) { }
 
     static String vocabularyAudioUrl(String audioUrl, String word) {
@@ -2463,6 +2759,7 @@ public class VocabularyService {
     @Transactional
     public void toggleStar(String wordId, UUID userId) {
         if (userId == null) return;
+        String resolvedWordId = resolveCanonicalWordId(wordId);
 
         String upsert = """
                 INSERT INTO user_vocabulary_progress (user_id, word_id, status, starred, updated_at)
@@ -2471,12 +2768,13 @@ public class VocabularyService {
                     starred = NOT user_vocabulary_progress.starred,
                     updated_at = now()
                 """;
-        jdbc.update(upsert, userId, wordId);
+        jdbc.update(upsert, userId, resolvedWordId);
     }
 
     @Transactional
     public void updateWordStatus(String wordId, String status, UUID userId) {
         if (userId == null) return;
+        String resolvedWordId = resolveCanonicalWordId(wordId);
 
         String upsert = """
                 INSERT INTO user_vocabulary_progress (user_id, word_id, status, starred, review_count, last_reviewed_at, updated_at)
@@ -2487,7 +2785,22 @@ public class VocabularyService {
                     last_reviewed_at = now(),
                     updated_at = now()
                 """;
-        jdbc.update(upsert, userId, wordId, status);
+        jdbc.update(upsert, userId, resolvedWordId, status);
+    }
+
+    public String resolveCanonicalWordId(String wordId) {
+        if (wordId == null || wordId.isBlank()) return wordId;
+        String current = wordId.trim();
+        for (int depth = 0; depth < 5; depth++) {
+            List<String> next = jdbc.queryForList(
+                    "SELECT merged_into_id FROM vocabulary_items WHERE id = ?",
+                    String.class, current);
+            if (next.isEmpty() || next.getFirst() == null || next.getFirst().isBlank() || next.getFirst().equals(current)) {
+                return current;
+            }
+            current = next.getFirst();
+        }
+        return current;
     }
 
     @Transactional
@@ -2546,9 +2859,10 @@ public class VocabularyService {
             List<String> foundSets = jdbc.query(
                     """
                     SELECT id FROM vocabulary_test_sets
-                    WHERE LOWER(category) = LOWER(?)
+                    WHERE deleted_at IS NULL
+                      AND (LOWER(category) = LOWER(?)
                        OR LOWER(title) = LOWER(?)
-                       OR LOWER(title) = LOWER(?)
+                       OR LOWER(title) = LOWER(?))
                     ORDER BY CASE WHEN LOWER(category) = LOWER(?) THEN 0 ELSE 1 END
                     LIMIT 1
                     """,
@@ -2560,8 +2874,8 @@ public class VocabularyService {
                 setId = "set-" + slugify(topic);
                 String title = "Từ vựng: " + topic;
                 jdbc.update("""
-                        INSERT INTO vocabulary_test_sets (id, title, year, category, word_count, status, created_at, updated_at)
-                        VALUES (?, ?, '2024', ?, 0, 'PUBLISHED', now(), now())
+                        INSERT INTO vocabulary_test_sets (id, title, year, category, word_count, status, origin, created_at, updated_at)
+                        VALUES (?, ?, '2024', ?, 0, 'PUBLISHED', 'IMPORT', now(), now())
                         ON CONFLICT (id) DO NOTHING
                         """, setId, title, topic);
             }
@@ -2594,8 +2908,8 @@ public class VocabularyService {
 
         // Ensure target set exists in vocabulary_test_sets to satisfy foreign key constraint
         jdbc.update("""
-                INSERT INTO vocabulary_test_sets (id, title, year, category, word_count, status, release_at, created_at, updated_at)
-                VALUES (?, ?, '2024', ?, 0, 'PUBLISHED', COALESCE(?, now()), now(), now())
+                INSERT INTO vocabulary_test_sets (id, title, year, category, word_count, status, origin, release_at, created_at, updated_at)
+                VALUES (?, ?, '2024', ?, 0, 'PUBLISHED', 'IMPORT', COALESCE(?, now()), now(), now())
                 ON CONFLICT (id) DO UPDATE SET
                     title = CASE WHEN vocabulary_test_sets.title LIKE 'Bộ từ vựng: %' AND EXCLUDED.title NOT LIKE 'Bộ từ vựng: %' THEN EXCLUDED.title ELSE vocabulary_test_sets.title END,
                     category = CASE WHEN vocabulary_test_sets.category = 'General' AND EXCLUDED.category <> 'General' THEN EXCLUDED.category ELSE vocabulary_test_sets.category END,
@@ -2603,31 +2917,40 @@ public class VocabularyService {
                         WHEN ?::timestamptz IS NULL THEN COALESCE(vocabulary_test_sets.release_at, now())
                         ELSE EXCLUDED.release_at
                     END,
+                    deleted_at = NULL,
                     updated_at = now()
                 """, setId, setTitle, setCategory, releaseAt, releaseAt);
 
-        // Upsert into vocabulary_items
+        String lemma = normalizeLemma(word);
+        // Upsert / reuse vocabulary_items & vocabulary_set_words
         boolean createSeparateMeaning = "CREATE_NEW".equals(data.path("duplicateResolution").asText());
-        List<String> existing = createSeparateMeaning ? List.of() : jdbc.query(
+        List<String> existingInSet = createSeparateMeaning ? List.of() : jdbc.query(
                 """
-                SELECT id FROM vocabulary_items
-                WHERE set_id = ? AND LOWER(TRIM(word)) = LOWER(TRIM(?))
-                ORDER BY order_index, id
+                SELECT w.id
+                FROM vocabulary_set_words sw
+                JOIN vocabulary_items w ON w.id = sw.word_id
+                WHERE sw.set_id = ? AND sw.deleted_at IS NULL AND w.deleted_at IS NULL
+                  AND (w.lemma = ? OR LOWER(TRIM(w.word)) = LOWER(TRIM(?)))
+                  AND w.pos_norm = ?
+                ORDER BY sw.order_index, w.id
                 LIMIT 1
                 """,
                 (rs, rowNum) -> rs.getString("id"),
-                setId, word);
+                setId, lemma, word, normalizePosKey(pos));
 
         String wordId;
-        if (!existing.isEmpty()) {
-            wordId = existing.get(0);
+        if (!existingInSet.isEmpty()) {
+            wordId = existingInSet.get(0);
             jdbc.update("""
                     UPDATE vocabulary_items SET
+                        lemma = COALESCE(NULLIF(lemma, ''), ?),
                         ipa = COALESCE(NULLIF(?, ''), ipa),
                         part_of_speech = COALESCE(NULLIF(?, ''), part_of_speech),
+                        pos_norm = ?,
                         meaning = ?,
                         meaning_source = ?,
                         meaning_edited = ?,
+                        edited_by_admin = edited_by_admin OR ?,
                         example = COALESCE(NULLIF(?, ''), example),
                         example_meaning = COALESCE(NULLIF(?, ''), example_meaning),
                         level = ?,
@@ -2639,16 +2962,46 @@ public class VocabularyService {
                         word_family = COALESCE(NULLIF(?, ''), word_family),
                         updated_at = now()
                     WHERE id = ?
-                    """, ipa, pos, meaning, meaningSource, meaningEdited, example, exampleMeaning, level,
+                    """, lemma, ipa, pos, normalizePosKey(pos), meaning, meaningSource, meaningEdited, meaningEdited, example, exampleMeaning, level,
                     suppliedAudioUrl, suppliedAudioUrl, audioUrl, wordFamily, wordId);
         } else {
-            String wordSlug = slugify(word);
-            wordId = "w-" + wordSlug.substring(0, Math.min(wordSlug.length(), 53))
-                    + "-" + UUID.randomUUID().toString().substring(0, 8);
-            jdbc.update("""
-                    INSERT INTO vocabulary_items (id, set_id, word, ipa, part_of_speech, meaning, meaning_source, meaning_edited, example, example_meaning, level, audio_url, word_family, starred, order_index, created_at, updated_at)
-                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, false, (SELECT COALESCE(MAX(order_index) + 1, 0) FROM vocabulary_items WHERE set_id = ?), now(), now())
-                    """, wordId, setId, word, ipa, pos, meaning, meaningSource, meaningEdited, example, exampleMeaning, level, audioUrl, wordFamily, setId);
+            String reusableWordId = createSeparateMeaning ? null : findReusableWordId(lemma, pos);
+            if (reusableWordId != null) {
+                wordId = reusableWordId;
+                jdbc.update("""
+                        UPDATE vocabulary_items SET
+                            set_id = COALESCE(set_id, ?),
+                            ipa = COALESCE(NULLIF(ipa, ''), ?),
+                            example = COALESCE(NULLIF(example, ''), ?),
+                            example_meaning = COALESCE(NULLIF(example_meaning, ''), ?),
+                            audio_url = CASE
+                                WHEN ? <> '' AND (audio_url IS NULL OR BTRIM(audio_url) = '') THEN ?
+                                WHEN audio_url IS NULL OR BTRIM(audio_url) = '' THEN ?
+                                ELSE audio_url
+                            END,
+                            word_family = COALESCE(NULLIF(word_family, ''), ?),
+                            approval_status = 'APPROVED',
+                            updated_at = now()
+                        WHERE id = ?
+                        """, setId, ipa, example, exampleMeaning, suppliedAudioUrl, suppliedAudioUrl, audioUrl, wordFamily, wordId);
+            } else {
+                String wordSlug = slugify(word);
+                wordId = "w-" + wordSlug.substring(0, Math.min(wordSlug.length(), 53))
+                        + "-" + UUID.randomUUID().toString().substring(0, 8);
+                jdbc.update("""
+                        INSERT INTO vocabulary_items (
+                            id, set_id, word, lemma, ipa, part_of_speech, pos_norm, meaning, meaning_source, meaning_edited,
+                            example, example_meaning, level, audio_url, word_family, approval_status, edited_by_admin,
+                            starred, order_index, created_at, updated_at
+                        ) VALUES (
+                            ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'APPROVED', ?, false,
+                            (SELECT COALESCE(MAX(order_index) + 1, 0) FROM vocabulary_set_words WHERE set_id = ? AND deleted_at IS NULL),
+                            now(), now()
+                        )
+                        """, wordId, setId, word, lemma, ipa, pos, normalizePosKey(pos), meaning, meaningSource, meaningEdited,
+                        example, exampleMeaning, level, audioUrl, wordFamily, meaningEdited, setId);
+            }
+            linkWordToSet(setId, wordId, example);
         }
         if (importedSenses.isEmpty()) {
             upsertSense(wordId, pos, subCategory, meaning, example, exampleMeaning, "", "");
@@ -2660,7 +3013,7 @@ public class VocabularyService {
         }
 
         // Update word count
-        jdbc.update("UPDATE vocabulary_test_sets SET word_count = (SELECT count(*) FROM vocabulary_items WHERE set_id = ?), updated_at = now() WHERE id = ?", setId, setId);
+        syncSetWordCount(setId);
     }
 
     private List<VocabularySenseInput> readImportedSenses(JsonNode sensesNode) {
@@ -2765,12 +3118,12 @@ public class VocabularyService {
         String relationSql = """
                 SELECT r.source_word_id AS owner_id, w.id, w.word, w.part_of_speech, r.relation_type
                 FROM vocabulary_item_relations r
-                JOIN vocabulary_items w ON w.id = r.related_word_id
+                JOIN vocabulary_items w ON w.id = r.related_word_id AND w.deleted_at IS NULL
                 WHERE r.source_word_id IN (%s)
                 UNION
                 SELECT r.related_word_id AS owner_id, w.id, w.word, w.part_of_speech, r.relation_type
                 FROM vocabulary_item_relations r
-                JOIN vocabulary_items w ON w.id = r.source_word_id
+                JOIN vocabulary_items w ON w.id = r.source_word_id AND w.deleted_at IS NULL
                 WHERE r.related_word_id IN (%s)
                 ORDER BY owner_id, word
                 """.formatted(placeholders, placeholders);
@@ -2828,7 +3181,7 @@ public class VocabularyService {
                 throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Không thể liên kết từ với chính nó.");
             }
             Integer exists = jdbc.queryForObject(
-                    "SELECT count(*) FROM vocabulary_items WHERE id = ?", Integer.class, relatedWordId);
+                    "SELECT count(*) FROM vocabulary_items WHERE id = ? AND deleted_at IS NULL", Integer.class, relatedWordId);
             if (exists == null || exists == 0) {
                 throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Không tìm thấy từ được liên kết.");
             }

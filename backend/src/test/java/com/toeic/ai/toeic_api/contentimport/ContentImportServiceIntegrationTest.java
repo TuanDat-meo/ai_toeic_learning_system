@@ -11,6 +11,7 @@ import org.springframework.mock.web.MockMultipartFile;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
 import java.util.Map;
+import java.util.UUID;
 import com.toeic.ai.toeic_api.grammar.GrammarService;
 import com.toeic.ai.toeic_api.vocabulary.VocabularyService;
 
@@ -32,6 +33,42 @@ class ContentImportServiceIntegrationTest {
 
     @Autowired
     private JdbcTemplate jdbcTemplate;
+
+    @Test
+    void importsLegacyGrammarSourceUsingTheDefaultSystemGroup() throws Exception {
+        String suffix = java.util.UUID.randomUUID().toString().replace("-", "");
+        String code = "CD" + suffix.substring(0, 12).toUpperCase(java.util.Locale.ROOT);
+        String title = "Phát Âm import test " + suffix;
+        var file = new MockMultipartFile("file", "Chuyen_De_01_Phat_Am.json", "application/json",
+                """
+                {
+                  "id": 1,
+                  "topicCode": "%s",
+                  "codeName": "Phat_Am",
+                  "titleVi": "%s",
+                  "titleEn": "Pronunciation",
+                  "category": "Ngữ Âm (Phonetics)",
+                  "description": "Quy tắc phát âm tiếng Anh.",
+                  "coreTheory": "Hệ thống âm và quy tắc phát âm.",
+                  "jsonFile": "Chuyen_De_01_Phat_Am.json",
+                  "markdownFile": "Chuyen_De_01_Phat_Am.md"
+                }
+                """.formatted(code, title).getBytes(java.nio.charset.StandardCharsets.UTF_8));
+
+        assertThat(jdbcTemplate.queryForObject(
+                "SELECT count(*) FROM grammar_categories WHERE code = 'other' AND is_system",
+                Integer.class)).isEqualTo(1);
+
+        var preview = previewGrammar(file);
+        assertThat(preview.batch().validCount()).isEqualTo(1);
+
+        var published = importService.publish(preview.batch().id(), null);
+
+        assertThat(published.publishedCount()).isEqualTo(1);
+        assertThat(jdbcTemplate.queryForObject(
+                "SELECT grammar_group FROM grammar_topics WHERE code = ?", String.class, code))
+                .isEqualTo("other");
+    }
 
     @Test
     void doesNotTreatDeletedGrammarTopicAsAnExistingImportDuplicate() {
@@ -233,17 +270,22 @@ class ContentImportServiceIntegrationTest {
 
     @Test
     void preservesMalformedNumberedVocabularyRowForEditingAndContinuesWithNextRow() {
+        String suffix = java.util.UUID.randomUUID().toString().replace("-", "")
+                .replace('0', 'g').replace('1', 'h').replace('2', 'i').replace('3', 'j').replace('4', 'k')
+                .replace('5', 'l').replace('6', 'm').replace('7', 'n').replace('8', 'o').replace('9', 'p');
+        String firstWord = "paytest" + suffix;
+        String secondWord = "PayableTest" + suffix;
         String text = """
                 Từ vựng    Phiên âm    Ví dụ
-                1267 pay(v/n) [pei]
+                1267 %s(v/n) [pei]
                 (v) trả, thanh toán
                 (n) tiền lương
                 1. Pay something back: trả lại tiền
                 2. Pay off a debt: trả hết nợ
                 3. Pay attention: chú ý
                 4. Pay something off: trả nợ
-                1268 Payable /ˈpeɪəbəl/ có thể trả
-                """;
+                1268 %s /ˈpeɪəbəl/ có thể trả
+                """.formatted(firstWord, secondWord);
 
         var preview = importService.previewExtractedText(
                 ContentType.VOCABULARY, "pay.pdf", text, null, null, "Test Vocabulary");
@@ -255,10 +297,10 @@ class ContentImportServiceIntegrationTest {
         assertThat(skipped.status()).isEqualTo("INVALID");
         assertThat(skipped.errors()).anyMatch(error -> error.contains("nhận dạng chắc chắn"));
         assertThat(skipped.rawData()).containsKey(DocumentContentRecognizer.RECOGNITION_SOURCE_FIELD);
-        assertThat(preview.items().get(1).normalizedData()).containsEntry("word", "Payable");
+        assertThat(preview.items().get(1).normalizedData()).containsEntry("word", secondWord);
 
         var updated = importService.updateVocabularyPreviewItem(preview.batch().id(), skipped.id(), Map.of(
-                "word", "pay",
+                "word", firstWord,
                 "meaning", "trả, thanh toán; tiền lương",
                 "partOfSpeech", "Verb",
                 "setName", "Test Vocabulary",
@@ -273,25 +315,28 @@ class ContentImportServiceIntegrationTest {
 
     @Test
     void updatesMultipleVocabularyPreviewRowsAndRevalidatesThemTogether() {
+        String suffix = java.util.UUID.randomUUID().toString().replace("-", "");
+        String firstWord = "abandon" + suffix;
+        String secondWord = "acceptance" + suffix;
         var file = new MockMultipartFile("file", "missing-meanings.json", "application/json",
                 """
                 [
-                  {"word":"abandon", "setName":"Test Vocabulary"},
-                  {"word":"acceptance", "setName":"Test Vocabulary"}
+                  {"word":"%s", "setName":"Test Vocabulary"},
+                  {"word":"%s", "setName":"Test Vocabulary"}
                 ]
-                """.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+                """.formatted(firstWord, secondWord).getBytes(java.nio.charset.StandardCharsets.UTF_8));
         var preview = previewVocabulary(file);
         assertThat(preview.batch().invalidCount()).isEqualTo(2);
 
         var updated = importService.updateVocabularyPreviewItems(preview.batch().id(), java.util.List.of(
                 new ContentImportService.VocabularyPreviewItemUpdate(preview.items().get(0).id(),
-                        Map.of("word", "abandon", "meaning", "từ bỏ", "setName", "Test Vocabulary")),
+                        Map.of("word", firstWord, "meaning", "từ bỏ", "setName", "Test Vocabulary")),
                 new ContentImportService.VocabularyPreviewItemUpdate(preview.items().get(1).id(),
-                        Map.of("word", "acceptance", "meaning", "sự chấp nhận", "setName", "Test Vocabulary"))));
+                        Map.of("word", secondWord, "meaning", "sự chấp nhận", "setName", "Test Vocabulary"))));
 
         assertThat(updated.batch().validCount()).isEqualTo(2);
         assertThat(updated.batch().invalidCount()).isZero();
-        assertThat(updated.items()).extracting(ContentImportService.PreviewItem::status)
+        assertThat(updated.items()).extracting(item -> java.util.Objects.requireNonNull(item).status())
                 .containsOnly("VALID");
     }
 
@@ -591,6 +636,19 @@ class ContentImportServiceIntegrationTest {
         String setId = jdbcTemplate.queryForObject(
                 "SELECT set_id FROM vocabulary_items WHERE lower(word) = lower(?) ORDER BY created_at DESC LIMIT 1",
                 String.class, word);
+        String wordId = jdbcTemplate.queryForObject(
+                "SELECT id FROM vocabulary_items WHERE lower(word) = lower(?) ORDER BY created_at DESC LIMIT 1",
+                String.class, word);
+        UUID studentId = UUID.randomUUID();
+        jdbcTemplate.update("""
+                INSERT INTO users (id, email, password_hash, full_name, role, status)
+                VALUES (?, ?, 'unused', 'Import history student', 'STUDENT', 'ACTIVE')
+                """, studentId, "import-history-" + studentId + "@test.local");
+        jdbcTemplate.update("""
+                INSERT INTO user_vocabulary_progress
+                    (user_id, word_id, status, starred, review_count, correct_count, incorrect_count)
+                VALUES (?, ?, 'LEARNING', TRUE, 3, 2, 1)
+                """, studentId, wordId);
         vocabularyService.deleteSet(setId);
 
         var publishedHistory = importService.getBatch(preview.batch().id(), 0, 20);
@@ -611,6 +669,14 @@ class ContentImportServiceIntegrationTest {
                 "SELECT count(*) FROM imported_content WHERE content_type = 'VOCABULARY' "
                         + "AND lower(trim(payload_json ->> 'word')) IN (lower(trim(?)), lower(trim(?)))",
                 Integer.class, word, secondWord)).isZero();
+        assertThat(jdbcTemplate.queryForObject(
+                "SELECT count(*) FROM vocabulary_items WHERE lower(word) IN (lower(?), lower(?)) "
+                        + "AND deleted_at IS NOT NULL",
+                Integer.class, word, secondWord)).isEqualTo(2);
+        assertThat(jdbcTemplate.queryForObject("""
+                SELECT concat_ws('|', status, starred, review_count, correct_count, incorrect_count)
+                FROM user_vocabulary_progress WHERE user_id = ? AND word_id = ?
+                """, String.class, studentId, wordId)).isEqualTo("LEARNING|t|3|2|1");
     }
 
     @Test
@@ -667,9 +733,11 @@ class ContentImportServiceIntegrationTest {
         var preview = importService.preview(
                 ContentType.VOCABULARY, file, null, null, setName, null);
         assertThat(preview.batch().releaseAt()).isNull();
-        var beforePublish = java.time.Instant.now().minusSeconds(1);
+        var beforePublish = jdbcTemplate.queryForObject(
+                "SELECT transaction_timestamp()", java.sql.Timestamp.class).toInstant();
         var published = importService.publish(preview.batch().id(), null);
-        var afterPublish = java.time.Instant.now().plusSeconds(1);
+        var afterPublish = jdbcTemplate.queryForObject(
+                "SELECT transaction_timestamp()", java.sql.Timestamp.class).toInstant();
 
         assertThat(published.status()).isEqualTo("PUBLISHED");
         String setId = jdbcTemplate.queryForObject(
@@ -806,7 +874,7 @@ class ContentImportServiceIntegrationTest {
         assertThat(inBatchDuplicate.duplicateOfData()).containsEntry("meaning", "Meaning");
         var duplicateFilter = importService.getBatch(preview.batch().id(), 0, 20, "DUPLICATE", null);
         assertThat(duplicateFilter.totalMatchingRecords()).isEqualTo(1);
-        assertThat(duplicateFilter.items()).extracting(ContentImportService.PreviewItem::rowNumber)
+        assertThat(duplicateFilter.items()).extracting(item -> java.util.Objects.requireNonNull(item).rowNumber())
                 .containsExactly(2);
 
         var published = importService.publish(preview.batch().id(), null);
@@ -831,7 +899,7 @@ class ContentImportServiceIntegrationTest {
         var searchFilter = importService.getBatch(
                 duplicatePreview.batch().id(), 0, 20, "ALL", uniqueWord.toUpperCase());
         assertThat(searchFilter.totalMatchingRecords()).isEqualTo(1);
-        assertThat(searchFilter.items()).extracting(ContentImportService.PreviewItem::duplicateSource)
+        assertThat(searchFilter.items()).extracting(item -> java.util.Objects.requireNonNull(item).duplicateSource())
                 .containsExactly("PUBLISHED");
         assertThatThrownBy(() -> importService.publish(preview.batch().id(), null))
                 .isInstanceOf(ResponseStatusException.class);

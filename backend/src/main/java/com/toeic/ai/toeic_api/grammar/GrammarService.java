@@ -16,7 +16,11 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
+import com.toeic.ai.toeic_api.vocabulary.VocabularyExtractionRequestedEvent;
+import com.toeic.ai.toeic_api.vocabulary.VocabularyExtractionService;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.context.event.ApplicationReadyEvent;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.context.event.EventListener;
 import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -35,6 +39,15 @@ public class GrammarService {
 
     private final JdbcTemplate jdbc;
     private final ObjectMapper objectMapper = new ObjectMapper();
+
+    @Autowired(required = false)
+    private ApplicationEventPublisher eventPublisher;
+
+    @Autowired(required = false)
+    private VocabularyExtractionService vocabularyExtractionService;
+
+    @Autowired(required = false)
+    private com.toeic.ai.toeic_api.questionbank.QuestionBankAggregationService questionBankAggregationService;
 
     public GrammarService(JdbcTemplate jdbc) {
         this.jdbc = jdbc;
@@ -67,6 +80,14 @@ public class GrammarService {
                            ) ORDER BY l.order_index)
                            FROM grammar_topic_vocabulary_words l
                            JOIN vocabulary_items v ON v.id = l.vocabulary_item_id
+                               AND v.deleted_at IS NULL
+                               AND (? OR v.approval_status = 'APPROVED')
+                               AND (? OR v.set_id IS NULL OR EXISTS (
+                                   SELECT 1 FROM vocabulary_test_sets vs
+                                   WHERE vs.id = v.set_id AND vs.deleted_at IS NULL
+                                     AND vs.status = 'PUBLISHED'
+                                     AND (vs.release_at IS NULL OR vs.release_at <= now())
+                               ))
                            WHERE l.topic_id = g.id
                        ), '[]'::jsonb)::text AS word_family_words,
                        COALESCE(p.completed_questions, 0) AS completed_questions,
@@ -135,14 +156,20 @@ public class GrammarService {
                 ORDER BY g.order_index ASC, g.id ASC
                 """;
 
-        Object[] args = new Object[11];
-        args[0] = userId;
-        for (int i = 1; i <= 9; i++) args[i] = userId;
-        args[10] = includeArchived;
+        Object[] args = new Object[13];
+        args[0] = includeArchived;
+        args[1] = includeArchived;
+        args[2] = userId;
+        for (int i = 3; i <= 11; i++) args[i] = userId;
+        args[12] = includeArchived;
         return jdbc.query(sql, this::mapTopicFull, args);
     }
 
     public GrammarTopic getTopic(String topicId, UUID userId) {
+        return getTopic(topicId, userId, false);
+    }
+
+    public GrammarTopic getTopic(String topicId, UUID userId, boolean includeUnapproved) {
         String sql = """
                 SELECT g.id, g.code, g.title, g.english_title, g.part, g.target_score, g.status,
                        g.summary, g.formula, g.source_url, g.source_notes,
@@ -161,6 +188,14 @@ public class GrammarService {
                            ) ORDER BY l.order_index)
                            FROM grammar_topic_vocabulary_words l
                            JOIN vocabulary_items v ON v.id = l.vocabulary_item_id
+                               AND v.deleted_at IS NULL
+                               AND (? OR v.approval_status = 'APPROVED')
+                               AND (? OR v.set_id IS NULL OR EXISTS (
+                                   SELECT 1 FROM vocabulary_test_sets vs
+                                   WHERE vs.id = v.set_id AND vs.deleted_at IS NULL
+                                     AND vs.status = 'PUBLISHED'
+                                     AND (vs.release_at IS NULL OR vs.release_at <= now())
+                               ))
                            WHERE l.topic_id = g.id
                        ), '[]'::jsonb)::text AS word_family_words,
                        COALESCE(p.completed_questions, 0) AS completed_questions,
@@ -227,10 +262,12 @@ public class GrammarService {
                 WHERE g.id = ? AND g.status <> 'ARCHIVED' AND g.deleted_at IS NULL
                 """;
 
-        Object[] args = new Object[11];
-        args[0] = userId;
-        for (int i = 1; i <= 9; i++) args[i] = userId;
-        args[10] = topicId;
+        Object[] args = new Object[13];
+        args[0] = includeUnapproved;
+        args[1] = includeUnapproved;
+        args[2] = userId;
+        for (int i = 3; i <= 11; i++) args[i] = userId;
+        args[12] = topicId;
         List<GrammarTopic> topics = jdbc.query(sql, this::mapTopicFull, args);
         if (topics.isEmpty()) {
             throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Không tìm thấy chủ điểm ngữ pháp: " + topicId);
@@ -358,6 +395,15 @@ public class GrammarService {
         if (req.wordFamilyWords() != null) {
             syncWordFamilyWords(id, req.wordFamilyWords());
         }
+        if (vocabularyExtractionService != null) {
+            vocabularyExtractionService.updateSourceTitleIfUnlocked(
+                    VocabularyExtractionService.SOURCE_GRAMMAR_TOPIC,
+                    id,
+                    title
+            );
+        }
+        publishGrammarTopicVocabExtraction(id, title);
+        publishGrammarQuestionBankAggregation(id, title);
 
         return getTopic(id, null);
     }
@@ -474,6 +520,15 @@ public class GrammarService {
         if (req.wordFamilyWords() != null) {
             syncWordFamilyWords(id, req.wordFamilyWords());
         }
+        if (vocabularyExtractionService != null) {
+            vocabularyExtractionService.updateSourceTitleIfUnlocked(
+                    VocabularyExtractionService.SOURCE_GRAMMAR_TOPIC,
+                    id,
+                    title
+            );
+        }
+        publishGrammarTopicVocabExtraction(id, title);
+        publishGrammarQuestionBankAggregation(id, title);
         return getTopic(id, null);
     }
 
@@ -534,6 +589,9 @@ public class GrammarService {
         }
         if (impact.userProgressCount() == 0 && impact.wordFamilyLinkCount() == 0) {
             try {
+                if (vocabularyExtractionService != null) {
+                    vocabularyExtractionService.markSourceOrphaned(VocabularyExtractionService.SOURCE_GRAMMAR_TOPIC, id);
+                }
                 int rows = jdbc.update("DELETE FROM grammar_topics WHERE id = ?", id);
                 if (rows == 0) throw new ResponseStatusException(HttpStatus.NOT_FOUND,
                         "Không tìm thấy chủ điểm: " + id);
@@ -555,6 +613,11 @@ public class GrammarService {
                     updated_at = now()
                 WHERE id = ?
                 """, id);
+        if (questionBankAggregationService != null) {
+            questionBankAggregationService.markSourceOrphaned(
+                    com.toeic.ai.toeic_api.questionbank.QuestionBankAggregationService.SOURCE_GRAMMAR_TOPIC,
+                    id);
+        }
     }
 
     @Transactional
@@ -572,6 +635,11 @@ public class GrammarService {
                 """, id);
         if (rows == 0) {
             throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Không tìm thấy chủ điểm: " + id);
+        }
+        if (questionBankAggregationService != null) {
+            questionBankAggregationService.markSourceOrphaned(
+                    com.toeic.ai.toeic_api.questionbank.QuestionBankAggregationService.SOURCE_GRAMMAR_TOPIC,
+                    id);
         }
     }
 
@@ -599,7 +667,9 @@ public class GrammarService {
             }
             throw new ResponseStatusException(HttpStatus.CONFLICT, "Chủ điểm chưa được lưu trữ.");
         }
-        return getTopic(id, null);
+        GrammarTopic restored = getTopic(id, null);
+        publishGrammarQuestionBankAggregation(id, restored.title());
+        return restored;
     }
 
     @Transactional
@@ -614,6 +684,8 @@ public class GrammarService {
         String questionsJson = toJsonString(currentQuestions);
 
         jdbc.update("UPDATE grammar_topics SET questions = ?::jsonb, updated_at = now() WHERE id = ?", questionsJson, topicId);
+        publishGrammarTopicVocabExtraction(topicId, topic.title());
+        publishGrammarQuestionBankAggregation(topicId, topic.title());
         return getTopic(topicId, null);
     }
 
@@ -639,6 +711,8 @@ public class GrammarService {
         currentQuestions.set(questionIndex, updatedQuestion);
         jdbc.update("UPDATE grammar_topics SET questions = ?::jsonb, updated_at = now() WHERE id = ?",
                 toJsonString(currentQuestions), topicId);
+        publishGrammarTopicVocabExtraction(topicId, topic.title());
+        publishGrammarQuestionBankAggregation(topicId, topic.title());
         return getTopic(topicId, null);
     }
 
@@ -658,6 +732,8 @@ public class GrammarService {
         }
         jdbc.update("UPDATE grammar_topics SET questions = ?::jsonb, updated_at = now() WHERE id = ?",
                 toJsonString(currentQuestions), topicId);
+        publishGrammarTopicVocabExtraction(topicId, topic.title());
+        publishGrammarQuestionBankAggregation(topicId, topic.title());
         return getTopic(topicId, null);
     }
 
@@ -739,6 +815,12 @@ public class GrammarService {
         }
         for (String id : ids) {
             jdbc.update("UPDATE grammar_topics SET status = ?, updated_at = now() WHERE id = ? AND status <> 'ARCHIVED'", status, id);
+            String title = jdbc.query(
+                    "SELECT title FROM grammar_topics WHERE id = ? AND status <> 'ARCHIVED'",
+                    rs -> rs.next() ? rs.getString("title") : null, id);
+            if (title != null) {
+                publishGrammarQuestionBankAggregation(id, title);
+            }
         }
     }
 
@@ -750,6 +832,8 @@ public class GrammarService {
                     "Không thể chuyển chủ điểm đã lưu trữ về bản nháp. Hãy khôi phục trước.");
         }
         jdbc.update("UPDATE grammar_topics SET status = 'DRAFT', updated_at = now() WHERE id = ?", id);
+        String title = jdbc.query("SELECT title FROM grammar_topics WHERE id = ?", rs -> rs.next() ? rs.getString("title") : null, id);
+        publishGrammarQuestionBankAggregation(id, title);
     }
 
     private void validatePublishableTopic(String status, List<Map<String, Object>> questions, String topicId) {
@@ -840,6 +924,13 @@ public class GrammarService {
                     || impact.toeicQuestionLinkCount() > 0 || impact.learningPathLinkCount() > 0) {
                 throw new ResponseStatusException(HttpStatus.CONFLICT,
                         "Không thể xóa hàng loạt vì có dữ liệu liên kết. Hãy lưu trữ chủ điểm để bảo toàn dữ liệu.");
+            }
+            if (vocabularyExtractionService != null) {
+                vocabularyExtractionService.markSourceOrphaned(VocabularyExtractionService.SOURCE_GRAMMAR_TOPIC, id);
+            }
+            if (questionBankAggregationService != null) {
+                questionBankAggregationService.markSourceOrphaned(
+                        com.toeic.ai.toeic_api.questionbank.QuestionBankAggregationService.SOURCE_GRAMMAR_TOPIC, id);
             }
             jdbc.update("DELETE FROM grammar_topics WHERE id = ?", id);
         }
@@ -1211,6 +1302,8 @@ public class GrammarService {
             validateTopic(title, englishTitle, part, targetScore, status, summary, formula, grammarGroup,
                     parentTopicId, difficulty, topicParts, theoryFields, metadataFields, exampleFields,
                     wordFamilyWords);
+        } else {
+            validateGrammarGroup(grammarGroup);
         }
 
         List<String> existing = jdbc.query(
@@ -1262,6 +1355,8 @@ public class GrammarService {
             if (wordFamilyWordsJson != null) {
                 syncWordFamilyWords(topicId, readWordFamilyWords(data.path("wordFamilyWords")));
             }
+            publishGrammarTopicVocabExtraction(topicId, title);
+            publishGrammarQuestionBankAggregation(topicId, title);
         } else {
             Integer maxOrder = jdbc.queryForObject(
                     "SELECT COALESCE(MAX(order_index) + 1, 0) FROM grammar_topics", Integer.class);
@@ -1283,6 +1378,69 @@ public class GrammarService {
             if (wordFamilyWordsJson != null) {
                 syncWordFamilyWords(topicId, readWordFamilyWords(data.path("wordFamilyWords")));
             }
+            publishGrammarTopicVocabExtraction(topicId, title);
+            publishGrammarQuestionBankAggregation(topicId, title);
+        }
+    }
+
+    private void publishGrammarQuestionBankAggregation(String topicId, String title) {
+        if (eventPublisher == null || questionBankAggregationService == null || topicId == null || topicId.isBlank()) {
+            return;
+        }
+        List<com.toeic.ai.toeic_api.questionbank.QuestionBankAggregationService.SourceQuestion> qbQuestions =
+                questionBankAggregationService.extractGrammarQuestionsFromTopic(topicId);
+        if (qbQuestions.isEmpty()) return;
+        if (questionBankAggregationService.areSourceQuestionsUnchanged(
+                com.toeic.ai.toeic_api.questionbank.QuestionBankAggregationService.SOURCE_GRAMMAR_TOPIC,
+                topicId, qbQuestions)) {
+            return;
+        }
+        eventPublisher.publishEvent(new com.toeic.ai.toeic_api.questionbank.QuestionBankAggregationRequestedEvent(
+                com.toeic.ai.toeic_api.questionbank.QuestionBankAggregationService.SOURCE_GRAMMAR_TOPIC,
+                topicId,
+                title,
+                qbQuestions
+        ));
+    }
+
+    private void publishGrammarTopicVocabExtraction(String topicId, String title) {
+        if (eventPublisher == null || vocabularyExtractionService == null || topicId == null || topicId.isBlank()) {
+            return;
+        }
+        vocabularyExtractionService.updateSourceTitleIfUnlocked(
+                VocabularyExtractionService.SOURCE_GRAMMAR_TOPIC, topicId, title);
+        List<String> wordIds = jdbc.queryForList(
+                "SELECT vocabulary_item_id FROM grammar_topic_vocabulary_words WHERE topic_id = ? ORDER BY order_index",
+                String.class, topicId);
+        List<VocabularyExtractionService.ExtractedWord> extracted = new ArrayList<>();
+        List<String> qJsonList = jdbc.query(
+                "SELECT questions::text FROM grammar_topics WHERE id = ?",
+                (rs, rowNum) -> rs.getString(1), topicId);
+        if (!qJsonList.isEmpty() && qJsonList.getFirst() != null) {
+            try {
+                JsonNode qArr = objectMapper.readTree(qJsonList.getFirst());
+                if (qArr.isArray()) {
+                    for (JsonNode q : qArr) {
+                        JsonNode vocabNode = q.path("vocabList");
+                        if (vocabNode.isArray()) {
+                            List<Map<String, Object>> vocabMaps = objectMapper.convertValue(
+                                    vocabNode, new TypeReference<List<Map<String, Object>>>() {});
+                            String context = q.path("questionText").asText(q.path("question").asText(""));
+                            extracted.addAll(vocabularyExtractionService.extractFromMapList(vocabMaps, context));
+                        }
+                    }
+                }
+            } catch (Exception ignored) {
+            }
+        }
+        if (!wordIds.isEmpty() || !extracted.isEmpty()) {
+            eventPublisher.publishEvent(new VocabularyExtractionRequestedEvent(
+                    VocabularyExtractionService.SOURCE_GRAMMAR_TOPIC,
+                    topicId,
+                    title,
+                    extracted,
+                    wordIds
+            ));
         }
     }
 
@@ -1624,17 +1782,13 @@ public class GrammarService {
         if (part == null || !TOEIC_PARTS.contains(formatPart(part))) {
             throw badRequest("Part TOEIC không hợp lệ.");
         }
-        if (grammarGroup == null || grammarGroup.isBlank()
-                || !Boolean.TRUE.equals(jdbc.query(
-                        "SELECT EXISTS(SELECT 1 FROM grammar_categories WHERE code = ?)",
-                        rs -> rs.next() && rs.getBoolean(1), grammarGroup))) {
-            throw badRequest("Chọn một nhóm ngữ pháp đang tồn tại.");
-        }
+        validateGrammarGroup(grammarGroup);
         if (toeicParts == null || toeicParts.size() > TOEIC_PARTS.size()
                 || toeicParts.stream().anyMatch(value -> !TOEIC_PARTS.contains(value))
                 || toeicParts.stream().distinct().count() != toeicParts.size()) {
             throw badRequest("Các Part TOEIC phải là Part 5, Part 6 hoặc Part 7.");
         }
+
         if (parentTopicId != null) {
             if (parentTopicId.isBlank()
                     || !Boolean.TRUE.equals(jdbc.query(
@@ -1674,6 +1828,15 @@ public class GrammarService {
             if (wordFamilyWords.size() > 100) {
                 throw badRequest("Một Word Family không được vượt quá 100 từ.");
             }
+        }
+    }
+
+    private void validateGrammarGroup(String grammarGroup) {
+        if (grammarGroup == null || grammarGroup.isBlank()
+                || !Boolean.TRUE.equals(jdbc.query(
+                        "SELECT EXISTS(SELECT 1 FROM grammar_categories WHERE code = ?)",
+                        rs -> rs.next() && rs.getBoolean(1), grammarGroup))) {
+            throw badRequest("Chọn một nhóm ngữ pháp đang tồn tại.");
         }
     }
 
@@ -1750,7 +1913,7 @@ public class GrammarService {
                 throw badRequest("Liên kết Word Family không hợp lệ.");
             }
             Boolean exists = jdbc.query(
-                    "SELECT EXISTS(SELECT 1 FROM vocabulary_items WHERE id = ?)",
+                    "SELECT EXISTS(SELECT 1 FROM vocabulary_items WHERE id = ? AND deleted_at IS NULL)",
                     rs -> rs.next() && rs.getBoolean(1), vocabularyItemId);
             if (!Boolean.TRUE.equals(exists)) {
                 throw badRequest("Không tìm thấy từ vựng được liên kết: " + vocabularyItemId);
@@ -1862,11 +2025,6 @@ public class GrammarService {
         } catch (Exception e) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Nội dung chuyên đề không thể chuyển thành JSON hợp lệ.", e);
         }
-    }
-
-    private String serializeJsonArray(JsonNode node) {
-        if (node == null || node.isNull() || node.isEmpty()) return "[]";
-        return node.toString();
     }
 
     private String serializeImportedTextArray(JsonNode array, JsonNode textFallback) {

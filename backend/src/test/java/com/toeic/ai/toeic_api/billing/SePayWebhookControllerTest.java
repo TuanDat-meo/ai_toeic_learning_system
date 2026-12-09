@@ -78,4 +78,18 @@ class SePayWebhookControllerTest {
                 .isInstanceOf(ResponseStatusException.class)
                 .hasMessageContaining("không hợp lệ");
     }
+
+    @Test
+    void acceptsLowercaseApikeySchemeAndCombinesDescriptionFields() {
+        PaymentTransactionService transactions = mock(PaymentTransactionService.class);
+        when(transactions.confirmSePayPayment("MBVCB TOEICREF123 REF", 199_000, null)).thenReturn(true);
+        SePayWebhookController controller = new SePayWebhookController(transactions, "test-token");
+
+        var response = controller.receive(
+                "apikey test-token",
+                new SePayWebhookRequest(456L, "in", 199_000L, "MBVCB", null, null, "TOEICREF123", "REF"));
+
+        assertThat(response.getStatusCode()).isEqualTo(HttpStatus.OK);
+        verify(transactions).confirmSePayPayment(eq("MBVCB TOEICREF123 REF"), eq(199_000L), isNull());
+    }
 }

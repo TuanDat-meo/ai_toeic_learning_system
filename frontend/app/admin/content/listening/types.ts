@@ -131,6 +131,7 @@ export interface DictationCardData {
 /** @deprecated — dùng ListeningQuestion thay thế */
 export interface DictationQuestion {
   id: number;
+  stableKey?: string;
   question?: string;
   part: 'Part 1' | 'Part 2' | 'Part 3' | 'Part 4';
   audioUrl: string;

@@ -3,8 +3,10 @@ package com.toeic.ai.toeic_api.learning;
 import java.util.UUID;
 
 import org.springframework.http.HttpStatus;
+import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.Authentication;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PatchMapping;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
@@ -14,8 +16,6 @@ import org.springframework.web.server.ResponseStatusException;
 
 import com.toeic.ai.toeic_api.user.ManagedUser;
 import com.toeic.ai.toeic_api.user.UserAccountService;
-
-import jakarta.validation.Valid;
 
 @RestController
 @RequestMapping("/api/study-plan")
@@ -49,6 +49,14 @@ public class StudyPlanController {
             @RequestBody StudyPlanService.UpdateStudyPlanRequest request,
             Authentication authentication) {
         return studyPlanService.updateStudyPlan(currentStudent(authentication), request);
+    }
+
+    @PatchMapping("/goal")
+    public ResponseEntity<StudyPlanService.StudyPlanResponse> updateGoal(
+            @RequestBody StudyPlanService.UpdateGoalRequest request,
+            Authentication authentication) {
+        var updated = studyPlanService.updateGoal(currentStudent(authentication), request);
+        return updated == null ? ResponseEntity.noContent().build() : ResponseEntity.ok(updated);
     }
 
     private UUID currentStudent(Authentication authentication) {

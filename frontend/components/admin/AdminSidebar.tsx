@@ -4,7 +4,12 @@ import { useEffect, useState } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { getCurrentUser, type AuthUser } from "@/lib/api/auth";
-import { getReports } from "@/lib/api/support";
+import {
+  getNotifications,
+  getReports,
+  getUnreadNotificationCount,
+} from "@/lib/api/support";
+import { computeAdminAlertBreakdown, formatBadgeCount } from "@/lib/notification-helpers";
 import { 
   LayoutDashboard, 
   BookA,
@@ -18,7 +23,6 @@ import {
   Megaphone,
   CreditCard,
   Receipt,
-  Bot,
   Database,
   Settings,
   Users,
@@ -61,7 +65,6 @@ const navGroups = [
   {
     title: "Hệ thống",
     items: [
-      { label: "Kiểm duyệt AI", href: "/admin/ai-review", icon: Bot },
       { label: "Dữ liệu", href: "/admin/data/import", icon: Database },
       { label: "Người dùng", href: "/admin/users", icon: Users },
       { label: "Cài đặt", href: "/admin/settings", icon: Settings },
@@ -73,7 +76,9 @@ export function AdminSidebar({ isOpen, onClose }: { isOpen: boolean; onClose: ()
   const pathname = usePathname();
   const [role, setRole] = useState<AuthUser["role"] | null>(null);
   const [roleLoadFailed, setRoleLoadFailed] = useState(false);
-  const [pendingReportCount, setPendingReportCount] = useState<number>(0);
+  const [supportBadgeCount, setSupportBadgeCount] = useState<number>(0);
+  const [userBadgeCount, setUserBadgeCount] = useState<number>(0);
+  const [billingBadgeCount, setBillingBadgeCount] = useState<number>(0);
 
   useEffect(() => {
     let active = true;
@@ -85,23 +90,31 @@ export function AdminSidebar({ isOpen, onClose }: { isOpen: boolean; onClose: ()
         if (active) setRoleLoadFailed(true);
       });
 
-    const refreshPending = () => {
-      getReports()
-        .then((reports) => {
-          if (active) {
-            const pending = reports.filter((r) => r.status === "PENDING").length;
-            setPendingReportCount(pending);
-          }
+    const refreshAlerts = () => {
+      Promise.all([
+        getReports().catch(() => []),
+        getNotifications(100).catch(() => []),
+        getUnreadNotificationCount().catch(() => 0),
+      ])
+        .then(([reports, notifs, unreadCount]) => {
+          if (!active) return;
+          const pending = reports.filter((r) => r.status === "PENDING");
+          const breakdown = computeAdminAlertBreakdown(notifs, pending, unreadCount);
+          setSupportBadgeCount(breakdown.supportBadgeCount);
+          setUserBadgeCount(breakdown.userBadgeCount);
+          setBillingBadgeCount(breakdown.billingBadgeCount);
         })
         .catch(() => {});
     };
 
-    refreshPending();
-    window.addEventListener("support-reports-updated", refreshPending);
+    refreshAlerts();
+    window.addEventListener("support-reports-updated", refreshAlerts);
+    window.addEventListener("notification-updated", refreshAlerts);
 
     return () => {
       active = false;
-      window.removeEventListener("support-reports-updated", refreshPending);
+      window.removeEventListener("support-reports-updated", refreshAlerts);
+      window.removeEventListener("notification-updated", refreshAlerts);
     };
   }, [pathname]);
 
@@ -166,12 +179,34 @@ export function AdminSidebar({ isOpen, onClose }: { isOpen: boolean; onClose: ()
                         ].join(" ")}
                       />
                       <span>{item.label}</span>
-                      {item.href === "/admin/support/reports" && pendingReportCount > 0 && (
-                        <span className="ml-auto rounded-full bg-amber-500 px-1.5 py-0.5 text-[10px] font-bold text-white tabular-nums shadow-xs">
-                          {pendingReportCount}
+                      {item.href === "/admin/support/reports" && supportBadgeCount > 0 && (
+                        <span
+                          aria-label={`${supportBadgeCount} phản hồi cần xử lý`}
+                          className="ml-auto rounded-full bg-amber-500 px-1.5 py-0.5 text-[10px] font-bold text-white tabular-nums shadow-xs"
+                        >
+                          {formatBadgeCount(supportBadgeCount)}
                         </span>
                       )}
-                      {active && (item.href !== "/admin/support/reports" || pendingReportCount === 0) && (
+                      {item.href === "/admin/billing/transactions" && billingBadgeCount > 0 && (
+                        <span
+                          aria-label={`${billingBadgeCount} giao dịch cần đối soát`}
+                          className="ml-auto rounded-full bg-orange-500 px-1.5 py-0.5 text-[10px] font-bold text-white tabular-nums shadow-xs"
+                        >
+                          {formatBadgeCount(billingBadgeCount)}
+                        </span>
+                      )}
+                      {item.href === "/admin/users" && userBadgeCount > 0 && (
+                        <span
+                          aria-label={`${userBadgeCount} người dùng mới chưa xem`}
+                          className="ml-auto rounded-full bg-rose-600 px-1.5 py-0.5 text-[10px] font-bold text-white tabular-nums shadow-xs"
+                        >
+                          {formatBadgeCount(userBadgeCount)}
+                        </span>
+                      )}
+                      {active &&
+                        !(item.href === "/admin/support/reports" && supportBadgeCount > 0) &&
+                        !(item.href === "/admin/billing/transactions" && billingBadgeCount > 0) &&
+                        !(item.href === "/admin/users" && userBadgeCount > 0) && (
                         <div className="ml-auto h-1.5 w-1.5 rounded-full bg-blue-600" />
                       )}
                     </Link>

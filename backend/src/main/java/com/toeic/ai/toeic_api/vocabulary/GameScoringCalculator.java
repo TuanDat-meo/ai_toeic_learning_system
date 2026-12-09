@@ -1,7 +1,6 @@
 package com.toeic.ai.toeic_api.vocabulary;
 
 import java.util.*;
-import java.util.stream.Collectors;
 
 /**
  * Pure business logic calculator for Memory Match (and potential future games) scoring,
@@ -72,7 +71,7 @@ public final class GameScoringCalculator {
 
         // Sort attempts chronologically by attemptIndex
         List<MemoryMatchAttempt> sortedAttempts = safeAttempts.stream()
-                .sorted(Comparator.comparingInt(MemoryMatchAttempt::attemptIndex))
+                .sorted(Comparator.comparingInt(attempt -> Objects.requireNonNull(attempt).attemptIndex()))
                 .toList();
 
         Set<String> seenEnglishCards = new HashSet<>();
@@ -101,9 +100,11 @@ public final class GameScoringCalculator {
                 wrongCountMap.put(second, wrongCountMap.getOrDefault(second, 0) + 1);
 
                 confusionMap.computeIfAbsent(first, k -> new HashMap<>())
-                        .merge(second, 1, Integer::sum);
+                        .merge(second, 1, (left, right) ->
+                                Objects.requireNonNull(left) + Objects.requireNonNull(right));
                 confusionMap.computeIfAbsent(second, k -> new HashMap<>())
-                        .merge(first, 1, Integer::sum);
+                        .merge(first, 1, (left, right) ->
+                                Objects.requireNonNull(left) + Objects.requireNonNull(right));
 
                 String pairKey = first + "::" + second;
                 boolean firstCounterpartSeen = seenVietnameseCards.contains(first);

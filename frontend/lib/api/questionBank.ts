@@ -3,6 +3,7 @@ import { apiRequest, uploadAuthRequest, writeAuthRequest } from "./client";
 
 export type QuestionBankWrite = Omit<QuestionItem, "id" | "createdAt" | "steps" | "vocabList"> & {
   code?: string;
+  vocabList?: Record<string, unknown>[];
 };
 
 const endpoint = "/api/admin/question-bank/questions";

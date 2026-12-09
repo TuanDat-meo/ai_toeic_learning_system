@@ -5,6 +5,33 @@ import type {
   LevelCategoryCardData,
   TranscriptSegment,
 } from '@/app/admin/content/listening/types';
+import {
+  buildTranscriptSegmentsFromText,
+  compareHeardAudioWithQuestionContent,
+  computeListeningLongAudioGroups,
+  evaluatePart1SubjectExpectation,
+  inferRelativeMediaUrlFromLocalPath,
+  inferToeicPartByQuestionNumber,
+  mapStructuredRowsToQuestions,
+  matchUploadedMediaForListeningQuestion,
+  parseQuickPastedListeningQuestions,
+  resolveQuestionPart,
+  type AudioContentComparisonResult,
+} from '../listeningParsingCore';
+
+export {
+  buildTranscriptSegmentsFromText,
+  compareHeardAudioWithQuestionContent,
+  computeListeningLongAudioGroups,
+  evaluatePart1SubjectExpectation,
+  inferRelativeMediaUrlFromLocalPath,
+  inferToeicPartByQuestionNumber,
+  mapStructuredRowsToQuestions,
+  matchUploadedMediaForListeningQuestion,
+  parseQuickPastedListeningQuestions,
+  resolveQuestionPart,
+  type AudioContentComparisonResult,
+};
 
 export async function fetchListeningCards(): Promise<DictationCardData[]> {
   const cards = await apiRequest<DictationCardData[]>('/api/listening/cards');
@@ -389,7 +416,12 @@ export async function requestAiListeningAssist(req: {
   options?: { A?: string; B?: string; C?: string; D?: string };
   correctAnswer?: string;
   autoDetectAnswer?: boolean;
+  forceRedetectAnswer?: boolean;
   hasImage?: boolean;
+  existingTranslation?: string;
+  existingOptionTranslations?: { A?: string; B?: string; C?: string; D?: string };
+  existingExplanation?: string;
+  existingTrapNote?: string;
 }): Promise<AiListeningAssistResponse> {
   const res = await fetch('/api/listening/ai-assist', {
     method: 'POST',
@@ -403,41 +435,166 @@ export async function requestAiListeningAssist(req: {
   return payload as AiListeningAssistResponse;
 }
 
+export interface BatchAiListeningSyncItem {
+  questionNum: number;
+  part: string;
+  transcript?: string;
+  question?: string;
+  options?: { A?: string; B?: string; C?: string; D?: string };
+  correctAnswer?: string;
+  autoDetectAnswer?: boolean;
+  forceRedetectAnswer?: boolean;
+  audioUrl?: string | null;
+  imageUrl?: string | null;
+  existingTranslation?: string;
+  existingOptionTranslations?: { A?: string; B?: string; C?: string; D?: string };
+  existingExplanation?: string;
+  existingTrapNote?: string;
+}
+
+export interface BatchAiListeningSyncResultItem extends AiListeningAssistResponse {
+  questionNum: number;
+  audioUrl?: string | null;
+  imageUrl?: string | null;
+  mediaVerified?: { audioOk: boolean; imageOk: boolean };
+}
+
+export async function requestBatchAiListeningSync(
+  items: BatchAiListeningSyncItem[],
+  yearHint?: string
+): Promise<{ items: BatchAiListeningSyncResultItem[]; elapsedMs: number }> {
+  const res = await fetch('/api/listening/batch-ai-sync', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ items, yearHint }),
+  });
+  const payload = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    throw new Error(payload?.error || 'Không thể chạy AI đồng bộ hàng loạt lúc này.');
+  }
+  return payload as { items: BatchAiListeningSyncResultItem[]; elapsedMs: number };
+}
+
+type ClipClassificationResult = Array<{ label: string; score: number }>;
+
+let aiWorkerInstance: Worker | null = null;
+let aiWorkerDisabled = false;
+let aiWorkerSeq = 1;
+const aiWorkerPending = new Map<
+  number,
+  { resolve: (val: unknown) => void; reject: (err: Error) => void; timer: number }
+>();
+
+function rejectAllAiWorkerPending(reason: string): void {
+  aiWorkerPending.forEach((entry) => {
+    window.clearTimeout(entry.timer);
+    entry.reject(new Error(reason));
+  });
+  aiWorkerPending.clear();
+}
+
+function getOrStartListeningAiWorker(): Worker | null {
+  if (typeof window === 'undefined' || typeof Worker === 'undefined' || aiWorkerDisabled) {
+    return null;
+  }
+  if (aiWorkerInstance) return aiWorkerInstance;
+  try {
+    const worker = new Worker('/workers/listening-ai-worker.mjs', { type: 'module' });
+    worker.onmessage = (event: MessageEvent<{ id?: number; ok?: boolean; result?: unknown; error?: string }>) => {
+      const msg = event.data;
+      if (!msg || typeof msg.id !== 'number') return;
+      const pending = aiWorkerPending.get(msg.id);
+      if (!pending) return;
+      aiWorkerPending.delete(msg.id);
+      window.clearTimeout(pending.timer);
+      if (msg.ok) {
+        pending.resolve(msg.result);
+      } else {
+        pending.reject(new Error(msg.error || 'AI Worker execution failed'));
+      }
+    };
+    worker.onerror = (evt) => {
+      console.warn('Listening AI Web Worker error, falling back cleanly:', evt.message);
+      aiWorkerDisabled = true;
+      aiWorkerInstance = null;
+      worker.terminate();
+      rejectAllAiWorkerPending(evt.message || 'AI Worker crashed');
+    };
+    aiWorkerInstance = worker;
+    return worker;
+  } catch {
+    aiWorkerDisabled = true;
+    return null;
+  }
+}
+
+function runInListeningAiWorker<T>(
+  type: 'warmup-whisper' | 'warmup-clip' | 'transcribe' | 'clip',
+  payload: Record<string, unknown>,
+  transfer: Transferable[] = [],
+  timeoutMs = 120000
+): Promise<T> {
+  const worker = getOrStartListeningAiWorker();
+  if (!worker) {
+    return Promise.reject(new Error('Web Worker unavailable'));
+  }
+  return new Promise<T>((resolve, reject) => {
+    const id = aiWorkerSeq++;
+    const timer = window.setTimeout(() => {
+      aiWorkerPending.delete(id);
+      reject(new Error(`AI Worker (${type}) quá thời gian chờ (${Math.round(timeoutMs / 1000)}s).`));
+    }, timeoutMs);
+    aiWorkerPending.set(id, {
+      resolve: (val) => resolve(val as T),
+      reject,
+      timer,
+    });
+    try {
+      worker.postMessage({ id, type, ...payload }, transfer);
+    } catch (err) {
+      aiWorkerPending.delete(id);
+      window.clearTimeout(timer);
+      reject(err instanceof Error ? err : new Error('Failed to post message to AI Worker'));
+    }
+  });
+}
+
 let cachedClipClassifierPromise: Promise<
   (
     image: string,
     candidateLabels: string[]
-  ) => Promise<Array<{ label: string; score: number }>>
+  ) => Promise<ClipClassificationResult>
 > | null = null;
 let isClipClassifierReady = false;
+let clipWarmupStarted = false;
 
 export function isPart1VisionModelReady(): boolean {
   return isClipClassifierReady;
 }
 
-/**
- * Dùng mô hình AI Vision (CLIP zero-shot) ngay trên trình duyệt để đối chiếu bức tranh Part 1
- * với 4 câu mô tả A, B, C, D và chọn ra đáp án khớp hình ảnh nhất (0đ token).
- */
-export async function predictPart1AnswerFromImageInBrowser(
-  imageUrl: string,
-  options: { A?: string; B?: string; C?: string; D?: string },
-  onProgress?: (statusText: string) => void
-): Promise<{ bestKey: 'A' | 'B' | 'C' | 'D'; confidencePercent: number } | null> {
-  if (typeof window === 'undefined') return null;
-  const cleanImg = (imageUrl || '').trim().split('#')[0].trim();
-  if (!cleanImg || !isSyntacticallyValidMediaUrl(cleanImg)) return null;
+function withModelLoadTimeout<T>(promise: Promise<T>, timeoutMs = 20000, label = 'AI model'): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const timer = window.setTimeout(() => {
+      reject(new Error(`Tải ${label} quá thời gian chờ (${Math.round(timeoutMs / 1000)}s).`));
+    }, timeoutMs);
+    promise.then(
+      (val) => {
+        window.clearTimeout(timer);
+        resolve(val);
+      },
+      (err) => {
+        window.clearTimeout(timer);
+        reject(err);
+      }
+    );
+  });
+}
 
-  const entries = (['A', 'B', 'C', 'D'] as const)
-    .map((k) => ({ key: k, text: (options[k] || '').trim() }))
-    .filter((item) => item.text.length > 0);
-  if (entries.length < 2) return null;
-
-  try {
-    onProgress?.('Đang tải AI Vision (CLIP) để nhìn bức tranh Part 1 và chấm đáp án A/B/C/D...');
-    if (!cachedClipClassifierPromise) {
-      const transformersUrl = 'https://cdn.jsdelivr.net/npm/@xenova/transformers@2.17.2';
-      cachedClipClassifierPromise = import(/* webpackIgnore: true */ transformersUrl).then(
+function getOrLoadClipClassifier() {
+  if (!cachedClipClassifierPromise) {
+    const transformersUrl = 'https://cdn.jsdelivr.net/npm/@xenova/transformers@2.17.2';
+    cachedClipClassifierPromise = withModelLoadTimeout(
+      import(/* webpackIgnore: true */ transformersUrl).then(
         async (mod: {
           pipeline: (
             task: string,
@@ -461,31 +618,174 @@ export async function predictPart1AnswerFromImageInBrowser(
           isClipClassifierReady = true;
           return loaded;
         }
-      );
-    }
+      ),
+      60000,
+      'CLIP Vision (88MB lần đầu)'
+    ).catch((err) => {
+      cachedClipClassifierPromise = null;
+      throw err;
+    });
+  }
+  return cachedClipClassifierPromise;
+}
 
-    const classifier = await cachedClipClassifierPromise;
+export function warmupPart1VisionModelInBrowser(): void {
+  if (typeof window === 'undefined' || clipWarmupStarted || cachedClipClassifierPromise) return;
+  clipWarmupStarted = true;
+  const trigger = () => {
+    if (typeof Worker !== 'undefined' && !aiWorkerDisabled && typeof OffscreenCanvas !== 'undefined') {
+      void runInListeningAiWorker('warmup-clip', {}, [], 90000)
+        .then(() => {
+          isClipClassifierReady = true;
+        })
+        .catch(() => {});
+      return;
+    }
+    void getOrLoadClipClassifier().catch(() => {});
+  };
+  setTimeout(trigger, 1200);
+}
+
+export interface Part1VisionMatchResult {
+  bestKey: 'A' | 'B' | 'C' | 'D';
+  confidencePercent: number;
+  marginPercent: number;
+  isLowConfidence: boolean;
+  isImageMismatchedWithOptions: boolean;
+  mismatchReason?: string;
+}
+
+/**
+ * Dùng mô hình AI Vision (CLIP zero-shot) ngay trên trình duyệt để đối chiếu bức tranh Part 1
+ * với 4 câu mô tả A, B, C, D và phát hiện trường hợp ảnh không khớp chủ thể / bối cảnh audio.
+ */
+export async function predictPart1AnswerFromImageInBrowser(
+  imageUrl: string,
+  options: { A?: string; B?: string; C?: string; D?: string },
+  onProgress?: (statusText: string) => void,
+  onError?: (errMsg: string) => void
+): Promise<Part1VisionMatchResult | null> {
+  if (typeof window === 'undefined') return null;
+  const cleanImg = (imageUrl || '').trim().split('#')[0].trim();
+  if (!cleanImg || !isSyntacticallyValidMediaUrl(cleanImg)) return null;
+
+  const entries = (['A', 'B', 'C', 'D'] as const)
+    .map((k) => ({ key: k, text: (options[k] || '').trim() }))
+    .filter((item) => item.text.length > 0);
+  if (entries.length < 2) return null;
+
+  try {
+    const runClipLabels = async (
+      candidateLabels: string[]
+    ): Promise<ClipClassificationResult> => {
+      if (typeof Worker !== 'undefined' && !aiWorkerDisabled && typeof OffscreenCanvas !== 'undefined') {
+        try {
+          const workerRes = await runInListeningAiWorker<ClipClassificationResult>(
+            'clip',
+            { imageUrl: fullImgUrl, candidateLabels },
+            [],
+            90000
+          );
+          isClipClassifierReady = true;
+          return workerRes;
+        } catch (workerErr) {
+          console.warn('CLIP Worker fallback to main thread:', workerErr);
+        }
+      }
+      const classifier = await getOrLoadClipClassifier();
+      await new Promise((resolve) => window.setTimeout(resolve, 16));
+      return classifier(fullImgUrl, candidateLabels);
+    };
+
+    onProgress?.(
+      isClipClassifierReady
+        ? 'AI Vision (CLIP) đang xem bức tranh Part 1...'
+        : 'Đang nạp AI Vision (CLIP ~88MB lần đầu ở luồng nền, không làm đơ máy)...'
+    );
     const fullImgUrl = cleanImg.startsWith('/')
       ? `${window.location.origin}${cleanImg}`
       : cleanImg;
 
-    onProgress?.('AI Vision đang đối chiếu chi tiết trong tranh với 4 phương án A, B, C, D...');
-    const results = await classifier(
-      fullImgUrl,
-      entries.map((e) => e.text)
-    );
-    if (!Array.isArray(results) || results.length === 0) return null;
+    const labeledEntries = entries.map((e) => ({
+      ...e,
+      prompt: `a black-and-white TOEIC photograph showing ${e.text}`,
+    }));
 
+    onProgress?.('AI Vision đang đối chiếu chi tiết trong tranh với 4 phương án A, B, C, D...');
+    const rawResults = await runClipLabels(labeledEntries.map((e) => e.prompt));
+    if (!Array.isArray(rawResults) || rawResults.length === 0) return null;
+
+    const results = [...rawResults].sort((a, b) => (b.score || 0) - (a.score || 0));
     const top = results[0];
-    const matched = entries.find((e) => e.text === top.label);
+    const second = results[1];
+    const matched =
+      labeledEntries.find((e) => e.prompt === top.label || e.text === top.label);
     if (!matched) return null;
+
+    const topScore = top.score || 0;
+    const secondScore = second?.score || 0;
+    const confidencePercent = Math.round(topScore * 100);
+    const marginPercent = Math.round((topScore - secondScore) * 100);
+    const isLowConfidence = topScore < 0.44 || marginPercent < 8;
+
+    let isImageMismatchedWithOptions = false;
+    let mismatchReason: string | undefined;
+
+    const subj = evaluatePart1SubjectExpectation(entries.map((e) => e.text));
+    if (subj.expectsWomanOnly || subj.expectsManOnly) {
+      const manLabel = 'a photograph of a man';
+      const womanLabel = 'a photograph of a woman';
+      const genderRes = await runClipLabels([manLabel, womanLabel]);
+      const manScore = genderRes.find((r) => r.label === manLabel)?.score ?? 0;
+      const womanScore = genderRes.find((r) => r.label === womanLabel)?.score ?? 0;
+
+      if (subj.expectsWomanOnly && manScore >= 0.72) {
+        isImageMismatchedWithOptions = true;
+        mismatchReason =
+          'Ảnh hiển thị nam giới, nhưng cả 4 đáp án Audio đều mô tả nữ giới (ảnh không khớp âm thanh)';
+      } else if (subj.expectsManOnly && womanScore >= 0.72) {
+        isImageMismatchedWithOptions = true;
+        mismatchReason =
+          'Ảnh hiển thị nữ giới, nhưng cả 4 đáp án Audio đều mô tả nam giới (ảnh không khớp âm thanh)';
+      }
+    } else if (
+      (subj.allRequirePeople || subj.majorityRequirePeople) &&
+      topScore < 0.50
+    ) {
+      const hasPersonLabel = 'a photograph showing at least one person';
+      const noPersonLabel = 'a photograph of objects or scenery with no person';
+      const peopleRes = await runClipLabels([hasPersonLabel, noPersonLabel]);
+      const noPersonScore = peopleRes.find((r) => r.label === noPersonLabel)?.score ?? 0;
+      const threshold = subj.allRequirePeople ? 0.76 : 0.80;
+      if (noPersonScore >= threshold) {
+        isImageMismatchedWithOptions = true;
+        mismatchReason =
+          'Ảnh không có người, nhưng đa số đáp án Audio đều mô tả hành động của người (ảnh không khớp âm thanh)';
+      }
+    } else if (subj.noOptionsMentionPeople && topScore < 0.52) {
+      const hasPersonLabel = 'a photograph clearly focusing on one or more people';
+      const noPersonLabel = 'a photograph of objects, furniture, or scenery without people';
+      const peopleRes = await runClipLabels([hasPersonLabel, noPersonLabel]);
+      const hasPersonScore = peopleRes.find((r) => r.label === hasPersonLabel)?.score ?? 0;
+      if (hasPersonScore >= 0.82) {
+        isImageMismatchedWithOptions = true;
+        mismatchReason =
+          'Ảnh tập trung vào con người, nhưng các đáp án Audio chỉ mô tả vật/cảnh (ảnh không khớp âm thanh)';
+      }
+    }
 
     return {
       bestKey: matched.key,
-      confidencePercent: Math.round((top.score || 0) * 100),
+      confidencePercent,
+      marginPercent,
+      isLowConfidence,
+      isImageMismatchedWithOptions,
+      mismatchReason,
     };
   } catch (err) {
+    const errText = err instanceof Error ? err.message : 'Không thể chạy CLIP Vision trên trình duyệt.';
     console.warn('CLIP Vision Part 1 matching skipped:', err);
+    onError?.(errText);
     cachedClipClassifierPromise = null;
     return null;
   }
@@ -560,12 +860,41 @@ const whisperResultMemoryCache = new Map<
   string,
   { fullTranscript: string; durationSeconds: number; segments: TranscriptSegment[] }
 >();
+const whisperInFlightPromises = new Map<
+  string,
+  Promise<{ fullTranscript: string; durationSeconds: number; segments: TranscriptSegment[] }>
+>();
+let sharedDecodeAudioCtx: AudioContext | null = null;
+
+function getSharedDecodeAudioContext(): AudioContext | null {
+  if (typeof window === 'undefined') return null;
+  if (sharedDecodeAudioCtx && sharedDecodeAudioCtx.state !== 'closed') {
+    return sharedDecodeAudioCtx;
+  }
+  const AudioCtx =
+    window.AudioContext ||
+    (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+  if (!AudioCtx) return null;
+  sharedDecodeAudioCtx = new AudioCtx();
+  return sharedDecodeAudioCtx;
+}
+
+export function invalidateWhisperCache(audioUrl?: string): void {
+  if (!audioUrl) {
+    whisperResultMemoryCache.clear();
+    whisperInFlightPromises.clear();
+    return;
+  }
+  const key = audioUrl.trim();
+  whisperResultMemoryCache.delete(key);
+  whisperInFlightPromises.delete(key);
+}
 
 function getOrLoadWhisperTranscriber(): Promise<WhisperTranscriberFn> {
   if (!cachedWhisperTranscriberPromise) {
     const transformersUrl = 'https://cdn.jsdelivr.net/npm/@xenova/transformers@2.17.2';
-    cachedWhisperTranscriberPromise = import(/* webpackIgnore: true */ transformersUrl)
-      .then(
+    cachedWhisperTranscriberPromise = withModelLoadTimeout(
+      import(/* webpackIgnore: true */ transformersUrl).then(
         async (transformers: {
           pipeline: (
             task: string,
@@ -595,11 +924,13 @@ function getOrLoadWhisperTranscriber(): Promise<WhisperTranscriberFn> {
             quantized: true,
           });
         }
-      )
-      .catch((err) => {
-        cachedWhisperTranscriberPromise = null;
-        throw err;
-      });
+      ),
+      60000,
+      'Whisper STT (40MB lần đầu)'
+    ).catch((err) => {
+      cachedWhisperTranscriberPromise = null;
+      throw err;
+    });
   }
   return cachedWhisperTranscriberPromise;
 }
@@ -608,18 +939,19 @@ function getOrLoadWhisperTranscriber(): Promise<WhisperTranscriberFn> {
  * Khởi động ngầm mô hình Whisper ngay khi Admin mở cửa sổ Tạo/Sửa bài nghe,
  * giúp lần bấm nút AI đầu tiên phản hồi tức thì (không mất 4–6 giây nạp lại ONNX).
  */
+let whisperWarmupStarted = false;
+
 export function warmupWhisperModelInBrowser(): void {
-  if (typeof window === 'undefined' || cachedWhisperTranscriberPromise) return;
+  if (typeof window === 'undefined' || whisperWarmupStarted || cachedWhisperTranscriberPromise) return;
+  whisperWarmupStarted = true;
   const trigger = () => {
+    if (typeof Worker !== 'undefined' && !aiWorkerDisabled) {
+      void runInListeningAiWorker('warmup-whisper', {}, [], 90000).catch(() => {});
+      return;
+    }
     void getOrLoadWhisperTranscriber().catch(() => {});
   };
-  if ('requestIdleCallback' in window) {
-    (window as Window & { requestIdleCallback: (cb: () => void) => number }).requestIdleCallback(
-      trigger
-    );
-  } else {
-    setTimeout(trigger, 500);
-  }
+  setTimeout(trigger, 400);
 }
 
 /**
@@ -641,8 +973,28 @@ export async function transcribeAudioWithWhisperInBrowser(
       onProgress?.('Đã lấy ngay lời thoại từ bộ nhớ đệm Audio siêu tốc!');
       return cachedHit;
     }
+    const inFlightHit = whisperInFlightPromises.get(cacheKey);
+    if (inFlightHit) {
+      onProgress?.('Đang chờ đoạn Audio dùng chung xử lý xong...');
+      return inFlightHit;
+    }
+    const runPromise = runWhisperTranscriptionInternal(audioSource, onProgress).finally(() => {
+      whisperInFlightPromises.delete(cacheKey);
+    });
+    whisperInFlightPromises.set(cacheKey, runPromise);
+    return runPromise;
   }
+  return runWhisperTranscriptionInternal(audioSource, onProgress);
+}
 
+async function runWhisperTranscriptionInternal(
+  audioSource: File | string,
+  onProgress?: (statusText: string) => void
+): Promise<{
+  fullTranscript: string;
+  durationSeconds: number;
+  segments: TranscriptSegment[];
+}> {
   onProgress?.('Đang giải mã sóng âm 16kHz & nạp bộ nhớ AI Whisper...');
   let clipStart: number | undefined;
   let clipEnd: number | undefined;
@@ -706,39 +1058,31 @@ export async function transcribeAudioWithWhisperInBrowser(
     }
   }
 
-  // Giải mã về PCM 16000Hz mono cho mô hình Whisper
+  // Giải mã về PCM 16000Hz mono cho mô hình Whisper (tái sử dụng AudioContext dùng chung để tránh chậm/giới hạn trình duyệt)
   const OfflineCtx =
     typeof window !== 'undefined'
       ? window.OfflineAudioContext ||
         (window as unknown as { webkitOfflineAudioContext: typeof OfflineAudioContext }).webkitOfflineAudioContext
       : undefined;
-  const AudioCtx =
-    typeof window !== 'undefined'
-      ? window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext
-      : undefined;
+  const tempCtx = getSharedDecodeAudioContext();
 
-  if (!AudioCtx || !OfflineCtx) {
+  if (!tempCtx || !OfflineCtx) {
     throw new Error('Trình duyệt không hỗ trợ Web Audio API để giải mã âm thanh.');
   }
 
-  const tempCtx = new AudioCtx();
   let decoded: AudioBuffer;
   try {
+    decoded = await tempCtx.decodeAudioData(arrayBuffer.slice(0));
+  } catch {
+    // Thử lại lần 2 sau khi loại bỏ thẻ ID3v2 / byte thừa ở đầu file MP3
+    const cleanedBuffer = stripLeadingId3OrFindMp3Sync(arrayBuffer);
     try {
-      decoded = await tempCtx.decodeAudioData(arrayBuffer.slice(0));
+      decoded = await tempCtx.decodeAudioData(cleanedBuffer.slice(0));
     } catch {
-      // Thử lại lần 2 sau khi loại bỏ thẻ ID3v2 / byte thừa ở đầu file MP3
-      const cleanedBuffer = stripLeadingId3OrFindMp3Sync(arrayBuffer);
-      try {
-        decoded = await tempCtx.decodeAudioData(cleanedBuffer.slice(0));
-      } catch {
-        throw new Error(
-          'Trình duyệt không giải mã được tệp âm thanh này sang sóng âm (file quá dài hoặc mã hóa MP3 VBR không chuẩn). Hãy thử với file từng câu (.mp3/.wav chuẩn) hoặc dán sẵn Transcript tiếng Anh rồi bấm nút AI để tự dịch & giải thích.'
-        );
-      }
+      throw new Error(
+        'Trình duyệt không giải mã được tệp âm thanh này sang sóng âm (file quá dài hoặc mã hóa MP3 VBR không chuẩn). Hãy thử với file từng câu (.mp3/.wav chuẩn) hoặc dán sẵn Transcript tiếng Anh rồi bấm nút AI để tự dịch & giải thích.'
+      );
     }
-  } finally {
-    void tempCtx.close().catch(() => {});
   }
 
   // Nếu file chưa bị cắt byte nhưng có mốc #t=start,end -> chỉ lấy đúng đoạn [clipStart, clipEnd] để AI Whisper nghe
@@ -759,20 +1103,48 @@ export async function transcribeAudioWithWhisperInBrowser(
   const renderedBuffer = await offlineCtx.startRendering();
   const pcmData = renderedBuffer.getChannelData(0);
 
-  onProgress?.('AI Whisper đang nghe và chép lời thoại kèm mốc thời gian...');
-  const transcriber = await getOrLoadWhisperTranscriber();
-  const output = await transcriber(
-    pcmData,
-    durationSeconds > 28
-      ? {
-          chunk_length_s: 30,
-          stride_length_s: 4,
-          return_timestamps: true,
-        }
-      : {
-          return_timestamps: true,
-        }
-  );
+  onProgress?.('AI Whisper đang nghe và chép lời thoại ở luồng nền (không làm đơ giao diện)...');
+  await new Promise((resolve) => window.setTimeout(resolve, 0));
+
+  let output: {
+    text?: string;
+    chunks?: Array<{ text?: string; timestamp?: [number, number | null] }>;
+  } | null = null;
+
+  if (typeof Worker !== 'undefined' && !aiWorkerDisabled) {
+    try {
+      const pcmTransferCopy = new Float32Array(pcmData);
+      output = await runInListeningAiWorker<{
+        text?: string;
+        chunks?: Array<{ text?: string; timestamp?: [number, number | null] }>;
+      }>(
+        'transcribe',
+        { pcmData: pcmTransferCopy, durationSeconds },
+        [pcmTransferCopy.buffer],
+        120000
+      );
+    } catch (workerErr) {
+      console.warn('Whisper Worker fallback to main thread:', workerErr);
+      output = null;
+    }
+  }
+
+  if (!output) {
+    const transcriber = await getOrLoadWhisperTranscriber();
+    await new Promise((resolve) => window.setTimeout(resolve, 16));
+    output = await transcriber(
+      pcmData,
+      durationSeconds > 28
+        ? {
+            chunk_length_s: 30,
+            stride_length_s: 2,
+            return_timestamps: true,
+          }
+        : {
+            return_timestamps: true,
+          }
+    );
+  }
 
   const fullTranscript = (output?.text || '').trim();
   const rawChunks = Array.isArray(output?.chunks) ? output.chunks : [];
@@ -805,248 +1177,6 @@ export async function transcribeAudioWithWhisperInBrowser(
   }
 
   return finalResult;
-}
-
-/**
- * Suy luận Part chuẩn của đề thi TOEIC 100 câu theo số thứ tự câu (1-based):
- * Câu 1–6: Part 1 | Câu 7–31: Part 2 | Câu 32–70: Part 3 | Câu 71+: Part 4
- */
-export function inferToeicPartByQuestionNumber(qNum1Based: number): DictationQuestion['part'] {
-  if (qNum1Based <= 6) return 'Part 1';
-  if (qNum1Based <= 31) return 'Part 2';
-  if (qNum1Based <= 70) return 'Part 3';
-  return 'Part 4';
-}
-
-export function resolveQuestionPart(
-  rawPart: string | undefined,
-  idxZeroBased: number,
-  totalCount: number,
-  defaultPart: DictationQuestion['part'] | 'ALL'
-): DictationQuestion['part'] {
-  const cleaned = (rawPart || '').trim().toUpperCase();
-  if (cleaned === 'PART 1' || cleaned === 'PART_1' || cleaned === 'P1' || cleaned === '1') return 'Part 1';
-  if (cleaned === 'PART 2' || cleaned === 'PART_2' || cleaned === 'P2' || cleaned === '2') return 'Part 2';
-  if (cleaned === 'PART 3' || cleaned === 'PART_3' || cleaned === 'P3' || cleaned === '3') return 'Part 3';
-  if (cleaned === 'PART 4' || cleaned === 'PART_4' || cleaned === 'P4' || cleaned === '4') return 'Part 4';
-
-  if (defaultPart === 'ALL' || totalCount >= 45) {
-    return inferToeicPartByQuestionNumber(idxZeroBased + 1);
-  }
-  return defaultPart;
-}
-
-/**
- * Phân tích văn bản dán nhanh (Quick Paste từ Word / PDF / Bảng Excel TSV) thành danh sách câu hỏi Listening
- */
-export function parseQuickPastedListeningQuestions(
-  rawText: string,
-  part: DictationQuestion['part'] | 'ALL',
-  isDictation: boolean
-): DictationQuestion[] {
-  const trimmed = rawText.trim();
-  if (!trimmed) return [];
-
-  // 1. Trường hợp copy từ bảng Excel / Google Sheets (ngăn cách bởi dấu Tab \t)
-  const lines = trimmed.split(/\r?\n/).filter((l) => l.trim().length > 0);
-  const tabLines = lines.filter((l) => l.includes('\t'));
-  if (tabLines.length >= 1) {
-    const rows = lines.map((l) => l.split('\t').map((cell) => cell.trim()));
-    // Kiểm tra xem dòng đầu có phải dòng tiêu đề không
-    const firstRowLower = rows[0].map((c) => c.toLowerCase());
-    const hasHeader = firstRowLower.some((c) =>
-      ['part', 'phần', 'transcript', 'question', 'audiourl', 'optiona', 'correctanswer', 'lời thoại', 'câu hỏi', 'đáp án'].includes(c)
-    );
-    const hasPartCol = hasHeader && (firstRowLower[0] === 'part' || firstRowLower[0] === 'phần' || firstRowLower[0] === 'phần thi');
-    const dataRows = hasHeader ? rows.slice(1) : rows;
-    if (dataRows.length > 0) {
-      return dataRows.map((rawCols, idx): DictationQuestion => {
-        const rowPart = resolveQuestionPart(
-          hasPartCol ? rawCols[0] : undefined,
-          idx,
-          dataRows.length,
-          part
-        );
-        const cols = hasPartCol ? rawCols.slice(1) : rawCols;
-        if (isDictation) {
-          // Cột cho Dictation: [Transcript, Bản dịch TV, AudioUrl?, ImageUrl?]
-          return {
-            id: idx + 1,
-            part: rowPart,
-            fullTranscript: cols[0] || '',
-            vietnameseTranslation: cols[1] || '',
-            audioUrl: cols[2] || '',
-            imageUrl: cols[3] || '',
-            explanation: '',
-            segments: buildTranscriptSegmentsFromText(cols[0] || '', cols[1] || ''),
-          };
-        }
-        // Cột cho Luyện nghe: [Câu hỏi/Transcript, Đáp án A, B, C, D, Đáp án đúng, Dịch TV/Giải thích, AudioUrl?, ImageUrl?]
-        const qText = cols[0] || '';
-        const optA = cols[1] || '';
-        const optB = cols[2] || '';
-        const optC = cols[3] || '';
-        const optD = cols[4] || '';
-        const ansRaw = (cols[5] || 'A').toUpperCase().trim();
-        const correctAnswer: 'A' | 'B' | 'C' | 'D' = ['A', 'B', 'C', 'D'].includes(ansRaw)
-          ? (ansRaw as 'A' | 'B' | 'C' | 'D')
-          : 'A';
-        const translationOrExp = cols[6] || '';
-        const fullTranscript =
-          cols[7] || `(${optA ? 'A' : ''}) ${optA} (B) ${optB} (C) ${optC}${optD ? ` (D) ${optD}` : ''}`.trim();
-        return {
-          id: idx + 1,
-          part: rowPart,
-          question: qText,
-          options: { A: optA, B: optB, C: optC, D: optD },
-          optionTranslations: { A: '', B: '', C: '', D: '' },
-          correctAnswer,
-          fullTranscript,
-          vietnameseTranslation: translationOrExp,
-          explanation: translationOrExp,
-          audioUrl: cols[8] || '',
-          imageUrl: cols[9] || '',
-        };
-      });
-    }
-  }
-
-  // 2. Trường hợp copy đoạn văn bản từ Word / PDF (chia khối theo Câu 1, Question 1, 1., hoặc dòng trống đôi)
-  const blocks = trimmed
-    .split(/\n(?=(?:Câu|Question|Q)\s*\d+[\.:\)]|\d{1,3}[\.\)]\s+)/i)
-    .map((b) => b.trim())
-    .filter(Boolean);
-
-  const effectiveBlocks = blocks.length > 1 ? blocks : trimmed.split(/\r?\n\s*\r?\n+/).map((b) => b.trim()).filter(Boolean);
-
-  return effectiveBlocks.map((block, idx) => {
-    const blockLines = block.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
-    let questionText = '';
-    const opts: { A: string; B: string; C: string; D: string } = { A: '', B: '', C: '', D: '' };
-    let correctAnswer: 'A' | 'B' | 'C' | 'D' = 'A';
-    let transcript = '';
-    let translation = '';
-    let explanation = '';
-
-    for (const line of blockLines) {
-      const optMatch = line.match(/^(?:\(\s*([A-D])\s*\)|([A-D])[\.\)])\s*(.+)$/i);
-      const ansMatch = line.match(/^(?:Answer|Correct|Đáp án|Key)\s*[:\-]?\s*\(?([A-D])\)?/i);
-      const transMatch = line.match(/^(?:Transcript|Script|Lời thoại)\s*[:\-]\s*(.+)$/i);
-      const viMatch = line.match(/^(?:Translation|Dịch|Nghĩa)\s*[:\-]\s*(.+)$/i);
-      const expMatch = line.match(/^(?:Explanation|Giải thích)\s*[:\-]\s*(.+)$/i);
-
-      if (ansMatch) {
-        correctAnswer = ansMatch[1].toUpperCase() as 'A' | 'B' | 'C' | 'D';
-      } else if (transMatch) {
-        transcript = transMatch[1].trim();
-      } else if (viMatch) {
-        translation = viMatch[1].trim();
-      } else if (expMatch) {
-        explanation = expMatch[1].trim();
-      } else if (optMatch) {
-        const key = (optMatch[1] || optMatch[2]).toUpperCase() as 'A' | 'B' | 'C' | 'D';
-        opts[key] = optMatch[3].trim();
-      } else if (!questionText) {
-        questionText = line.replace(/^(?:(?:Câu|Question|Q)\s*\d+[\.:\)]|\d{1,3}[\.\)])\s*/i, '').trim();
-      } else {
-        transcript = transcript ? `${transcript} ${line}` : line;
-      }
-    }
-
-    if (!transcript) {
-      if (opts.A || opts.B || opts.C) {
-        transcript = `(A) ${opts.A} (B) ${opts.B} (C) ${opts.C}${opts.D ? ` (D) ${opts.D}` : ''}`.trim();
-      } else {
-        transcript = questionText;
-      }
-    }
-
-    const hasOpts = Boolean(opts.A || opts.B || opts.C || opts.D);
-    const resolvedBlockPart = resolveQuestionPart(undefined, idx, effectiveBlocks.length, part);
-    return {
-      id: idx + 1,
-      part: resolvedBlockPart,
-      audioUrl: '',
-      question: isDictation && !hasOpts ? undefined : questionText,
-      options: isDictation && !hasOpts ? undefined : opts,
-      optionTranslations: isDictation && !hasOpts ? undefined : { A: '', B: '', C: '', D: '' },
-      correctAnswer: isDictation && !hasOpts ? undefined : correctAnswer,
-      fullTranscript: transcript,
-      vietnameseTranslation: translation,
-      explanation,
-      segments: isDictation ? buildTranscriptSegmentsFromText(transcript, translation) : undefined,
-    };
-  });
-}
-
-/**
- * Chuyển đổi các dòng từ file Excel (.xlsx) hoặc JSON trong gói .zip thành danh sách DictationQuestion
- */
-export function mapStructuredRowsToQuestions(
-  rows: Array<Record<string, unknown>>,
-  part: DictationQuestion['part'] | 'ALL',
-  isDictation: boolean
-): DictationQuestion[] {
-  return rows.map((row, idx) => {
-    const getStr = (...keys: string[]): string => {
-      for (const k of keys) {
-        const foundKey = Object.keys(row).find((rk) => rk.toLowerCase() === k.toLowerCase());
-        if (foundKey && row[foundKey] !== undefined && row[foundKey] !== null) {
-          return String(row[foundKey]).trim();
-        }
-      }
-      return '';
-    };
-
-    const rowPart = resolveQuestionPart(
-      getStr('part', 'phan', 'phanThi'),
-      idx,
-      rows.length,
-      part
-    );
-
-    const rawOptions = row.options as Record<string, string> | undefined;
-    const optA = rawOptions?.A || getStr('optionA', 'A', 'dapAnA');
-    const optB = rawOptions?.B || getStr('optionB', 'B', 'dapAnB');
-    const optC = rawOptions?.C || getStr('optionC', 'C', 'dapAnC');
-    const optD = rawOptions?.D || getStr('optionD', 'D', 'dapAnD');
-    const ansRaw = (getStr('correctAnswer', 'answer', 'dapAnDung') || 'A').toUpperCase();
-    const correctAnswer: 'A' | 'B' | 'C' | 'D' = ['A', 'B', 'C', 'D'].includes(ansRaw)
-      ? (ansRaw as 'A' | 'B' | 'C' | 'D')
-      : 'A';
-
-    const transcript =
-      getStr('transcript', 'fullTranscript', 'script', 'loiThoai') ||
-      (optA || optB ? `(A) ${optA} (B) ${optB} (C) ${optC}${optD ? ` (D) ${optD}` : ''}`.trim() : '');
-    const translation = getStr('vietnameseTranslation', 'translation', 'dichNghia');
-
-    // Giữ đáp án A/B/C/D cho cả bài Nghe chép (học viên vừa chép vừa chọn đáp án) nếu file có dữ liệu đáp án
-    const hasOptions = Boolean(optA || optB || optC || optD);
-    const rawOptTrans = row.optionTranslations as Record<string, string> | undefined;
-    return {
-      id: idx + 1,
-      part: rowPart,
-      audioUrl: getStr('audioUrl', 'audio'),
-      imageUrl: getStr('imageUrl', 'image'),
-      question: getStr('question', 'questionText', 'cauHoi'),
-      options: isDictation && !hasOptions ? undefined : { A: optA, B: optB, C: optC, D: optD },
-      optionTranslations:
-        isDictation && !hasOptions
-          ? undefined
-          : {
-              A: rawOptTrans?.A || getStr('optionTranslationA', 'dichA'),
-              B: rawOptTrans?.B || getStr('optionTranslationB', 'dichB'),
-              C: rawOptTrans?.C || getStr('optionTranslationC', 'dichC'),
-              D: rawOptTrans?.D || getStr('optionTranslationD', 'dichD'),
-            },
-      correctAnswer: isDictation && !hasOptions ? undefined : correctAnswer,
-      fullTranscript: transcript,
-      vietnameseTranslation: translation,
-      explanation: getStr('explanation', 'giaiThich'),
-      trapNote: getStr('trapNote', 'bayDeThi'),
-      segments: isDictation ? buildTranscriptSegmentsFromText(transcript, translation) : undefined,
-    };
-  });
 }
 
 /**
@@ -1229,112 +1359,18 @@ function tryParseInlineOptionsFromText(text: string): Record<string, string> | u
   return out;
 }
 
-export function inferRelativeMediaUrlFromLocalPath(
-  localFileOrUnitId: string,
-  year: string,
-  testNum: number,
-  folderSlug?: string
-): { audioUrl?: string; imageUrl?: string } {
-  const cleanYear = /^\d{4}$/.test(year) ? year : '2024';
-  const basePrefix = folderSlug?.trim()
-    ? `/ets_2024_lc/${folderSlug.trim()}`
-    : `/ets_${cleanYear}_lc/test_${testNum}`;
-
-  const norm = (localFileOrUnitId || '').replace(/\\/g, '/').trim();
-  if (!norm) return {};
-
-  // Nếu đã là URL hợp lệ (/... hoặc http...)
-  if (/^https?:\/\//i.test(norm) || (norm.startsWith('/') && !norm.startsWith('//'))) {
-    return { audioUrl: norm };
-  }
-
-  // Nếu là đường dẫn local dạng "Audio_Cat_Tung_Cau/Test_01/q1.mp3" hoặc "q1.mp3"
-  const baseName = norm.split('/').pop() || '';
-  if (/\.(mp3|wav|ogg|m4a)$/i.test(baseName)) {
-    const q1Match = baseName.match(/^q([1-6])\./i);
-    return {
-      audioUrl: `${basePrefix}/${baseName}`,
-      imageUrl: q1Match ? `${basePrefix}/q${q1Match[1]}.jpg` : undefined,
-    };
-  }
-
-  // Suy từ mã unitId dạng ETS_2024_T01_P1_Q01, P2_Q07, P3_C01, P4_T01
-  const p12Match = norm.match(/P([12])[_-]Q0?(\d{1,2})/i);
-  if (p12Match) {
-    const pNum = Number(p12Match[1]);
-    const qNum = Number(p12Match[2]);
-    return {
-      audioUrl: `${basePrefix}/q${qNum}.mp3`,
-      imageUrl: pNum === 1 && qNum >= 1 && qNum <= 6 ? `${basePrefix}/q${qNum}.jpg` : undefined,
-    };
-  }
-  const p3Match = norm.match(/P3[_-]C0?(\d{1,2})/i);
-  if (p3Match) {
-    return { audioUrl: `${basePrefix}/c${Number(p3Match[1])}.mp3` };
-  }
-  const p4Match = norm.match(/P4[_-]T0?(\d{1,2})/i);
-  if (p4Match) {
-    return { audioUrl: `${basePrefix}/talk${Number(p4Match[1])}.mp3` };
-  }
-  return {};
-}
-
 export function matchUploadedMediaForQuestion(
   qGlobalNum1Based: number,
   part: DictationQuestion['part'],
   uploadedMedia: UploadedMediaItem[],
   longAudioSliceUrl?: string
 ): { audioUrl?: string; imageUrl?: string } {
-  const audios = uploadedMedia.filter((m) => m.mediaType === 'audio');
-  const images = uploadedMedia.filter((m) => m.mediaType === 'image');
-
-  let matchedAudio: string | undefined = longAudioSliceUrl;
-  let matchedImage: string | undefined;
-
-  const findByNumber = (items: UploadedMediaItem[], isAudioFile: boolean): string | undefined => {
-    for (const item of items) {
-      const base = item.fileName.replace(/\.[^.]+$/, '').toLowerCase();
-      // Range match: g62_64, q32_34, 32-34
-      const rangeM = base.match(/(?:q|g|c|cau|_|-|^)(\d{1,3})[_-](\d{1,3})$/i);
-      if (rangeM) {
-        const s = Number(rangeM[1]);
-        const e = Number(rangeM[2]);
-        if (qGlobalNum1Based >= s && qGlobalNum1Based <= e) return item.url;
-      }
-      // Part 3 conversation c1..c13 -> câu 32..70
-      if (isAudioFile && part === 'Part 3') {
-        const convM = base.match(/(?:^|[_-])(?:c|conv)(\d{1,2})$/i);
-        if (convM) {
-          const cNum = Number(convM[1]);
-          const expectedConv = qGlobalNum1Based >= 32 ? Math.floor((qGlobalNum1Based - 32) / 3) + 1 : Math.floor((qGlobalNum1Based - 1) / 3) + 1;
-          if (cNum === expectedConv) return item.url;
-        }
-      }
-      // Part 4 talk1..talk10 / p4_t1..10 -> câu 71..100
-      if (isAudioFile && part === 'Part 4') {
-        const talkM = base.match(/(?:^|[_-])(?:talk|p4_t)(\d{1,2})$/i);
-        if (talkM) {
-          const tNum = Number(talkM[1]);
-          const expectedTalk = qGlobalNum1Based >= 71 ? Math.floor((qGlobalNum1Based - 71) / 3) + 1 : Math.floor((qGlobalNum1Based - 1) / 3) + 1;
-          if (tNum === expectedTalk) return item.url;
-        }
-      }
-      // Direct question match: q1, cau1, test1_q1, 01
-      const singleM = base.match(/(?:q|cau|question|_)0*(\d{1,3})$/i) || base.match(/^0*(\d{1,3})$/);
-      if (singleM && Number(singleM[1]) === qGlobalNum1Based) {
-        return item.url;
-      }
-    }
-    return undefined;
-  };
-
-  if (!matchedAudio && audios.length > 0) {
-    matchedAudio = findByNumber(audios, true) || audios[Math.min(audios.length - 1, qGlobalNum1Based - 1)]?.url;
-  }
-  if (images.length > 0) {
-    matchedImage = findByNumber(images, false);
-  }
-  return { audioUrl: matchedAudio, imageUrl: matchedImage };
+  return matchUploadedMediaForListeningQuestion(
+    qGlobalNum1Based,
+    part,
+    uploadedMedia,
+    longAudioSliceUrl
+  );
 }
 
 export interface BulkListeningPrepareResult {
@@ -1865,61 +1901,6 @@ export async function fetchAdminListeningAnalytics(): Promise<AdminListeningAnal
   } catch {
     return null;
   }
-}
-
-export function buildTranscriptSegmentsFromText(
-  transcript: string,
-  translation?: string,
-  totalDurationSeconds?: number
-): TranscriptSegment[] {
-  const cleanEn = (transcript || '').trim();
-  if (!cleanEn) return [];
-  const cleanVi = (translation || '').trim();
-
-  const rawEnParts = cleanEn
-    .split(/(?<=\.|\?|!)\s+(?=[A-Z(\[])|\r?\n+/)
-    .map((s) => s.trim())
-    .filter(Boolean);
-  const enLines = rawEnParts.length > 0 ? rawEnParts : [cleanEn];
-
-  const viLines = cleanVi
-    ? cleanVi
-        .split(/(?<=\.|\?|!)\s+|\r?\n+/)
-        .map((s) => s.trim())
-        .filter(Boolean)
-    : [];
-
-  const wordCounts = enLines.map((line) => Math.max(1, line.split(/\s+/).filter(Boolean).length));
-  const totalWords = Math.max(1, wordCounts.reduce((acc, w) => acc + w, 0));
-  const estimatedTotal =
-    totalDurationSeconds && Number.isFinite(totalDurationSeconds) && totalDurationSeconds > 1.5
-      ? totalDurationSeconds
-      : Math.max(3.0, Math.round((totalWords * 0.42 + enLines.length * 0.6) * 10) / 10);
-
-  let cursor = 0;
-  return enLines.map((line, idx) => {
-    const match = line.match(
-      /^(customer:|client:|man:|woman:|speaker\s*\d*:|m-[a-z]+:|w-[a-z]+:|\([A-Da-d]\))\s*(.*)$/i
-    );
-    const speaker = match ? match[1].trim().replace(/:$/, '') : undefined;
-    const share = wordCounts[idx] / totalWords;
-    const dur =
-      idx === enLines.length - 1
-        ? Math.max(0.8, estimatedTotal - cursor)
-        : Math.max(1.2, Math.round(estimatedTotal * share * 10) / 10);
-    const startTime = Math.round(cursor * 10) / 10;
-    const endTime = Math.round(Math.min(estimatedTotal, cursor + dur) * 10) / 10;
-    cursor = endTime;
-
-    return {
-      id: idx + 1,
-      speaker,
-      startTime,
-      endTime: endTime > startTime ? endTime : Math.round((startTime + 1.5) * 10) / 10,
-      text: line,
-      translation: viLines[idx] ?? (enLines.length === 1 ? cleanVi : ''),
-    };
-  });
 }
 
 const verifiedValidMediaCache = new Set<string>();

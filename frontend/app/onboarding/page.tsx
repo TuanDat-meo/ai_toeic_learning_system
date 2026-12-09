@@ -19,6 +19,7 @@ import {
   saveLearningOnboardingDraft,
   type LearningOnboardingPayload,
 } from '@/lib/api/auth';
+import { getPublicSystemSettings } from '@/lib/api/system-settings';
 
 type OnboardingForm = Omit<LearningOnboardingPayload, 'learningReason'> & {
   learningReason: LearningOnboardingPayload['learningReason'] | null;
@@ -156,8 +157,11 @@ export default function StudentOnboardingPage() {
   useEffect(() => {
     let active = true;
 
-    getLearningOnboardingStatus()
-      .then(({ state }) => {
+    Promise.all([
+      getLearningOnboardingStatus(),
+      getPublicSystemSettings().catch(() => null),
+    ])
+      .then(([{ state }, pubSettings]) => {
         if (!active) return;
         const isEdit = typeof window !== 'undefined' && window.location.search.includes('mode=edit');
         setIsEditMode(isEdit);
@@ -185,6 +189,13 @@ export default function StudentOnboardingPage() {
           }
         } catch {
           // ignore parsing error
+        }
+
+        if (!initialTargetScore && pubSettings?.defaultTargetScore) {
+          initialTargetScore = pubSettings.defaultTargetScore;
+        }
+        if (!initialDailyMinutes && pubSettings?.dailyStudyMinutes) {
+          initialDailyMinutes = pubSettings.dailyStudyMinutes;
         }
 
         setForm({

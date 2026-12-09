@@ -8,7 +8,7 @@ import { autoExtractVocabListForReading } from "@/lib/readingVocabExtractor";
 import React, { useState, useMemo, useEffect, useRef } from "react";
 import { createPortal } from "react-dom";
 import { ExerciseCardData, ReadingSubPassage, SampleQuestion, VocabItem } from "@/app/admin/content/reading/types";
-import { normalizeOptions, saveReadingProgress } from "@/lib/api/reading";
+import { askReadingAi, normalizeOptions, saveReadingProgress } from "@/lib/api/reading";
 import {
   ArrowLeft,
   Languages,
@@ -61,6 +61,8 @@ interface ReadingPracticeWorkspaceProps {
   playSfx: (type?: "correct" | "wrong" | "click") => void;
   showToast: (msg: string) => void;
   showTimer?: boolean;
+  disableProgressPersistence?: boolean;
+  enableReadingAi?: boolean;
 }
 
 interface PassageQuestionItem {
@@ -88,6 +90,8 @@ export const ReadingPracticeWorkspace: React.FC<ReadingPracticeWorkspaceProps> =
   isRedoWrongOnly = false,
   mode = "practice",
   showTimer = true,
+  disableProgressPersistence = false,
+  enableReadingAi = false,
 }) => {
   const isTestMode = mode === "test" && !isRedoWrongOnly;
   const fullQuestions = useMemo(() => {
@@ -442,6 +446,10 @@ export const ReadingPracticeWorkspace: React.FC<ReadingPracticeWorkspaceProps> =
   const [showTestResultModal, setShowTestResultModal] = useState(false);
   const [showTestQuestionBoard, setShowTestQuestionBoard] = useState(true);
   const [testReviewFilter, setTestReviewFilter] = useState<"ALL" | "CORRECT" | "WRONG">("ALL");
+  const [isReadingAiOpen, setIsReadingAiOpen] = useState(false);
+  const [readingAiQuestion, setReadingAiQuestion] = useState("");
+  const [readingAiReply, setReadingAiReply] = useState("");
+  const [isReadingAiLoading, setIsReadingAiLoading] = useState(false);
 
   const isCurrentGroupChecked = isTestMode ? isTestSubmitted : !!checkedGroups[currentGroupIndex];
 
@@ -992,7 +1000,9 @@ export const ReadingPracticeWorkspace: React.FC<ReadingPracticeWorkspaceProps> =
     if (!isRedoWrongOnly) {
       if (Object.keys(nextAnswers).length === 0 && answeredIds.length === 0) {
         resetItemProgress(`reading-${card.id}`, total);
-        void saveReadingProgress(card.id, 0, 0, 0);
+        if (!disableProgressPersistence) {
+          void saveReadingProgress(card.id, 0, 0, 0);
+        }
       } else {
         saveItemProgress(
           `reading-${card.id}`,
@@ -1005,8 +1015,10 @@ export const ReadingPracticeWorkspace: React.FC<ReadingPracticeWorkspaceProps> =
           undefined,
           answeredIds
         );
-        void saveReadingProgress(card.id, answeredIds.length, correctCount, wrongCount);
-      onProgressUpdated?.();
+        if (!disableProgressPersistence) {
+          void saveReadingProgress(card.id, answeredIds.length, correctCount, wrongCount);
+        }
+        onProgressUpdated?.();
         try {
           localStorage.setItem(
             `toeic_reading_answers_${card.id}`,
@@ -1068,12 +1080,14 @@ export const ReadingPracticeWorkspace: React.FC<ReadingPracticeWorkspaceProps> =
         })
       );
       const updatedProg = getItemProgress(`reading-${card.id}`, card.totalQuestions || fullQuestions.length);
-      void saveReadingProgress(
-        card.id,
-        updatedProg.completedQuestions || 0,
-        updatedProg.correctAnswers || 0,
-        updatedProg.wrongAnswers || 0
-      );
+      if (!disableProgressPersistence) {
+        void saveReadingProgress(
+          card.id,
+          updatedProg.completedQuestions || 0,
+          updatedProg.correctAnswers || 0,
+          updatedProg.wrongAnswers || 0
+        );
+      }
     } catch {}
   };
 
@@ -1124,7 +1138,9 @@ export const ReadingPracticeWorkspace: React.FC<ReadingPracticeWorkspaceProps> =
       );
     } catch {}
     try {
-      void saveReadingProgress(card.id, activeQuestions.length, correctCount, wrongCount);
+      if (!disableProgressPersistence) {
+        void saveReadingProgress(card.id, activeQuestions.length, correctCount, wrongCount);
+      }
     } catch {}
     try {
       localStorage.setItem(
@@ -1378,7 +1394,9 @@ export const ReadingPracticeWorkspace: React.FC<ReadingPracticeWorkspaceProps> =
         localStorage.removeItem(`toeic_reading_answers_${card.id}`);
       } catch {}
       resetItemProgress(`reading-${card.id}`, totalQuestionsCount);
-      void saveReadingProgress(card.id, 0, 0, 0);
+      if (!disableProgressPersistence) {
+        void saveReadingProgress(card.id, 0, 0, 0);
+      }
     }
     showToast("Đã xoá kết quả cũ — bắt đầu làm lại từ đầu! ↺");
   };
@@ -1635,6 +1653,35 @@ export const ReadingPracticeWorkspace: React.FC<ReadingPracticeWorkspaceProps> =
       utterance.lang = lang;
       utterance.rate = 0.85;
       window.speechSynthesis.speak(utterance);
+    }
+  };
+
+  const handleAskReadingAi = async () => {
+    const question = readingAiQuestion.trim();
+    if (!question || isReadingAiLoading) return;
+
+    const passageContext = (currentGroup.passages?.map((passage) =>
+      `${passage.label}: ${passage.text}`
+    ).join("\n\n") || currentGroup.passageText || card.passageText || "").trim();
+    const questionsContext = currentGroup.questions.map(({ question: item }, index) => {
+      const options = item.options.map((option, optionIndex) =>
+        `${String.fromCharCode(65 + optionIndex)}. ${option}`
+      ).join("\n");
+      const answerDetails = isCurrentGroupChecked
+        ? `\nĐáp án đúng: ${String.fromCharCode(65 + item.correctIndex)}\nGiải thích: ${item.explanation}`
+        : "";
+      return `Câu ${item.questionNum || index + 1}: ${item.question}\n${options}${answerDetails}`;
+    }).join("\n\n");
+    const context = `Bài đọc: ${card.title}\n${passageContext}\n\nCâu hỏi trong nhóm:\n${questionsContext}`.slice(0, 17000);
+
+    setIsReadingAiLoading(true);
+    setReadingAiReply("");
+    try {
+      setReadingAiReply(await askReadingAi(question, context, isCurrentGroupChecked));
+    } catch (error) {
+      showToast(error instanceof Error ? error.message : "Không thể kết nối Trợ lý AI Reading.");
+    } finally {
+      setIsReadingAiLoading(false);
     }
   };
 
@@ -3041,6 +3088,17 @@ export const ReadingPracticeWorkspace: React.FC<ReadingPracticeWorkspaceProps> =
             <Search className="w-3.5 h-3.5 text-slate-500" />
             <span>Tra từ</span>
           </button>
+          {enableReadingAi && (
+            <button
+              type="button"
+              onClick={() => setIsReadingAiOpen(true)}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-violet-200 bg-violet-50 hover:bg-violet-100 text-violet-700 text-xs font-bold transition cursor-pointer"
+              title="Hỏi AI về bài đọc và câu hỏi hiện tại"
+            >
+              <Sparkles className="w-3.5 h-3.5" />
+              <span className="hidden sm:inline">Hỏi AI</span>
+            </button>
+          )}
         </div>
 
         <div className="flex items-center gap-2">
@@ -3104,6 +3162,65 @@ export const ReadingPracticeWorkspace: React.FC<ReadingPracticeWorkspaceProps> =
           </button>
         </div>
       </footer>
+
+      {isReadingAiOpen && (
+        <div className="fixed inset-0 z-[90] bg-slate-950/60 backdrop-blur-xs flex items-center justify-center p-3 sm:p-5">
+          <section
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="reading-ai-title"
+            className="bg-white rounded-2xl w-full max-w-2xl max-h-[88vh] flex flex-col shadow-2xl border border-slate-200"
+          >
+            <header className="flex items-center justify-between gap-3 p-4 border-b border-slate-200">
+              <div>
+                <h2 id="reading-ai-title" className="font-bold text-slate-900">Hỏi AI về Reading</h2>
+                <p className="text-xs text-slate-500 mt-1">AI sẽ dựa trên bài đọc và câu hỏi hiện tại.</p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setIsReadingAiOpen(false)}
+                className="p-2 rounded-lg text-slate-500 hover:bg-slate-100"
+                aria-label="Đóng"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </header>
+            <div className="p-4 space-y-3 overflow-y-auto">
+              {readingAiReply && (
+                <div className="rounded-xl bg-violet-50 border border-violet-100 p-3 text-sm text-slate-800 whitespace-pre-wrap">
+                  {readingAiReply}
+                </div>
+              )}
+              <label htmlFor="reading-ai-question" className="block text-sm font-semibold text-slate-700">
+                Bạn muốn hỏi điều gì?
+              </label>
+              <textarea
+                id="reading-ai-question"
+                value={readingAiQuestion}
+                onChange={(event) => setReadingAiQuestion(event.target.value)}
+                maxLength={2000}
+                rows={3}
+                placeholder="Ví dụ: Tại sao đáp án này phù hợp với thông tin trong bài?"
+                className="w-full rounded-xl border border-slate-300 p-3 text-sm outline-none focus:border-violet-500 focus:ring-2 focus:ring-violet-100"
+              />
+              {!isCurrentGroupChecked && (
+                <p className="text-xs text-amber-700">Khi bạn chưa kiểm tra bài, AI chỉ đưa gợi ý và không tiết lộ đáp án.</p>
+              )}
+            </div>
+            <footer className="p-4 border-t border-slate-200 flex justify-end">
+              <button
+                type="button"
+                onClick={handleAskReadingAi}
+                disabled={!readingAiQuestion.trim() || isReadingAiLoading}
+                className="inline-flex items-center gap-2 rounded-xl bg-violet-600 hover:bg-violet-700 disabled:opacity-50 text-white px-4 py-2 text-sm font-bold"
+              >
+                {isReadingAiLoading ? <Loader2 className="w-4 h-4 animate-spin" /> : <Send className="w-4 h-4" />}
+                {isReadingAiLoading ? "Đang hỏi..." : "Gửi câu hỏi"}
+              </button>
+            </footer>
+          </section>
+        </div>
+      )}
 
       {/* QUESTION GRID MODAL (Thiết kế tinh gọn theo Part và hình tròn: Đỏ sai, Xanh đúng, Vàng cần check lại) */}
       {isQuestionGridOpen && (

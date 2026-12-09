@@ -116,8 +116,11 @@ export function normalizeSampleQuestion(
 
   const vocabList = normalizeVocabArray(q.vocabList ?? q.vocabulary);
 
+  const preservedId = typeof q.id === 'string' && q.id.trim() ? q.id.trim() : undefined;
+
   return {
-    questionNum: String(q.questionNum ?? q.questionNumber ?? q.id ?? idx + 1),
+    ...(preservedId ? { id: preservedId } : {}),
+    questionNum: String(q.questionNum ?? q.questionNumber ?? idx + 1),
     passageText: typeof q.passageText === 'string' ? q.passageText : (typeof q.passageTextEn === 'string' ? q.passageTextEn : fallbackPassageText),
     passageTitle: typeof q.passageTitle === 'string' ? q.passageTitle : undefined,
     passageTextVi: typeof q.passageTextVi === 'string' ? q.passageTextVi : fallbackPassageTextVi,
@@ -239,6 +242,16 @@ export async function fetchAdminReadingCards(category?: string): Promise<Exercis
 export async function fetchReadingCardDetails(cardId: string): Promise<ExerciseCardData | null> {
   const data = await apiRequest<unknown>(`/api/reading/cards/${encodeURIComponent(cardId)}`);
   return data ? mapReadingCard(data, { detailsLoaded: true }) : null;
+}
+
+export async function askReadingAi(question: string, context: string, revealAnswer: boolean): Promise<string> {
+  const response = await writeAuthRequest<{ reply: string }>("POST", "/api/reading/ai/ask", {
+    question,
+    context,
+    revealAnswer,
+  });
+  if (!response.reply) throw new Error("Trợ lý AI không trả về nội dung giải đáp.");
+  return response.reply;
 }
 
 export async function fetchAdminReadingCardDetails(cardId: string): Promise<ExerciseCardData | null> {

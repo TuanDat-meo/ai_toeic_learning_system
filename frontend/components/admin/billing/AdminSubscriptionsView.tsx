@@ -46,6 +46,17 @@ const calculateDiscountPercent = (originalPrice: number, promotionalPrice: numbe
   originalPrice > 0 ? Math.round(((originalPrice - promotionalPrice) / originalPrice) * 1_000_000_000) / 10_000_000 : 0;
 const calculatePromotionalPrice = (originalPrice: number, discountPercent: number) =>
   Math.round(originalPrice * (1 - discountPercent / 100));
+const addCalendarMonths = (date: Date, months: number) => {
+  const result = new Date(date);
+  const dayOfMonth = result.getDate();
+  result.setDate(1);
+  result.setMonth(result.getMonth() + months);
+  const lastDayOfMonth = new Date(result.getFullYear(), result.getMonth() + 1, 0).getDate();
+  result.setDate(Math.min(dayOfMonth, lastDayOfMonth));
+  return result;
+};
+const formatDiscountLabel = (discount: number) =>
+  `${new Intl.NumberFormat("vi-VN", { maximumFractionDigits: 2 }).format(discount)}%`;
 
 const generatePlanCode = (name: string, plans: SubscriptionPlan[]) => {
   const base = name.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toUpperCase().replace(/Đ/g, "D")
@@ -187,6 +198,25 @@ export function AdminSubscriptionsView() {
     setEditingPlan(plan);
   }
 
+  function setOfferEndFromStart(amount: number, unit: "DAYS" | "MONTHS") {
+    if (!editingPlan) return;
+    const startsAt = editingPlan.offerStartsAt ? new Date(editingPlan.offerStartsAt) : new Date();
+    const endsAt = new Date(startsAt);
+    if (unit === "DAYS") endsAt.setDate(endsAt.getDate() + amount);
+    else {
+      const clampedDate = addCalendarMonths(endsAt, amount);
+      endsAt.setTime(clampedDate.getTime());
+    }
+
+    setEditingPlan({
+      ...editingPlan,
+      offerStartsAt: editingPlan.offerStartsAt ?? startsAt.toISOString(),
+      offerEndsAt: endsAt.toISOString(),
+    });
+    clearFieldError("offerStartsAt");
+    clearFieldError("offerEndsAt");
+  }
+
   function validatePlan(plan: Partial<SubscriptionPlan>) {
     const errors: Partial<Record<PlanField, string>> = {};
     const code = plan.code?.trim() ?? "";
@@ -270,7 +300,17 @@ export function AdminSubscriptionsView() {
 
     setFieldErrors(errors);
     setFeatureErrors(nextFeatureErrors);
-    return Object.keys(errors).length === 0 && Object.keys(nextFeatureErrors).length === 0;
+    const firstMessage = Object.values(errors)[0] ?? Object.values(nextFeatureErrors)[0];
+    if (firstMessage) {
+      setErrorMsg(firstMessage);
+      window.requestAnimationFrame(() => {
+        const invalidEl = document.querySelector<HTMLElement>('[data-plan-modal="true"] [aria-invalid="true"]');
+        invalidEl?.scrollIntoView({ behavior: "smooth", block: "center" });
+        invalidEl?.focus({ preventScroll: true });
+      });
+      return false;
+    }
+    return true;
   }
 
   function clearFieldError(field: PlanField) {
@@ -415,20 +455,78 @@ export function AdminSubscriptionsView() {
   function updateFeatureEntitlement(key: string, updates: Partial<PlanEntitlement>) {
     if (!editingPlan) return;
     const feature = featureCatalog.find((item) => item.key === key);
+    if (!feature) return;
     const current = editingPlan.entitlements?.[key] ?? {
       enabled: false,
-      limit: feature?.controlType === "METERED" ? 1 : null,
-      unit: feature?.allowedUnits[0] ?? null,
-      period: feature?.allowedPeriods.includes("DAY") ? "DAY" : feature?.allowedPeriods[0] ?? null,
+      limit: feature.controlType === "METERED" ? 1 : null,
+      unit: feature.allowedUnits[0] ?? null,
+      period: feature.allowedPeriods.includes("DAY") ? "DAY" : feature.allowedPeriods[0] ?? null,
       config: {},
     };
+    const entitlements = {
+      ...editingPlan.entitlements,
+      [key]: { ...current, ...updates },
+    };
+
+    const setFeatureEnabled = (featureKey: string, enabled: boolean) => {
+      const target = featureCatalog.find((item) => item.key === featureKey);
+      if (!target) return;
+      const existing = entitlements[featureKey] ?? {
+        enabled: false,
+        limit: target.controlType === "METERED" ? 1 : null,
+        unit: target.allowedUnits[0] ?? null,
+        period: target.allowedPeriods.includes("DAY") ? "DAY" : target.allowedPeriods[0] ?? null,
+        config: {},
+      };
+      entitlements[featureKey] = { ...existing, enabled };
+    };
+
+    if (feature?.parentFeatureKey && updates.enabled === true) {
+      let parentKey: string | null = feature.parentFeatureKey;
+      while (parentKey) {
+        const parent = featureCatalog.find((item) => item.key === parentKey);
+        if (!parent) break;
+        setFeatureEnabled(parent.key, true);
+        parentKey = parent.parentFeatureKey;
+      }
+    }
+
+    if (updates.enabled === true) {
+      const enableAvailableDescendants = (parentKey: string) => {
+        for (const child of featureCatalog.filter((item) => item.parentFeatureKey === parentKey)) {
+          if (!isFeatureAvailable(child)) continue;
+          setFeatureEnabled(child.key, true);
+          enableAvailableDescendants(child.key);
+        }
+      };
+      enableAvailableDescendants(key);
+    }
+
+    if (updates.enabled === false) {
+      const disableDescendants = (parentKey: string) => {
+        for (const child of featureCatalog.filter((item) => item.parentFeatureKey === parentKey)) {
+          setFeatureEnabled(child.key, false);
+          disableDescendants(child.key);
+        }
+      };
+      disableDescendants(key);
+    }
+
     setEditingPlan({
       ...editingPlan,
-      entitlements: {
-        ...editingPlan.entitlements,
-        [key]: { ...current, ...updates },
-      },
+      entitlements,
     });
+  }
+
+  function isFeatureAvailable(feature: LearningFeature) {
+    let current: LearningFeature | undefined = feature;
+    while (current) {
+      if (current.lifecycleStatus !== "AVAILABLE") return false;
+      current = current.parentFeatureKey
+        ? featureCatalog.find((item) => item.key === current?.parentFeatureKey)
+        : undefined;
+    }
+    return true;
   }
 
   function setAllFeatureEntitlements(enabled: boolean) {
@@ -445,7 +543,7 @@ export function AdminSubscriptionsView() {
             period: feature.allowedPeriods.includes("DAY") ? "DAY" : feature.allowedPeriods[0] ?? null,
             config: {},
           };
-          return [feature.key, { ...current, enabled }];
+          return [feature.key, { ...current, enabled: enabled && isFeatureAvailable(feature) }];
         })),
       },
     });
@@ -546,7 +644,7 @@ export function AdminSubscriptionsView() {
                         <td className="px-5 py-4"><div className="flex min-w-0 items-start gap-3"><span className={`mt-1 h-2.5 w-2.5 shrink-0 rounded-full ${plan.isPopular ? "bg-blue-600" : "bg-slate-300"}`} /><span className="min-w-0"><span className="block truncate text-sm font-semibold text-slate-900">{plan.name}{plan.isPopular ? <span className="ml-2 rounded-full bg-blue-50 px-2 py-0.5 text-[10px] font-semibold text-blue-700">Phổ biến</span> : null}</span><span className="mt-1 block font-mono text-xs text-slate-500">{plan.code}</span><span className={`mt-1 inline-flex rounded-full px-2 py-0.5 text-[10px] font-semibold ${plan.planCategory === "PROMOTION" ? "bg-violet-50 text-violet-700" : plan.planCategory === "PREMIUM" ? "bg-amber-50 text-amber-700" : plan.planCategory === "PRO" ? "bg-blue-50 text-blue-700" : "bg-slate-100 text-slate-600"}`}>{planCategoryLabels[plan.planCategory]}</span>{plan.badgeTag ? <span className="mt-1 block text-xs text-slate-500">{plan.badgeTag}</span> : null}</span></div></td>
                         <td className="px-4 py-4"><span className="block text-sm font-semibold text-slate-900">{formatVnd(plan.promotionalPrice)}</span>{plan.originalPrice > plan.promotionalPrice ? <span className="mt-1 block text-xs text-slate-400 line-through">{formatVnd(plan.originalPrice)}</span> : null}</td>
                         <td className="px-4 py-4"><span className="block text-sm text-slate-800">Thời hạn sử dụng</span><span className="mt-1 block text-xs text-slate-500">{plan.billingCycle === "LIFETIME" ? "Không hết hạn" : `${plan.durationDays} ngày từ lúc mua thành công`}</span>{plan.planCategory === "PROMOTION" && plan.offerStartsAt && plan.offerEndsAt ? <span className="mt-2 block max-w-[170px] text-[11px] leading-4 text-violet-700">Phát hành: {new Date(plan.offerStartsAt).toLocaleString("vi-VN")} – {new Date(plan.offerEndsAt).toLocaleString("vi-VN")}</span> : null}</td>
-                        <td className="px-4 py-4"><ul className="max-w-xs space-y-1 text-xs text-slate-600">{Object.entries(plan.entitlements ?? {}).filter(([, entitlement]) => entitlement.enabled).slice(0, 3).map(([key, entitlement]) => { const item = featureCatalog.find((feature) => feature.key === key); const usage = entitlement.limit == null ? "" : ` · ${entitlement.limit} ${entitlement.unit ?? ""}/${entitlement.period ?? ""}`; return <li key={`${plan.id}-${key}`} className="flex gap-1.5"><CheckCircle2 size={14} className="mt-0.5 shrink-0 text-emerald-600" /><span className="line-clamp-2">{item?.name ?? key}{usage}</span></li>; })}</ul>{Object.values(plan.entitlements ?? {}).filter((entitlement) => entitlement.enabled).length > 3 ? <span className="mt-1 block text-[11px] text-slate-400">+{Object.values(plan.entitlements ?? {}).filter((entitlement) => entitlement.enabled).length - 3} quyền lợi khác</span> : null}{Object.values(plan.entitlements ?? {}).every((entitlement) => !entitlement.enabled) ? <span className="text-xs text-slate-400">Chưa cấp quyền lợi</span> : null}</td>
+                        <td className="px-4 py-4"><ul className="max-w-xs space-y-1 text-xs text-slate-600">{Object.entries(plan.entitlements ?? {}).filter(([, entitlement]) => entitlement.enabled).slice(0, 3).map(([key, entitlement]) => { const item = featureCatalog.find((feature) => feature.key === key); const unit = entitlement.unit === "sessions" ? "lượt" : entitlement.unit ?? ""; const period = entitlement.period === "DAY" ? "ngày" : entitlement.period === "WEEK" ? "tuần" : entitlement.period === "MONTH" ? "tháng" : entitlement.period === "PLAN_TERM" ? "thời hạn gói" : ""; const hasQuotaUnit = Boolean(unit && period); const usage = hasQuotaUnit ? entitlement.limit == null ? ` · Không giới hạn ${unit}/${period}` : ` · ${entitlement.limit} ${unit}/${period}` : ""; return <li key={`${plan.id}-${key}`} className="flex gap-1.5"><CheckCircle2 size={14} className="mt-0.5 shrink-0 text-emerald-600" /><span className="line-clamp-2">{item?.name ?? key}{usage}</span></li>; })}</ul>{Object.values(plan.entitlements ?? {}).filter((entitlement) => entitlement.enabled).length > 3 ? <span className="mt-1 block text-[11px] text-slate-400">+{Object.values(plan.entitlements ?? {}).filter((entitlement) => entitlement.enabled).length - 3} quyền lợi khác</span> : null}{Object.values(plan.entitlements ?? {}).every((entitlement) => !entitlement.enabled) ? <span className="text-xs text-slate-400">Chưa cấp quyền lợi</span> : null}</td>
                         <td className="px-4 py-4 text-center text-sm font-semibold text-slate-800">{plan.purchaseCount.toLocaleString("vi-VN")}</td>
                         <td className="px-4 py-4 text-center"><span className={`inline-flex rounded-full border px-3 py-1.5 text-xs font-medium ${plan.status === "ACTIVE" ? "border-emerald-200 bg-emerald-50 text-emerald-700" : plan.status === "ARCHIVED" ? "border-slate-200 bg-slate-100 text-slate-600" : "border-amber-200 bg-amber-50 text-amber-700"}`}>{plan.status === "ACTIVE" ? "Đang phát hành" : plan.status === "ARCHIVED" ? "Đã lưu trữ" : "Bản nháp"}</span></td>
                         <td className="px-5 py-4"><div className="flex items-center justify-end gap-1"><button type="button" onClick={() => openEditPlanModal(plan)} title="Chỉnh sửa gói" aria-label={`Chỉnh sửa gói ${plan.name}`} className="flex h-9 w-9 items-center justify-center rounded-lg text-slate-400 transition hover:bg-blue-50 hover:text-blue-700"><Edit size={16} aria-hidden="true" /></button><button type="button" disabled={plan.purchaseCount > 0} onClick={() => setDeletingPlan(plan)} title={plan.purchaseCount > 0 ? "Gói đã có lượt mua, không thể xóa" : "Xóa gói"} aria-label={`Xóa gói ${plan.name}`} className="flex h-9 w-9 items-center justify-center rounded-lg text-slate-400 transition hover:bg-red-50 hover:text-red-700 disabled:cursor-not-allowed disabled:opacity-40"><Trash2 size={16} aria-hidden="true" /></button><button type="button" disabled={plan.status === "ARCHIVED"} onClick={() => void runAction(() => togglePlanStatus(plan))} className="ml-1 rounded-lg border border-slate-200 px-2.5 py-2 text-xs font-medium text-slate-600 hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-40">{plan.status === "ACTIVE" ? "Tạm dừng" : "Kích hoạt"}</button></div></td>
@@ -637,7 +735,7 @@ export function AdminSubscriptionsView() {
 
       {editingPlan && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/40 p-4">
-          <div className="flex max-h-[90vh] w-full max-w-2xl flex-col overflow-hidden rounded-2xl bg-white shadow-2xl animate-in fade-in zoom-in duration-200">
+          <div data-plan-modal="true" className="flex max-h-[90vh] w-full max-w-2xl flex-col overflow-hidden rounded-2xl bg-white shadow-2xl animate-in fade-in zoom-in duration-200">
             <div className="flex items-center justify-between border-b border-slate-100 px-6 py-4 bg-slate-50/50">
               <h3 className="text-base font-bold text-slate-900">
                 {editingPlan.id ? "Chỉnh sửa gói học" : "Tạo gói học"}
@@ -675,6 +773,18 @@ export function AdminSubscriptionsView() {
                     className={`h-9 w-full rounded-xl border px-3 text-xs outline-none focus:border-blue-500 ${fieldErrors.badgeTag ? "border-red-400" : "border-slate-200"}`}
                   />
                   <p id="plan-badge-error" role={fieldErrors.badgeTag ? "alert" : undefined} className="mt-1.5 min-h-4 text-[11px] text-red-600">{fieldErrors.badgeTag ?? ""}</p>
+                  {discountPercent > 0 ? (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setEditingPlan({ ...editingPlan, badgeTag: `Giảm ${formatDiscountLabel(discountPercent)}` });
+                        clearFieldError("badgeTag");
+                      }}
+                      className="mt-1 text-left text-[11px] font-medium text-blue-700 hover:text-blue-900"
+                    >
+                      Gợi ý nhãn: Giảm {formatDiscountLabel(discountPercent)} · Dùng nhãn này
+                    </button>
+                  ) : null}
                 </div>
               </div>
 
@@ -702,11 +812,58 @@ export function AdminSubscriptionsView() {
                     ["PREMIUM", "Premium", "Gói cao cấp, quyền học có thể cấu hình."],
                     ["PROMOTION", "Ưu đãi", "Gói theo chương trình, có thời gian phát hành riêng."],
                   ] as const).map(([category, title, description]) => <label key={category} className={`flex cursor-pointer gap-2.5 rounded-xl border p-3 transition ${editingPlan.planCategory === category ? "border-blue-500 bg-blue-50/60 ring-1 ring-blue-500/20" : "border-slate-200 hover:border-slate-300"}`}>
-                    <input type="radio" name="planCategory" value={category} checked={editingPlan.planCategory === category} onChange={() => { setEditingPlan({ ...editingPlan, planCategory: category, offerStartsAt: category === "PROMOTION" ? editingPlan.offerStartsAt ?? null : null, offerEndsAt: category === "PROMOTION" ? editingPlan.offerEndsAt ?? null : null }); clearFieldError("offerStartsAt"); clearFieldError("offerEndsAt"); clearFieldError("planCategory"); }} className="mt-0.5 h-4 w-4 shrink-0 text-blue-600" />
+                    <input type="radio" name="planCategory" value={category} checked={editingPlan.planCategory === category} onChange={() => {
+                      const defaultStart = editingPlan.offerStartsAt ?? new Date().toISOString();
+                      const defaultEnd = editingPlan.offerEndsAt ?? new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString();
+                      setEditingPlan({
+                        ...editingPlan,
+                        planCategory: category,
+                        offerStartsAt: category === "PROMOTION" ? defaultStart : null,
+                        offerEndsAt: category === "PROMOTION" ? defaultEnd : null,
+                      });
+                      clearFieldError("offerStartsAt");
+                      clearFieldError("offerEndsAt");
+                      clearFieldError("planCategory");
+                      setErrorMsg("");
+                    }} className="mt-0.5 h-4 w-4 shrink-0 text-blue-600" />
                     <span><span className="block text-xs font-semibold text-slate-900">{title}</span><span className="mt-1 block text-[11px] leading-4 text-slate-500">{description}</span></span>
                   </label>)}
                 </div>
-                {editingPlan.planCategory === "PROMOTION" ? <p className="mt-2 text-[11px] leading-4 text-violet-700">Thời gian phát hành chỉ quyết định khi nào được mua; thời hạn sử dụng tính từ lúc mua thành công.</p> : null}
+                {editingPlan.planCategory === "PROMOTION" ? (
+                  <div className="mt-3 space-y-2 rounded-xl border border-violet-200 bg-violet-50/50 p-3">
+                    <p className="text-[11px] leading-4 text-violet-700">Thời gian phát hành chỉ quyết định khi nào được mua; thời hạn sử dụng tính từ lúc mua thành công.</p>
+                    <div className="grid gap-3 sm:grid-cols-2">
+                      <div>
+                        <label className="mb-1 block font-bold text-slate-800">Bắt đầu phát hành *</label>
+                        <input type="datetime-local" aria-invalid={Boolean(fieldErrors.offerStartsAt)} aria-describedby={fieldErrors.offerStartsAt ? "plan-offer-start-error" : undefined} value={formatDateTimeLocal(editingPlan.offerStartsAt)} onChange={(e) => { setEditingPlan({ ...editingPlan, offerStartsAt: dateTimeLocalToIso(e.target.value) }); clearFieldError("offerStartsAt"); setErrorMsg(""); }} className={`h-9 w-full rounded-xl border bg-white px-3 text-xs outline-none focus:border-blue-500 ${fieldErrors.offerStartsAt ? "border-red-400" : "border-slate-200"}`} />
+                        {fieldErrors.offerStartsAt ? <p id="plan-offer-start-error" role="alert" className="mt-1.5 text-[11px] text-red-600">{fieldErrors.offerStartsAt}</p> : null}
+                      </div>
+                      <div>
+                        <label className="mb-1 block font-bold text-slate-800">Kết thúc phát hành *</label>
+                        <input type="datetime-local" aria-invalid={Boolean(fieldErrors.offerEndsAt)} aria-describedby={fieldErrors.offerEndsAt ? "plan-offer-end-error" : undefined} value={formatDateTimeLocal(editingPlan.offerEndsAt)} onChange={(e) => { setEditingPlan({ ...editingPlan, offerEndsAt: dateTimeLocalToIso(e.target.value) }); clearFieldError("offerEndsAt"); setErrorMsg(""); }} className={`h-9 w-full rounded-xl border bg-white px-3 text-xs outline-none focus:border-blue-500 ${fieldErrors.offerEndsAt ? "border-red-400" : "border-slate-200"}`} />
+                        <div className="mt-2 flex flex-wrap gap-1.5" aria-label="Chọn nhanh thời gian phát hành">
+                          {[
+                            { label: "30 ngày", amount: 30, unit: "DAYS" as const },
+                            { label: "90 ngày", amount: 90, unit: "DAYS" as const },
+                            { label: "5 tháng", amount: 5, unit: "MONTHS" as const },
+                            { label: "1 năm", amount: 12, unit: "MONTHS" as const },
+                          ].map((preset) => (
+                            <button
+                              key={preset.label}
+                              type="button"
+                              onClick={() => { setOfferEndFromStart(preset.amount, preset.unit); setErrorMsg(""); }}
+                              className="rounded-lg border border-violet-200 bg-white px-2 py-1 text-[10px] font-semibold text-violet-700 hover:bg-violet-100"
+                            >
+                              +{preset.label}
+                            </button>
+                          ))}
+                        </div>
+                        <p className="mt-1 text-[10px] text-slate-500">Tính từ ngày bắt đầu; nếu chưa chọn, lấy thời điểm hiện tại.</p>
+                        {fieldErrors.offerEndsAt ? <p id="plan-offer-end-error" role="alert" className="mt-1.5 text-[11px] text-red-600">{fieldErrors.offerEndsAt}</p> : null}
+                      </div>
+                    </div>
+                  </div>
+                ) : null}
                 {activeCategoryWarning ? <p role="status" className="mt-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-[11px] leading-4 text-amber-800">{activeCategoryWarning}</p> : null}
                 {fieldErrors.planCategory ? <p role="alert" className="mt-2 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-[11px] leading-4 text-red-700">{fieldErrors.planCategory}</p> : null}
               </fieldset>
@@ -745,11 +902,6 @@ export function AdminSubscriptionsView() {
                   <p className="mt-2 text-xs text-slate-600">Giá sau giảm: <strong className="font-mono text-sm text-blue-700">{formatVnd(calculatePromotionalPrice(Number(editingPlan.originalPrice ?? 0), discountPercent))}</strong></p>
                 </div>
               </div>
-
-              {editingPlan.planCategory === "PROMOTION" ? <div className="grid gap-3 sm:grid-cols-2">
-                <div><label className="mb-1 block font-bold text-slate-800">Bắt đầu phát hành *</label><input type="datetime-local" aria-invalid={Boolean(fieldErrors.offerStartsAt)} aria-describedby={fieldErrors.offerStartsAt ? "plan-offer-start-error" : undefined} value={formatDateTimeLocal(editingPlan.offerStartsAt)} onChange={(e) => { setEditingPlan({ ...editingPlan, offerStartsAt: dateTimeLocalToIso(e.target.value) }); clearFieldError("offerStartsAt"); }} className={`h-9 w-full rounded-xl border px-3 text-xs outline-none focus:border-blue-500 ${fieldErrors.offerStartsAt ? "border-red-400" : "border-slate-200"}`} />{fieldErrors.offerStartsAt ? <p id="plan-offer-start-error" role="alert" className="mt-1.5 text-[11px] text-red-600">{fieldErrors.offerStartsAt}</p> : null}</div>
-                <div><label className="mb-1 block font-bold text-slate-800">Kết thúc phát hành *</label><input type="datetime-local" aria-invalid={Boolean(fieldErrors.offerEndsAt)} aria-describedby={fieldErrors.offerEndsAt ? "plan-offer-end-error" : undefined} value={formatDateTimeLocal(editingPlan.offerEndsAt)} onChange={(e) => { setEditingPlan({ ...editingPlan, offerEndsAt: dateTimeLocalToIso(e.target.value) }); clearFieldError("offerEndsAt"); }} className={`h-9 w-full rounded-xl border px-3 text-xs outline-none focus:border-blue-500 ${fieldErrors.offerEndsAt ? "border-red-400" : "border-slate-200"}`} />{fieldErrors.offerEndsAt ? <p id="plan-offer-end-error" role="alert" className="mt-1.5 text-[11px] text-red-600">{fieldErrors.offerEndsAt}</p> : null}</div>
-              </div> : null}
 
               <div>
                 <label className="block font-bold text-slate-800 mb-1">Thời hạn sử dụng (ngày){editingPlan.billingCycle === "LIFETIME" ? " — không hết hạn" : " *"}</label>
@@ -793,11 +945,13 @@ export function AdminSubscriptionsView() {
                 <label className="mb-3 flex w-fit cursor-pointer items-center gap-2 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 font-semibold text-slate-700">
                   <input
                     type="checkbox"
-                    checked={featureCatalog.length > 0 && featureCatalog.every((feature) => editingPlan.entitlements?.[feature.key]?.enabled)}
+                    checked={featureCatalog.some(isFeatureAvailable)
+                      && featureCatalog.filter(isFeatureAvailable).every((feature) => editingPlan.entitlements?.[feature.key]?.enabled)}
                     ref={(element) => {
                       if (element) {
-                        const selectedCount = featureCatalog.filter((feature) => editingPlan.entitlements?.[feature.key]?.enabled).length;
-                        element.indeterminate = selectedCount > 0 && selectedCount < featureCatalog.length;
+                        const selectableFeatures = featureCatalog.filter(isFeatureAvailable);
+                        const selectedCount = selectableFeatures.filter((feature) => editingPlan.entitlements?.[feature.key]?.enabled).length;
+                        element.indeterminate = selectedCount > 0 && selectedCount < selectableFeatures.length;
                       }
                     }}
                     onChange={(event) => setAllFeatureEntitlements(event.target.checked)}
@@ -892,7 +1046,7 @@ export function AdminSubscriptionsView() {
                                 className={`h-9 w-full rounded-lg border bg-white px-2 text-xs font-normal ${featureErrors[`${feature.key}.unit`] ? "border-red-400" : "border-slate-200"}`}
                               >
                                 <option value="">Chọn đơn vị</option>
-                                {feature.allowedUnits.map((unit) => <option key={unit} value={unit}>{unit}</option>)}
+                                {feature.allowedUnits.map((unit) => <option key={unit} value={unit}>{unit === "sessions" ? "Lượt" : unit}</option>)}
                               </select>
                               <p id={`feature-${feature.key}-unit-error`} role={featureErrors[`${feature.key}.unit`] ? "alert" : undefined} className="mt-1 min-h-8 text-[11px] leading-4 text-red-600">
                                 {featureErrors[`${feature.key}.unit`] ?? ""}
@@ -995,13 +1149,20 @@ export function AdminSubscriptionsView() {
               </div>
 
             </div>
-            <div className="flex shrink-0 justify-end gap-2 border-t border-slate-100 px-6 py-4">
-              <button type="button" onClick={() => setEditingPlan(null)} className="rounded-xl px-4 py-2 font-semibold text-slate-600 hover:bg-slate-100">
-                Hủy
-              </button>
-              <button type="button" disabled={isSavingPlan} onClick={() => void runPlanSave()} className="rounded-xl bg-blue-600 px-4 py-2 font-semibold text-white hover:bg-blue-700 disabled:cursor-wait disabled:opacity-60">
-                {isSavingPlan ? "Đang lưu..." : editingPlan.id ? "Lưu thay đổi" : "Tạo gói học"}
-              </button>
+            <div className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-t border-slate-100 px-6 py-4">
+              {errorMsg ? (
+                <p role="alert" className="min-w-0 flex-1 text-xs font-semibold text-red-600">
+                  {errorMsg}
+                </p>
+              ) : <span />}
+              <div className="flex items-center gap-2">
+                <button type="button" onClick={() => setEditingPlan(null)} className="rounded-xl px-4 py-2 font-semibold text-slate-600 hover:bg-slate-100">
+                  Hủy
+                </button>
+                <button type="button" disabled={isSavingPlan} onClick={() => void runPlanSave()} className="rounded-xl bg-blue-600 px-4 py-2 font-semibold text-white hover:bg-blue-700 disabled:cursor-wait disabled:opacity-60">
+                  {isSavingPlan ? "Đang lưu..." : editingPlan.id ? "Lưu thay đổi" : "Tạo gói học"}
+                </button>
+              </div>
             </div>
           </div>
         </div>

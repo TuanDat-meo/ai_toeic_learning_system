@@ -65,6 +65,8 @@ import { getGrammarToday, getGrammarTopics } from "@/lib/api/grammar";
 import {
   generateStudyPlan,
   getStudyPlanSummary,
+  updateStudyGoal,
+  type StudyPlanResponse,
   type StudyPlanSummary,
 } from "@/lib/api/study-plan";
 import { fetchListeningCards, fetchListeningUnits } from "@/lib/api/listening";
@@ -341,10 +343,10 @@ export default function StudentDashboardPage() {
         if (baselineScore) {
           setLatestScore((prev) => {
             if (prev && prev.total > 0) return prev;
-            const half = Math.round(baselineScore / 2);
+            const half = Math.round(baselineScore / 10) * 5;
             return {
               lc: half,
-              rc: baselineScore - half,
+              rc: Math.max(0, baselineScore - half),
               total: baselineScore,
               testName: "Đánh giá đầu vào",
             };
@@ -356,23 +358,39 @@ export default function StudentDashboardPage() {
       });
   }, []);
 
+  useEffect(() => {
+    if (!latestScore || !user?.id) return;
+    try {
+      const scoreKey = getScopedDashboardKey("toeic_dashboard_latest_score", user.id);
+      if (scoreKey && !localStorage.getItem(scoreKey)) {
+        localStorage.setItem(scoreKey, JSON.stringify(latestScore));
+        window.dispatchEvent(new Event("toeic-dashboard-score-updated"));
+      }
+    } catch {}
+  }, [latestScore, user?.id]);
+
+  const toStudyPlanSummary = (
+    refreshed: StudyPlanResponse,
+    previousPercent = 0
+  ): StudyPlanSummary => ({
+    targetScore: refreshed.targetScore,
+    baselineScore: refreshed.baselineScore,
+    daysRemaining: refreshed.daysRemaining,
+    recommendedNewWords: refreshed.recommendedNewWords,
+    recommendedReview: refreshed.recommendedReview,
+    recommendedGrammar: refreshed.recommendedGrammar,
+    recommendedMockTestsPerWeek: refreshed.recommendedMockTestsPerWeek,
+    planExplanation: refreshed.planExplanation,
+    focusAreas: refreshed.focusAreas,
+    progressPercent: previousPercent,
+    baselineSource: refreshed.baselineSource,
+  });
+
   const handleRefreshStudyPlan = async () => {
     setIsRefreshingPlan(true);
     try {
       const refreshed = await generateStudyPlan();
-      const updatedSummary: StudyPlanSummary = {
-        targetScore: refreshed.targetScore,
-        baselineScore: refreshed.baselineScore,
-        daysRemaining: refreshed.daysRemaining,
-        recommendedNewWords: refreshed.recommendedNewWords,
-        recommendedReview: refreshed.recommendedReview,
-        recommendedGrammar: refreshed.recommendedGrammar,
-        recommendedMockTestsPerWeek: refreshed.recommendedMockTestsPerWeek,
-        planExplanation: refreshed.planExplanation,
-        focusAreas: refreshed.focusAreas,
-        progressPercent: studyPlan?.progressPercent ?? 0,
-        baselineSource: refreshed.baselineSource,
-      };
+      const updatedSummary = toStudyPlanSummary(refreshed, studyPlan?.progressPercent ?? 0);
       setStudyPlan(updatedSummary);
       setTargetGoal((prev) => ({
         targetBand: refreshed.targetScore,
@@ -381,7 +399,15 @@ export default function StudentDashboardPage() {
           (refreshed.daysRemaining
             ? `Còn ${refreshed.daysRemaining} ngày thi`
             : "Kế hoạch theo lộ trình"),
+        examDate: refreshed.examDate ?? prev?.examDate,
       }));
+      if (refreshed.dailyStudyMinutes > 0) {
+        const currentTracker = getStudyTrackerData();
+        const syncedTracker = { ...currentTracker, dailyTargetMinutes: refreshed.dailyStudyMinutes };
+        saveStudyTrackerData(syncedTracker);
+        setTrackerData(syncedTracker);
+        setEditDailyMinutes(refreshed.dailyStudyMinutes);
+      }
       showToast("Đã tính toán và đồng bộ lại lộ trình học tập cá nhân hóa!");
     } catch {
       showToast("Không thể tính lại lộ trình lúc này. Vui lòng thử lại sau.");
@@ -561,14 +587,53 @@ export default function StudentDashboardPage() {
         setStudyTrackerUser(userRes.value.id);
         setProgressMap(readPracticeProgressMap());
         setTrackerData(getStudyTrackerData());
-        setLatestScore(scopedScore);
-        setTargetGoal(scopedTarget);
+        setLatestScore((prev) => scopedScore ?? prev);
+        setTargetGoal((prev) => scopedTarget ?? prev);
         setUser(userRes.value);
+      }
+
+      const mockTests = mockTestsRes.status === "fulfilled" ? mockTestsRes.value : [];
+      const latestMockAttempt = mockTests
+        .filter((m) => typeof m.score === "number" && (m.score ?? 0) > 0)
+        .sort((a, b) => (b.completedAt || "").localeCompare(a.completedAt || ""))[0];
+      if (latestMockAttempt && typeof latestMockAttempt.score === "number") {
+        const lc =
+          typeof latestMockAttempt.listeningScore === "number"
+            ? latestMockAttempt.listeningScore
+            : Math.round(latestMockAttempt.score / 10) * 5;
+        const rc =
+          typeof latestMockAttempt.readingScore === "number"
+            ? latestMockAttempt.readingScore
+            : Math.max(0, latestMockAttempt.score - lc);
+        const mockDerived: LatestScoreData = {
+          lc,
+          rc,
+          total: latestMockAttempt.score,
+          testName: latestMockAttempt.title,
+        };
+        scopedScore = mockDerived;
+        setLatestScore(mockDerived);
+        try {
+          const scoreKey = getScopedDashboardKey("toeic_dashboard_latest_score", activeUid);
+          if (scoreKey) localStorage.setItem(scoreKey, JSON.stringify(mockDerived));
+          window.dispatchEvent(new Event("toeic-dashboard-score-updated"));
+        } catch {}
       }
 
       // Sync onboarding targets smoothly if this user hasn't manually set local values yet
       if (onboardingRes.status === "fulfilled" && onboardingRes.value?.state) {
         const ob = onboardingRes.value.state;
+        if (ob.dailyStudyMinutes && ob.dailyStudyMinutes > 0) {
+          const currentTracker = getStudyTrackerData();
+          if (currentTracker.dailyTargetMinutes === 15 && ob.dailyStudyMinutes !== 15) {
+            const syncedTracker = { ...currentTracker, dailyTargetMinutes: ob.dailyStudyMinutes };
+            saveStudyTrackerData(syncedTracker);
+            setTrackerData(syncedTracker);
+            setEditDailyMinutes(ob.dailyStudyMinutes);
+          } else {
+            setEditDailyMinutes(currentTracker.dailyTargetMinutes);
+          }
+        }
         if (ob.targetScore && ob.targetScore > 0) {
           setTargetGoal((prev) => {
             const currentTarget = prev ?? scopedTarget;
@@ -596,7 +661,7 @@ export default function StudentDashboardPage() {
         }
         if (ob.recentScore && ob.recentScore > 0) {
           setLatestScore((prev) => {
-            const currentScore = prev ?? scopedScore;
+            const currentScore = scopedScore ?? prev;
             if (currentScore) return currentScore;
             const half = Math.round(ob.recentScore! / 10) * 5;
             const hydrated: LatestScoreData = {
@@ -609,6 +674,7 @@ export default function StudentDashboardPage() {
             try {
               const scoreKey = getScopedDashboardKey("toeic_dashboard_latest_score", activeUid);
               if (scoreKey) localStorage.setItem(scoreKey, JSON.stringify(hydrated));
+              window.dispatchEvent(new Event("toeic-dashboard-score-updated"));
             } catch {}
             return hydrated;
           });
@@ -625,7 +691,6 @@ export default function StudentDashboardPage() {
       const listeningCards = listeningCardsRes.status === "fulfilled" ? listeningCardsRes.value : [];
       const listeningUnits = listeningUnitsRes.status === "fulfilled" ? listeningUnitsRes.value : [];
       const readingCards = readingRes.status === "fulfilled" ? readingRes.value : [];
-      const mockTests = mockTestsRes.status === "fulfilled" ? mockTestsRes.value : [];
 
       const publishedReading = readingCards.filter((c) => c.status !== "draft");
       const readingQuestionsTotal = publishedReading.reduce((sum, c) => sum + (c.totalQuestions || 0), 0);
@@ -753,6 +818,13 @@ export default function StudentDashboardPage() {
       window.dispatchEvent(new Event("toeic-dashboard-score-updated"));
     } catch {}
     setIsScoreModalOpen(false);
+    void updateStudyGoal({ recentScore: updated.total })
+      .then((refreshed) => {
+        if (refreshed) {
+          setStudyPlan(toStudyPlanSummary(refreshed, studyPlan?.progressPercent ?? 0));
+        }
+      })
+      .catch(() => undefined);
     showToast("Đã lưu điểm thi gần nhất thành công.");
   };
 
@@ -763,10 +835,11 @@ export default function StudentDashboardPage() {
       return;
     }
     const clampedTarget = Math.max(0, Math.min(990, parseInt(editTargetBand, 10)));
+    const trimmedDate = editExamDate.trim();
     const updated: TargetGoalData = {
       targetBand: clampedTarget,
       focusNote: editFocusNote.trim(),
-      examDate: editExamDate.trim() || undefined,
+      examDate: trimmedDate || undefined,
     };
     setTargetGoal(updated);
     try {
@@ -774,6 +847,17 @@ export default function StudentDashboardPage() {
       if (targetKey) localStorage.setItem(targetKey, JSON.stringify(updated));
     } catch {}
     setIsTargetModalOpen(false);
+    void updateStudyGoal({
+      targetScore: clampedTarget,
+      examDate: trimmedDate || null,
+      clearExamDate: !trimmedDate,
+    })
+      .then((refreshed) => {
+        if (refreshed) {
+          setStudyPlan(toStudyPlanSummary(refreshed, studyPlan?.progressPercent ?? 0));
+        }
+      })
+      .catch(() => undefined);
     showToast("Đã cập nhật mục tiêu điểm và ngày thi.");
   };
 
@@ -786,6 +870,13 @@ export default function StudentDashboardPage() {
     setTrackerData(updated);
     setEditDailyMinutes(minutes);
     saveStudyTrackerData(updated);
+    void updateStudyGoal({ dailyStudyMinutes: minutes })
+      .then((refreshed) => {
+        if (refreshed) {
+          setStudyPlan(toStudyPlanSummary(refreshed, studyPlan?.progressPercent ?? 0));
+        }
+      })
+      .catch(() => undefined);
     showToast(`Đã đặt mục tiêu học mỗi ngày: ${minutes} phút.`);
   };
 

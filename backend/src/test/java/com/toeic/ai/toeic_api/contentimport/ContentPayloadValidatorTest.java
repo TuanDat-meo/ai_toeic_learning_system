@@ -749,5 +749,49 @@ class ContentPayloadValidatorTest {
                 {"code":"Q-3","part":"PART_5","stem":"Choose","correctAnswer":"A","options":"[bad"}
                 """));
         assertThat(invalidJsonOptions.errors()).anyMatch(e -> e.contains("mảng JSON hợp lệ"));
+    void acceptsCanonicalQuestionWithArrayAndObjectOptions() throws Exception {
+        var mapper = new ObjectMapper();
+        var arrayPayload = mapper.readTree("""
+                {
+                  "part": "PART_5",
+                  "questionText": "She ___ the contract yesterday.",
+                  "options": [
+                    {"id": "A", "text": "signed"},
+                    {"id": "B", "text": "signs"}
+                  ],
+                  "correctAnswer": "A",
+                  "skill": "Reading",
+                  "difficulty": "650-750",
+                  "questionTranslation": "Cô ấy đã ký hợp đồng hôm qua.",
+                  "optionTranslations": {"A": "đã ký", "B": "ký"},
+                  "vocabList": [{"word": "contract", "pos": "n", "meaning": "hợp đồng"}],
+                  "tags": ["part5", "past-tense"]
+                }
+                """);
+        var arrayRes = validator.validate(ContentType.QUESTION, arrayPayload);
+        assertThat(arrayRes.valid()).isTrue();
+        assertThat(arrayRes.normalizedData().path("options")).hasSize(2);
+        assertThat(arrayRes.normalizedData().path("questionTranslation").asText()).contains("hợp đồng");
+        assertThat(arrayRes.normalizedData().path("optionTranslations").path("A").asText()).isEqualTo("đã ký");
+        assertThat(arrayRes.normalizedData().path("vocabList")).hasSize(1);
+        assertThat(arrayRes.normalizedData().path("tags")).hasSize(2);
+
+        var objectPayload = mapper.readTree("""
+                {
+                  "part": "PART_5",
+                  "questionText": "They will ___ tomorrow.",
+                  "options": {"A": "collaborate", "B": "collaborated"},
+                  "correctAnswer": "A",
+                  "skill": "Reading",
+                  "difficulty": "550-650",
+                  "tags": "part5|future"
+                }
+                """);
+        var objectRes = validator.validate(ContentType.QUESTION, objectPayload);
+        assertThat(objectRes.valid()).isTrue();
+        assertThat(objectRes.normalizedData().path("options")).hasSize(2);
+        assertThat(objectRes.normalizedData().path("options").get(0).path("id").asText()).isEqualTo("A");
+        assertThat(objectRes.normalizedData().path("options").get(0).path("isCorrect").asBoolean()).isTrue();
+        assertThat(objectRes.normalizedData().path("tags")).hasSize(2);
     }
 }

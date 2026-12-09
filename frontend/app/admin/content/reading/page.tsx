@@ -582,6 +582,7 @@ export default function ReadingLearningPage() {
         onClose={() => setActivePracticeCard(null)}
         playSfx={playSfx}
         showToast={showToast}
+        disableProgressPersistence
       />
     );
   }

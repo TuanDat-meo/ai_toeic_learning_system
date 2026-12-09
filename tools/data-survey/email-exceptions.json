@@ -1,0 +1,41 @@
+{
+  "description": "Exact content-only exceptions for the read-only TOEIC JSON survey. These do not weaken the global detector.",
+  "exceptions": [
+    {
+      "sourceRoot": "DATA-20261201T124925Z-1-001",
+      "file": "DATA/ets_2022/ETS_2022_Test_01_Chi_Tiet.json",
+      "category": "fictional_email_in_question_passage",
+      "domains": ["healthonity.com"],
+      "jsonPaths": [
+        "questions[].passageText",
+        "questions[].passageTextEn",
+        "reading.part6[].passageText",
+        "reading.part6[].passageTextEn"
+      ]
+    },
+    {
+      "sourceRoot": "DATA-20261201T124925Z-1-001",
+      "file": "DATA/ets_2022/ETS_2022_Test_04_Chi_Tiet.json",
+      "category": "fictional_email_in_question_passage",
+      "domains": ["goldstarbank.co.in"],
+      "jsonPaths": [
+        "questions[].passageText",
+        "questions[].passageTextEn",
+        "reading.part6[].passageText",
+        "reading.part6[].passageTextEn"
+      ]
+    },
+    {
+      "sourceRoot": "DATA-20261201T124925Z-1-001",
+      "file": "DATA/ets_2022/ETS_2022_Test_09_Chi_Tiet.json",
+      "category": "fictional_email_in_question_passage",
+      "domains": ["indomail.co.nz"],
+      "jsonPaths": [
+        "questions[].passageText",
+        "questions[].passageTextEn",
+        "reading.part6[].passageText",
+        "reading.part6[].passageTextEn"
+      ]
+    }
+  ]
+}

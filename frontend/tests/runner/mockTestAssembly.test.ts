@@ -4,6 +4,7 @@ import {
   assembleListeningFromCards,
   assembleReadingFromCards,
   assembleReadingFromQuestionBank,
+  checkDeleteMockQuestionAllowed,
   parseExplicitReadingPart,
   validateSevenPartCompleteness,
 } from "../../lib/mockTestAssembly.ts";
@@ -214,5 +215,39 @@ describe("mockTestAssembly", () => {
     // Ensure Khó prioritized all 30 Hard P5 questions first
     const p5Texts = res.questions.filter((q) => q.part === "PART_5").map((q) => q.questionText);
     assert.equal(p5Texts.every((t) => t.startsWith("Hard P5")), true);
+  });
+
+  it("blocks deleting a question unless a surplus/replacement question exists in that same Part", () => {
+    const p1Six = Array.from({ length: 6 }, (_, i) => ({
+      questionNum: i + 1,
+      part: "PART_1",
+      questionText: `P1 Q${i + 1}`,
+      options: { A: "A", B: "B", C: "C", D: "D" },
+      correctAnswer: "A",
+    }));
+
+    // Exactly 6/6 Part 1 questions -> deleting Q1 is blocked until replacement is added
+    const blocked = checkDeleteMockQuestionAllowed(p1Six as any, p1Six[0] as any);
+    assert.equal(blocked.allowed, false);
+    assert.equal(blocked.part, "PART_1");
+    assert.equal(blocked.currentCount, 6);
+    assert.equal(blocked.targetCount, 6);
+    assert.match(blocked.reason || "", /khớp với Part 1/);
+
+    // Add 1 surplus Part 1 question (7/6) -> deleting Q1 is now allowed cleanly
+    const p1Seven = [
+      ...p1Six,
+      {
+        questionNum: 1,
+        part: "PART_1",
+        questionText: "P1 Replacement",
+        options: { A: "A", B: "B", C: "C", D: "D" },
+        correctAnswer: "B",
+      },
+    ];
+    const allowed = checkDeleteMockQuestionAllowed(p1Seven as any, p1Seven[0] as any);
+    assert.equal(allowed.allowed, true);
+    assert.equal(allowed.currentCount, 7);
+    assert.equal(allowed.targetCount, 6);
   });
 });

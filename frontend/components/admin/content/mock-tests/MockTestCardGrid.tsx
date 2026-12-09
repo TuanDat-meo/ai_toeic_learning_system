@@ -3,6 +3,7 @@
 import React from "react";
 import { TestItem } from "@/app/admin/content/mock-tests/types";
 import type { MockTestCollectionItem } from "@/lib/api/mockTests";
+import { PaginationBar, useClientPagination } from "@/components/common/PaginationBar";
 import { roundToeicScoreTo5 } from "@/lib/mockTestScoring";
 import {
   Pencil,
@@ -21,6 +22,7 @@ interface MockTestCardGridProps {
   onConfirmDeleteTest: (test: TestItem) => void;
   onOpenDetail: (test: TestItem) => void;
   onOpenAudit: (test: TestItem) => void;
+  onOpenCompose?: (test: TestItem) => void;
   onToggleStatus?: (test: TestItem, e?: React.MouseEvent) => void;
 }
 
@@ -51,6 +53,7 @@ function MockTestTableRow({
   onConfirmDeleteTest,
   onOpenDetail,
   onOpenAudit,
+  onOpenCompose,
   onToggleStatus,
 }: {
   test: TestItem;
@@ -59,6 +62,7 @@ function MockTestTableRow({
   onConfirmDeleteTest: (test: TestItem) => void;
   onOpenDetail: (test: TestItem) => void;
   onOpenAudit: (test: TestItem) => void;
+  onOpenCompose?: (test: TestItem) => void;
   onToggleStatus?: (test: TestItem, e?: React.MouseEvent) => void;
 }) {
   const attemptsCount = test.attemptCount || (test.historyAttempts ? test.historyAttempts.length : 0);
@@ -77,9 +81,22 @@ function MockTestTableRow({
               <span className="text-[10px] font-mono font-bold text-blue-600 bg-blue-50 px-1.5 py-0.5 rounded">
                 #{test.id}
               </span>
+              {test.creationSource === "QUESTION_BANK" && (
+                <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-indigo-50 text-indigo-700 border border-indigo-200">
+                  Ngân hàng câu hỏi
+                </span>
+              )}
               <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full border ${diffBadge.classes}`}>
                 {diffBadge.label}
               </span>
+              {(test.totalQuestions ?? 0) === 0 && (
+                <span
+                  className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-amber-50 text-amber-800 border border-amber-200"
+                  title="Đề thi chưa có câu hỏi — chưa thể xuất bản cho học viên"
+                >
+                  Chưa có câu hỏi
+                </span>
+              )}
               <span className="text-[10px] text-slate-400">
                 {test.totalQuestions ?? 0} câu · {test.durationMinutes ?? 0} phút
               </span>
@@ -153,6 +170,23 @@ function MockTestTableRow({
           >
             <Eye className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
           </button>
+          {onOpenCompose && (
+            <button
+              type="button"
+              onClick={() => onOpenCompose(test)}
+              className={`rounded-xl border border-indigo-200 bg-indigo-50/70 hover:bg-indigo-100 text-indigo-700 transition cursor-pointer flex items-center gap-1 whitespace-nowrap ${
+                test.creationSource === "QUESTION_BANK" && (test.totalQuestions ?? 0) === 0
+                  ? "px-2.5 py-1.5 text-xs font-bold"
+                  : "p-1.5 sm:p-2"
+              }`}
+              title="Soạn / xem cấu trúc từ Ngân hàng câu hỏi"
+            >
+              <CheckCircle2 className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" />
+              {test.creationSource === "QUESTION_BANK" && (test.totalQuestions ?? 0) === 0 && (
+                <span>Chọn câu từ NH</span>
+              )}
+            </button>
+          )}
           <button
             type="button"
             onClick={() => onOpenAudit(test)}
@@ -190,6 +224,7 @@ function MockTestGridItem({
   onConfirmDeleteTest,
   onOpenDetail,
   onOpenAudit,
+  onOpenCompose,
   onToggleStatus,
 }: {
   test: TestItem;
@@ -198,6 +233,7 @@ function MockTestGridItem({
   onConfirmDeleteTest: (test: TestItem) => void;
   onOpenDetail: (test: TestItem) => void;
   onOpenAudit: (test: TestItem) => void;
+  onOpenCompose?: (test: TestItem) => void;
   onToggleStatus?: (test: TestItem, e?: React.MouseEvent) => void;
 }) {
   const attemptsCount = test.attemptCount || (test.historyAttempts ? test.historyAttempts.length : 0);
@@ -215,6 +251,11 @@ function MockTestGridItem({
             <span className="text-[10px] font-extrabold px-2.5 py-0.5 rounded-md bg-blue-50 text-blue-700 border border-blue-200 truncate">
               {getCollectionLabel(test, collections)}
             </span>
+            {test.creationSource === "QUESTION_BANK" && (
+              <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-indigo-50 text-indigo-700 border border-indigo-200 whitespace-nowrap">
+                Ngân hàng
+              </span>
+            )}
             <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full border whitespace-nowrap ${diffBadge.classes}`}>
               {diffBadge.label.replace("Cấp độ: ", "")}
             </span>
@@ -238,8 +279,12 @@ function MockTestGridItem({
         <div className="p-3 bg-slate-50/90 rounded-2xl border border-slate-200/80 space-y-1.5 text-xs">
           <div className="flex justify-between items-center gap-2 text-slate-600">
             <span className="font-medium">Tổng số câu hỏi:</span>
-            <strong className="text-blue-700 font-mono font-bold whitespace-nowrap">
-              {test.totalQuestions ?? 0} câu
+            <strong
+              className={`font-mono font-bold whitespace-nowrap ${
+                (test.totalQuestions ?? 0) === 0 ? "text-amber-700" : "text-blue-700"
+              }`}
+            >
+              {(test.totalQuestions ?? 0) === 0 ? "0 câu (Chưa có câu hỏi)" : `${test.totalQuestions} câu`}
             </strong>
           </div>
           <div className="flex justify-between items-center gap-2 text-slate-600">
@@ -312,6 +357,23 @@ function MockTestGridItem({
             <Eye className="w-3.5 h-3.5 shrink-0" />
             <span>Chi tiết</span>
           </button>
+          {onOpenCompose && (
+            <button
+              type="button"
+              onClick={() => onOpenCompose(test)}
+              className={`rounded-xl border border-indigo-200 bg-indigo-50/70 hover:bg-indigo-100 text-indigo-700 transition cursor-pointer flex items-center gap-1 whitespace-nowrap ${
+                test.creationSource === "QUESTION_BANK" && (test.totalQuestions ?? 0) === 0
+                  ? "px-2.5 py-1.5 text-xs font-bold"
+                  : "p-1.5 sm:p-2"
+              }`}
+              title="Soạn / xem cấu trúc từ Ngân hàng câu hỏi"
+            >
+              <CheckCircle2 className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" />
+              {test.creationSource === "QUESTION_BANK" && (test.totalQuestions ?? 0) === 0 && (
+                <span>Chọn câu từ NH</span>
+              )}
+            </button>
+          )}
           <button
             type="button"
             onClick={() => onOpenAudit(test)}
@@ -354,8 +416,22 @@ export const MockTestCardGrid: React.FC<MockTestCardGridProps> = ({
   onConfirmDeleteTest,
   onOpenDetail,
   onOpenAudit,
+  onOpenCompose,
   onToggleStatus,
 }) => {
+  const defaultPageSize = viewMode === "table" ? 3 : 9;
+  const {
+    currentPage,
+    totalPages,
+    pageSize,
+    totalItems,
+    firstVisibleIndex,
+    lastVisibleIndex,
+    paginatedItems,
+    setPage,
+    setPageSize,
+  } = useClientPagination(tests, defaultPageSize);
+
   if (tests.length === 0) {
     return (
       <div className="p-12 text-center text-slate-400 bg-white rounded-3xl border border-slate-200/80 text-xs">
@@ -394,7 +470,7 @@ export const MockTestCardGrid: React.FC<MockTestCardGridProps> = ({
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 font-medium text-slate-700">
-                {tests.map((test) => (
+                {paginatedItems.map((test) => (
                   <MockTestTableRow
                     key={test.id}
                     test={test}
@@ -403,32 +479,64 @@ export const MockTestCardGrid: React.FC<MockTestCardGridProps> = ({
                     onConfirmDeleteTest={onConfirmDeleteTest}
                     onOpenDetail={onOpenDetail}
                     onOpenAudit={onOpenAudit}
+                    onOpenCompose={onOpenCompose}
                     onToggleStatus={onToggleStatus}
                   />
                 ))}
               </tbody>
             </table>
           </div>
+          <PaginationBar
+            currentPage={currentPage}
+            totalPages={totalPages}
+            pageSize={pageSize}
+            pageSizeOptions={[3, 6, 9, 18]}
+            totalItems={totalItems}
+            firstVisibleIndex={firstVisibleIndex}
+            lastVisibleIndex={lastVisibleIndex}
+            itemLabel="đề thi"
+            minItemsToShow={defaultPageSize}
+            onPageChange={setPage}
+            onPageSizeChange={setPageSize}
+            ariaLabel="Phân trang danh sách đề thi quản trị"
+            className="rounded-none border-0 border-t border-slate-100 shadow-none"
+          />
         </div>
       )}
 
-      {/* GRID VIEW: tự co giãn theo độ rộng màn hình (máy nhỏ 1-2 cột, máy vừa/lớn 2-3 cột) */}
+      {/* GRID VIEW: 3 cột trên desktop x 3 hàng = 9 đề mặc định */}
       {viewMode === "grid" && (
-        <div className="max-h-[520px] sm:max-h-[580px] overflow-y-auto p-1 pr-2">
-          <div className="grid grid-cols-[repeat(auto-fill,minmax(min(100%,330px),1fr))] gap-4 sm:gap-5">
-            {tests.map((test) => (
-              <MockTestGridItem
-                key={test.id}
-                test={test}
-                collections={collections}
-                onEditTest={onEditTest}
-                onConfirmDeleteTest={onConfirmDeleteTest}
-                onOpenDetail={onOpenDetail}
-                onOpenAudit={onOpenAudit}
-                onToggleStatus={onToggleStatus}
-              />
-            ))}
+        <div className="space-y-3">
+          <div className="max-h-[900px] lg:max-h-[1300px] overflow-y-auto p-1 pr-2">
+            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4 sm:gap-5">
+              {paginatedItems.map((test) => (
+                <MockTestGridItem
+                  key={test.id}
+                  test={test}
+                  collections={collections}
+                  onEditTest={onEditTest}
+                  onConfirmDeleteTest={onConfirmDeleteTest}
+                  onOpenDetail={onOpenDetail}
+                  onOpenAudit={onOpenAudit}
+                  onToggleStatus={onToggleStatus}
+                />
+              ))}
+            </div>
           </div>
+          <PaginationBar
+            currentPage={currentPage}
+            totalPages={totalPages}
+            pageSize={pageSize}
+            pageSizeOptions={[9, 18, 27]}
+            totalItems={totalItems}
+            firstVisibleIndex={firstVisibleIndex}
+            lastVisibleIndex={lastVisibleIndex}
+            itemLabel="đề thi"
+            minItemsToShow={defaultPageSize}
+            onPageChange={setPage}
+            onPageSizeChange={setPageSize}
+            ariaLabel="Phân trang danh sách đề thi quản trị"
+          />
         </div>
       )}
     </div>

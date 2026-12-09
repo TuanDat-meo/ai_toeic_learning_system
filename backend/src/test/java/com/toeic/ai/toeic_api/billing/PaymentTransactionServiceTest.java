@@ -23,6 +23,8 @@ import org.mockito.ArgumentCaptor;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.web.server.ResponseStatusException;
 
+import com.toeic.ai.toeic_api.notification.NotificationService;
+
 class PaymentTransactionServiceTest {
     @Test
     void confirmingAPendingTransactionActivatesItsPaidPlan() {
@@ -140,6 +142,52 @@ class PaymentTransactionServiceTest {
     }
 
     @Test
+    void confirmsPayOsWebhookForAnExactOrderAndAmount() {
+        JdbcTemplate jdbc = mock(JdbcTemplate.class);
+        SubscriptionService subscriptions = mock(SubscriptionService.class);
+        UUID transactionId = UUID.randomUUID();
+        Instant createdAt = Instant.parse("2026-10-18T20:00:00Z");
+        when(jdbc.query(anyString(), ArgumentMatchers.<RowMapper<Object>>any(), eq(1_000_000_000L)))
+                .thenReturn(List.of(new PaymentTransactionService.SePayPaymentMatch(
+                        transactionId, 4_000, "PENDING", createdAt)));
+        when(jdbc.update(anyString(), any(Object[].class))).thenReturn(1);
+        PaymentTransactionService service = new PaymentTransactionService(
+                jdbc, subscriptions, mock(VietQrPaymentService.class));
+
+        boolean matched = service.confirmPayOsPayment(
+                1_000_000_000L, 4_000, createdAt.plusSeconds(60));
+
+        assertThat(matched).isTrue();
+        ArgumentCaptor<String> sql = ArgumentCaptor.forClass(String.class);
+        verify(jdbc).query(sql.capture(), ArgumentMatchers.<RowMapper<Object>>any(), eq(1_000_000_000L));
+        assertThat(sql.getValue()).contains("payment_provider = 'PAYOS'");
+        verify(subscriptions).activatePaidSubscription(transactionId);
+    }
+
+    @Test
+    void routesPayOsAmountMismatchToManualReview() {
+        JdbcTemplate jdbc = mock(JdbcTemplate.class);
+        SubscriptionService subscriptions = mock(SubscriptionService.class);
+        UUID transactionId = UUID.randomUUID();
+        Instant createdAt = Instant.parse("2026-10-18T20:00:00Z");
+        when(jdbc.query(anyString(), ArgumentMatchers.<RowMapper<Object>>any(), eq(1_000_000_000L)))
+                .thenReturn(List.of(new PaymentTransactionService.SePayPaymentMatch(
+                        transactionId, 4_000, "PENDING", createdAt)));
+        when(jdbc.update(anyString(), any(Object[].class))).thenReturn(1);
+        PaymentTransactionService service = new PaymentTransactionService(
+                jdbc, subscriptions, mock(VietQrPaymentService.class));
+
+        boolean matched = service.confirmPayOsPayment(
+                1_000_000_000L, 3_000, createdAt.plusSeconds(60));
+
+        assertThat(matched).isTrue();
+        ArgumentCaptor<String> sql = ArgumentCaptor.forClass(String.class);
+        verify(jdbc).update(sql.capture(), any(Object[].class));
+        assertThat(sql.getValue()).contains("REVIEW_REQUIRED");
+        verify(subscriptions, never()).activatePaidSubscription(transactionId);
+    }
+
+    @Test
     void expiresOnlyUnpaidVietQrOrdersWithAnExistingQrSession() {
         JdbcTemplate jdbc = mock(JdbcTemplate.class);
         when(jdbc.update(anyString())).thenReturn(1);
@@ -154,6 +202,7 @@ class PaymentTransactionServiceTest {
                 .contains("status = 'PENDING'")
                 .contains("payment_method = 'BANK_TRANSFER'")
                 .contains("INTERVAL '30 minutes'")
+                .contains("payment_provider = 'PAYOS'")
                 .contains("FROM payment_qr_sessions");
     }
 
@@ -361,6 +410,68 @@ class PaymentTransactionServiceTest {
 
         assertThat(service.confirmSePayPayment("late ref", 75_000L, createdAt.plusSeconds(40 * 60L))).isTrue();
         verify(subscriptions, never()).activatePaidSubscription(any());
+    void confirmsExpiredOrderManuallyAndActivatesSubscription() {
+        JdbcTemplate jdbc = mock(JdbcTemplate.class);
+        SubscriptionService subscriptions = mock(SubscriptionService.class);
+        UUID transactionId = UUID.randomUUID();
+        when(jdbc.update(anyString(), any(Object[].class))).thenReturn(1);
+        when(jdbc.queryForObject(anyString(), ArgumentMatchers.<RowMapper<Object>>any(), any(Object[].class)))
+                .thenReturn(transaction(transactionId, "SUCCESS"));
+        PaymentTransactionService service = new PaymentTransactionService(jdbc, subscriptions, mock(VietQrPaymentService.class));
+
+        PaymentTransaction result = service.confirm(transactionId);
+
+        ArgumentCaptor<String> sql = ArgumentCaptor.forClass(String.class);
+        verify(jdbc).update(sql.capture(), any(Object[].class));
+        assertThat(sql.getValue()).contains("'EXPIRED'");
+        assertThat(result.status()).isEqualTo("SUCCESS");
+        verify(subscriptions).activatePaidSubscription(transactionId);
+    }
+
+    @Test
+    void marksPendingTransactionAsFailedWithReason() {
+        JdbcTemplate jdbc = mock(JdbcTemplate.class);
+        SubscriptionService subscriptions = mock(SubscriptionService.class);
+        UUID transactionId = UUID.randomUUID();
+        when(jdbc.update(anyString(), any(Object[].class))).thenReturn(1);
+        when(jdbc.queryForObject(anyString(), ArgumentMatchers.<RowMapper<Object>>any(), any(Object[].class)))
+                .thenReturn(transaction(transactionId, "FAILED"));
+        PaymentTransactionService service = new PaymentTransactionService(jdbc, subscriptions, mock(VietQrPaymentService.class));
+
+        PaymentTransaction result = service.fail(transactionId, "Chưa nhận được tiền");
+
+        assertThat(result.status()).isEqualTo("FAILED");
+        verify(subscriptions, never()).activatePaidSubscription(any());
+    }
+
+    @Test
+    void requestManualReviewRoutesToReviewRequiredAndNotifiesAdminsWithoutActivatingPlan() {
+        JdbcTemplate jdbc = mock(JdbcTemplate.class);
+        SubscriptionService subscriptions = mock(SubscriptionService.class);
+        NotificationService notifications = mock(NotificationService.class);
+        UUID transactionId = UUID.randomUUID();
+        UUID userId = UUID.randomUUID();
+        PaymentTransaction reviewTx = transaction(transactionId, "REVIEW_REQUIRED");
+
+        when(jdbc.update(anyString(), eq(transactionId), eq(userId))).thenReturn(1);
+        when(jdbc.query(
+                ArgumentMatchers.contains("WHERE t.id = ? AND t.user_id = ?"),
+                ArgumentMatchers.<RowMapper<PaymentTransaction>>any(),
+                eq(transactionId),
+                eq(userId)))
+                .thenReturn(List.of(reviewTx));
+
+        PaymentTransactionService service = new PaymentTransactionService(
+                jdbc, subscriptions, mock(VietQrPaymentService.class), notifications);
+
+        service.requestManualReview(transactionId, userId);
+
+        ArgumentCaptor<String> sql = ArgumentCaptor.forClass(String.class);
+        verify(jdbc).update(sql.capture(), eq(transactionId), eq(userId));
+        assertThat(sql.getValue()).contains("REVIEW_REQUIRED");
+        verify(subscriptions, never()).activatePaidSubscription(any());
+        verify(notifications).notifyAdminsPaymentReviewRequired(
+                reviewTx.orderCode(), reviewTx.userName(), reviewTx.userEmail(), reviewTx.planName(), reviewTx.amount());
     }
 
     private void assertBadRequest(PaymentTransactionService service, PaymentTransactionRequest request) {

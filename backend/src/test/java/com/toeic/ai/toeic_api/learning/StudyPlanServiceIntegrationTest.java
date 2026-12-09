@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import java.time.LocalDate;
+import java.time.ZoneId;
 import java.util.List;
 import java.util.UUID;
 
@@ -17,12 +18,14 @@ import org.springframework.web.server.ResponseStatusException;
 @SpringBootTest
 @Transactional
 class StudyPlanServiceIntegrationTest {
+    private static final ZoneId VIETNAM_ZONE = ZoneId.of("Asia/Ho_Chi_Minh");
+
     @Autowired private StudyPlanService service;
     @Autowired private JdbcTemplate jdbc;
 
     @Test
     void generatesPlanFromOnboardingAndPersistsWeeklyTargetsAndGoal() {
-        UUID user = createUserAndProfile(900, 650, 60, LocalDate.now().plusDays(28),
+        UUID user = createUserAndProfile(900, 650, 60, LocalDate.now(VIETNAM_ZONE).plusDays(28),
                 List.of("LISTENING", "VOCABULARY", "GRAMMAR"));
 
         var plan = service.generateOrRefreshStudyPlan(user);
@@ -44,7 +47,7 @@ class StudyPlanServiceIntegrationTest {
 
     @Test
     void updatesPlanWithClampedValuesAndRecordsAdjustment() {
-        UUID user = createUserAndProfile(750, 500, 45, LocalDate.now().plusDays(180), List.of("READING"));
+        UUID user = createUserAndProfile(750, 500, 45, LocalDate.now(VIETNAM_ZONE).plusDays(180), List.of("READING"));
         var created = service.generateOrRefreshStudyPlan(user);
 
         var updated = service.updateStudyPlan(user, new StudyPlanService.UpdateStudyPlanRequest(

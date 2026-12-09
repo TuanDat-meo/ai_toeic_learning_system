@@ -3,6 +3,7 @@ package com.toeic.ai.toeic_api.grammar;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import java.util.Objects;
 import java.util.UUID;
 
 import org.junit.jupiter.api.Test;
@@ -27,8 +28,10 @@ class GrammarOperationsServiceIntegrationTest {
 
         assertThat(report.id()).isPositive();
         assertThat(report.status()).isEqualTo("NEW");
-        assertThat(service.mineReports(reporter)).extracting(GrammarOperationsService.QuestionReport::id).contains(report.id());
-        assertThat(service.adminReports()).extracting(GrammarOperationsService.QuestionReport::id).contains(report.id());
+        assertThat(service.mineReports(reporter)).extracting(reportItem -> Objects.requireNonNull(reportItem).id())
+                .contains(report.id());
+        assertThat(service.adminReports()).extracting(reportItem -> Objects.requireNonNull(reportItem).id())
+                .contains(report.id());
         assertThatThrownBy(() -> service.createReport(reporter, request)).isInstanceOf(ResponseStatusException.class);
 
         var handled = service.handleReport(report.id(), reviewer, new GrammarOperationsService.UpdateReportRequest("IN_REVIEW"));
@@ -49,7 +52,7 @@ class GrammarOperationsServiceIntegrationTest {
         assertThat(service.bookmarks(user)).hasSize(1);
 
         service.putUserSettings(user, new GrammarOperationsService.UserSettingsRequest(999, true, "09:15", "UTC", false, 200));
-        assertThat(service.getUserSettings(user)).containsEntry("daily_target_minutes", 240).containsEntry("font_scale", 140);
+        assertThat(service.getUserSettings(user)).containsEntry("dailyTargetMinutes", 240).containsEntry("fontScale", 140);
         assertThat(service.trapAnalysis(user)).containsEntry("hasData", false);
         assertThat(service.analytics(user).attempts()).isZero();
         assertThat(service.dueReviews(user)).isEmpty();
@@ -60,7 +63,8 @@ class GrammarOperationsServiceIntegrationTest {
         UUID user = createUser("learner");
         var passage = service.createPassage(user,
                 new GrammarOperationsService.PassageRequest("PART7", "A company notice.", "Thông báo công ty."));
-        assertThat(service.passages()).extracting(GrammarOperationsService.PassageView::id).contains(passage.id());
+        assertThat(service.passages()).extracting(passageItem -> Objects.requireNonNull(passageItem).id())
+                .contains(passage.id());
         assertThat(service.search(user, "  ")).containsEntry("topics", java.util.List.of());
         assertThat(service.pathSummary(user)).containsEntry("masteredCount", 0).containsEntry("inProgressCount", 0);
         assertThat(service.today(user)).containsEntry("newLearner", true);

@@ -23,6 +23,9 @@ public class MockTestController {
     private final MockTestService mockTestService;
     private final UserAccountService userAccountService;
 
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.toeic.ai.toeic_api.billing.ContentEntitlementGuard contentEntitlementGuard;
+
     public MockTestController(MockTestService mockTestService, UserAccountService userAccountService) {
         this.mockTestService = mockTestService;
         this.userAccountService = userAccountService;
@@ -41,8 +44,18 @@ public class MockTestController {
     }
 
     @GetMapping("/api/mock-tests/{testId}/questions")
-    public List<MockTestQuestion> getQuestions(@PathVariable int testId) {
+    public List<MockTestQuestion> getQuestions(
+            @PathVariable int testId,
+            @RequestParam(defaultValue = "PRACTICE") String mode,
+            Authentication authentication) {
+        if (contentEntitlementGuard != null) {
+            contentEntitlementGuard.check(authentication, featureKeyForMode(mode));
+        }
         return mockTestService.getTestQuestions(testId);
+    }
+
+    public List<MockTestQuestion> getQuestions(int testId) {
+        return getQuestions(testId, "PRACTICE", null);
     }
 
     @PostMapping("/api/admin/mock-tests/import/check-duplicate")
@@ -76,6 +89,9 @@ public class MockTestController {
     @PostMapping("/api/mock-tests/submit")
     @ResponseStatus(HttpStatus.CREATED)
     public MockTestAttempt submitAttempt(@RequestBody SubmitMockTestRequest request, Authentication authentication) {
+        if (contentEntitlementGuard != null) {
+            contentEntitlementGuard.check(authentication, "MOCK_TEST_EXAM");
+        }
         UUID userId = extractUserId(authentication);
         return mockTestService.submitAttempt(userId, request);
     }
@@ -89,6 +105,13 @@ public class MockTestController {
     @ResponseStatus(HttpStatus.NO_CONTENT)
     public void deleteSubmission(@PathVariable UUID submissionId) {
         mockTestService.deleteSubmission(submissionId);
+    }
+
+    @DeleteMapping("/api/mock-tests/{testId}/attempts")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    public void clearMyAttempts(@PathVariable int testId, Authentication authentication) {
+        UUID userId = extractUserId(authentication);
+        mockTestService.clearUserAttempts(testId, userId);
     }
 
     @GetMapping("/api/mock-tests/collections")
@@ -141,5 +164,16 @@ public class MockTestController {
         } catch (Exception e) {
             return null;
         }
+    }
+
+    private String featureKeyForMode(String mode) {
+        if ("EXAM".equalsIgnoreCase(mode)) {
+            return "MOCK_TEST_EXAM";
+        }
+        if ("PRACTICE".equalsIgnoreCase(mode)) {
+            return "MOCK_TEST_PRACTICE";
+        }
+        throw new org.springframework.web.server.ResponseStatusException(
+                HttpStatus.BAD_REQUEST, "Chế độ đề thi không hợp lệ.");
     }
 }

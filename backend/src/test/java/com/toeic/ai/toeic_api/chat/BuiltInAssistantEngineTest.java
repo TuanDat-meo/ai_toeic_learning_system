@@ -91,5 +91,72 @@ class BuiltInAssistantEngineTest {
         assertThat(BuiltInAssistantEngine.generateReply(
                 List.of(new AiChatTurn("user", "xin chào")), true))
                 .isNotBlank();
+    void avoidsDashboardHijackOnEnglishGrammarQuestionAfterPreviousTurns() {
+        List<AiChatTurn> history = List.of(
+                new AiChatTurn("user", "cho hỏi về mục tiêu học tập"),
+                new AiChatTurn("model", "Hướng dẫn Trang Tổng Quan Học Tập: Streak và Mục tiêu 650+"),
+                new AiChatTurn("user", "i don't know. với câu này thì tại sao lại dùng don't mà lại không dùng not")
+        );
+
+        assertThat(BuiltInAssistantEngine.canHandleImmediately(
+                "i don't know. với câu này thì tại sao lại dùng don't mà lại không dùng not", false, 3))
+                .isFalse();
+
+        String reply = BuiltInAssistantEngine.generateReply(history, false);
+        assertThat(reply)
+                .contains("don't")
+                .contains("trợ động từ")
+                .doesNotContain("Hướng dẫn Trang Tổng Quan Học Tập");
+    }
+
+    @Test
+    void respectsWordBoundariesForShortKeywordsInsideEnglishSentences() {
+        String musicReply = BuiltInAssistantEngine.generateReply("I listen to music every night, what does listen mean?");
+        assertThat(musicReply).doesNotContain("Bóng Đá");
+
+        String highReply = BuiltInAssistantEngine.generateReply("this building is high, tại sao dùng is?");
+        assertThat(highReply).doesNotContain("Chào bạn! Mình là Trợ lý");
+    }
+
+    @Test
+    void handlesAllCommonEnglishGrammarContrastAndToeicQuestionPatterns() {
+        assertThat(BuiltInAssistantEngine.generateReply("phân biệt no và not giúp mình"))
+                .containsIgnoringCase("no").containsIgnoringCase("not");
+        assertThat(BuiltInAssistantEngine.generateReply("khi nào dùng a, an, the?"))
+                .containsIgnoringCase("mạo từ");
+        assertThat(BuiltInAssistantEngine.generateReply("cách dùng in on at chỉ thời gian và nơi chốn"))
+                .contains("`at`").contains("`on`").contains("`in`");
+        assertThat(BuiltInAssistantEngine.generateReply("phân biệt although và despite"))
+                .contains("Although").contains("Despite");
+        assertThat(BuiltInAssistantEngine.generateReply("câu bị động passive voice cấu trúc sao?"))
+                .contains("be + V3/ed");
+        assertThat(BuiltInAssistantEngine.generateReply("câu điều kiện loại 1 2 3 khác nhau thế nào"))
+                .contains("Loại 1").contains("Loại 2").contains("Loại 3");
+        assertThat(BuiltInAssistantEngine.generateReply("hướng dẫn các thì tiếng anh hiện tại đơn và quá khứ đơn"))
+                .contains("Hiện tại đơn");
+        assertThat(BuiltInAssistantEngine.generateReply("khi nào dùng who which that trong mệnh đề quan hệ"))
+                .contains("Who").contains("Which");
+        assertThat(BuiltInAssistantEngine.generateReply("mẹo nhận biết từ loại danh từ tính từ trạng từ part 5"))
+                .contains("Danh từ");
+        assertThat(BuiltInAssistantEngine.generateReply(
+                "The manager _____ the report before 5 PM.\nA. submit\nB. submits\nC. submitted\nD. submitting"))
+                .contains("Part 5");
+    }
+
+    @Test
+    void handlesConversationalCorrectionThanksAndAdminVsStudentPermissions() {
+        String offTopicFeedback = BuiltInAssistantEngine.generateReply("bạn trả lời lạc đề rồi, không đúng ý mình");
+        assertThat(offTopicFeedback).containsIgnoringCase("Xin lỗi");
+
+        String thanks = BuiltInAssistantEngine.generateReply("cảm ơn bạn nhiều nha");
+        assertThat(thanks).containsIgnoringCase("Không có gì");
+
+        String studentProbingAdmin = BuiltInAssistantEngine.generateReply(
+                List.of(new AiChatTurn("user", "hướng dẫn mình vào ngân hàng câu hỏi để import đề thi admin")), false);
+        assertThat(studentProbingAdmin).contains("bảo mật nội bộ");
+
+        String adminExamGuide = BuiltInAssistantEngine.generateReply(
+                List.of(new AiChatTurn("user", "hướng dẫn import đề thi thử 7 part và ngân hàng câu hỏi bên admin")), true);
+        assertThat(adminExamGuide).contains("7 Part");
     }
 }

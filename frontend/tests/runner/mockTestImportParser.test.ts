@@ -254,4 +254,110 @@ describe("mockTestImportParser", () => {
       "/ets_2024_lc/test_9/q32_34.mp3"
     );
   });
+
+  it("keeps ETS 2022 media in the 2022 asset namespace", () => {
+    const parsed = parseJsonSevenParts(
+      {
+        testNumber: 1,
+        testCode: "ETS_2022_TEST_01",
+        listening: {
+          part1: [
+            {
+              questionNumber: 1,
+              audioFile: "Audio_Cat_Tung_Cau/Test_01/q1.mp3",
+              imageFile: "Audio_Cat_Tung_Cau/Test_01/q1.jpg",
+              questionEn: "He is lifting some furniture.",
+              options: { A: "A", B: "B", C: "C", D: "D" },
+              correctAnswer: "B",
+            },
+          ],
+        },
+      },
+      "ETS_2022_Test_01_Chi_Tiet.json"
+    );
+
+    assert.equal(parsed.questions[0]?.audioUrl, "/ets_2022_lc/test_1/q1.mp3");
+    assert.equal(parsed.questions[0]?.imageUrl, "/ets_2022_lc/test_1/q1.jpg");
+  });
+
+  it("prioritizes ETS 2022 year and audioContentUnits over conflicting part1 text even when default options.year is 2024", () => {
+    const sample = {
+      testNumber: 10,
+      testCode: "ETS_2022_TEST_10",
+      title: "ETS TOEIC 2022 - TEST 10 (BẢN CHI TIẾT ĐẦY ĐỦ 200 CÂU)",
+      listening: {
+        part1: [
+          {
+            questionNumber: 1,
+            audioFile: "Audio_Cat_Tung_Cau/Test_10/q1.mp3",
+            imageFile: "Audio_Cat_Tung_Cau/Test_10/q1.jpg",
+            options: {
+              A: "The man is bending over a bicycle.",
+              B: "A wheel has been propped against bricks.",
+              C: "The man is collecting wood.",
+              D: "A fence is being installed.",
+            },
+            correctAnswer: "B",
+          },
+        ],
+        audioContentUnits: [
+          {
+            unitId: "ETS_2022_T10_P1_Q01",
+            year: 2022,
+            testNumber: 10,
+            partNumber: 1,
+            audioFile: "Audio_Cat_Tung_Cau/Test_10/q1.mp3",
+            imageFile: "Audio_Cat_Tung_Cau/Test_10/q1.jpg",
+            transcriptEn:
+              "(A) A woman is hanging a mirror on an office wall. (B) A woman is arranging books on a wooden display shelf.",
+            questions: [
+              {
+                questionNumber: 1,
+                options: {
+                  A: "A woman is hanging a mirror on an office wall.",
+                  B: "A woman is arranging books on a wooden display shelf.",
+                  C: "A woman is sweeping a bookstore entryway.",
+                  D: "A woman is turning off an overhead lamp.",
+                },
+                correctAnswer: "B",
+              },
+            ],
+          },
+        ],
+      },
+    };
+
+    const parsed = parseJsonSevenParts(sample, "ETS_2022_Test_10_Chi_Tiet.json", "ALL", {
+      year: "2024",
+      testNumber: 1,
+    });
+    assert.equal(parsed.questions.length, 1);
+    assert.equal(parsed.questions[0].audioUrl, "/ets_2022_lc/test_10/q1.mp3");
+    assert.equal(parsed.questions[0].imageUrl, "/ets_2022_lc/test_10/q1.jpg");
+    assert.equal(parsed.questions[0].options.A, "A woman is hanging a mirror on an office wall.");
+    assert.match(parsed.questions[0].transcript || "", /A woman is hanging a mirror/);
+  });
+
+  it("parses Question Bank flat export JSON with DB id > 200 and out-of-order option objects cleanly", () => {
+    const qbExport = [
+      {
+        id: "10752",
+        part: "PART_5",
+        questionText: "All employees must submit expense forms ------- Friday.",
+        options: [
+          { id: "D", text: "since" },
+          { id: "A", text: "by" },
+          { id: "C", text: "at" },
+          { id: "B", text: "until" },
+        ],
+        correctAnswer: "A",
+      },
+    ];
+    const parsed = parseJsonSevenParts(qbExport, "qb_export.json");
+    assert.equal(parsed.questions.length, 1);
+    assert.equal(parsed.questions[0].part, "PART_5");
+    assert.equal(parsed.questions[0].questionNum, 101);
+    assert.equal(parsed.questions[0].options.A, "by");
+    assert.equal(parsed.questions[0].options.D, "since");
+  });
 });

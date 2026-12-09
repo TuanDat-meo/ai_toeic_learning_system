@@ -287,7 +287,7 @@ public class ImportFileParser {
         }
         if (value.isObject()) {
             List<String> entries = new ArrayList<>();
-            value.fields().forEachRemaining(entry -> {
+            value.properties().forEach(entry -> {
                 String text = grammarValueAsText(entry.getValue());
                 if (!text.isBlank()) entries.add(entry.getKey() + ": " + text);
             });
@@ -426,11 +426,33 @@ public class ImportFileParser {
             copyFirstText(source, row, "questionText", "questionEn", "questionText", "question");
             copyText(source, row, "correctAnswer", "correctAnswer");
             copyFirstText(source, row, "explanation", "explanation", "solutionMethod");
+            copyFirstText(source, row, "sourceQuestionKey",
+                    "sourceQuestionKey", "sourceItemKey", "externalCode", "id");
+            copyFirstText(source, row, "sourceDocumentTitle",
+                    "sourceDocumentTitle", "documentTitle", "sourceTitle", "sourceName");
+            copyFirstText(source, row, "sourceDocumentVersion",
+                    "sourceDocumentVersion", "documentVersion", "sourceVersion");
+            copyFirstText(source, row, "sourcePage", "sourcePage", "pageNumber", "page");
+            copyFirstText(source, row, "sourceLocation", "sourceLocation", "location", "position");
+            copyFirstText(source, row, "sourceQuestionNumber",
+                    "sourceQuestionNumber", "questionNumber", "questionNo", "sequence", "order");
+            copyFirstText(source, row, "translation", "translation", "questionTranslation");
+            copyFirstText(source, row, "transcript", "transcript");
+            copyFirstText(source, row, "bilingualPassage", "bilingualPassage");
+            copyFirstText(source, row, "trapNote", "trapNote");
+            if (!row.has("sourceDocumentTitle")) {
+                copyFirstText(root, row, "sourceDocumentTitle", "sourceDocumentTitle", "documentTitle", "sourceTitle", "sourceName");
+            }
+            if (!row.has("sourceDocumentVersion")) {
+                copyFirstText(root, row, "sourceDocumentVersion", "sourceDocumentVersion", "documentVersion", "sourceVersion");
+            }
             row.put("skill", skillForPart(part));
             row.put("difficulty", difficultyFor(source.path("difficultyLevel")));
             copyFirstText(source, row, "passage", "passage", "passageText");
             copyUrl(source, row, "audioUrl", "audioUrl", "audioURL");
             copyUrl(source, row, "imageUrl", "imageUrl", "imageURL");
+            copyText(source, row, "audioFile", "audioFile");
+            copyText(source, row, "imageFile", "imageFile");
             if (!testCode.isBlank() && source.hasNonNull("questionNumber")) {
                 row.put("code", testCode + "_" + source.path("questionNumber").asText());
             }
@@ -486,7 +508,7 @@ public class ImportFileParser {
     private void copyFirstText(JsonNode source, ObjectNode target, String targetField, String... sourceFields) {
         for (String sourceField : sourceFields) {
             JsonNode value = source.get(sourceField);
-            if (value != null && value.isValueNode() && !value.asText().isBlank()) {
+            if (value != null && !value.isNull() && value.isValueNode() && !value.asText().isBlank()) {
                 target.put(targetField, value.asText());
                 return;
             }
@@ -495,7 +517,7 @@ public class ImportFileParser {
 
     private void copyText(JsonNode source, ObjectNode target, String targetField, String sourceField) {
         JsonNode value = source.get(sourceField);
-        if (value != null && value.isValueNode()) {
+        if (value != null && !value.isNull() && value.isValueNode()) {
             target.put(targetField, value.asText());
         }
     }
@@ -601,7 +623,7 @@ public class ImportFileParser {
             List<ParsedImportRow> rows = new ArrayList<>();
             for (int index = headerIndex + 1; index < records.size(); index++) {
                 List<String> cells = records.get(index);
-                if (cells.stream().allMatch(String::isBlank)) continue;
+                if (cells.stream().allMatch(cell -> cell.isBlank())) continue;
                 if (cells.size() > headers.size()) {
                     throw new IllegalArgumentException("Dòng " + (index + 1) + " có số cột không khớp tiêu đề.");
                 }
@@ -651,7 +673,7 @@ public class ImportFileParser {
                 List<ParsedImportRow> rows = new ArrayList<>();
                 for (int index = headerIndex + 1; index < tableRows.size(); index++) {
                     List<String> cells = tableRows.get(index).select("th,td").eachText();
-                    if (cells.stream().allMatch(String::isBlank)) continue;
+                    if (cells.stream().allMatch(cell -> cell.isBlank())) continue;
                     rows.add(questionRow(headers, cells, index + 1));
                 }
                 return requireRows(rows);
@@ -685,7 +707,7 @@ public class ImportFileParser {
         List<ParsedImportRow> result = new ArrayList<>();
         for (ParsedImportRow source : sourceRows) {
             ObjectNode data = objectMapper.createObjectNode();
-            source.data().fields().forEachRemaining(field -> {
+            source.data().properties().forEach(field -> {
                 String canonical = canonicalQuestionHeader(field.getKey());
                 if (!canonical.isBlank() && !canonical.equals("stt") && !field.getValue().isNull()) {
                     data.set(canonical, field.getValue().deepCopy());

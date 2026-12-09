@@ -3,6 +3,7 @@
 import React, { useEffect, useState, useMemo, useCallback } from "react";
 import { TestItem, PracticeQuestion } from "@/app/admin/content/mock-tests/types";
 import {
+  clearMyMockTestAttempts,
   fetchMockTests,
   fetchMockTestQuestions,
   fetchMockTestScoringConfig,
@@ -18,6 +19,7 @@ import { MockTestTranscriptModal } from "@/components/admin/content/mock-tests/M
 import { MockTestVocabModal } from "@/components/admin/content/mock-tests/MockTestVocabModal";
 import { LearningQuotaBadge } from "@/components/billing/LearningQuotaBadge";
 import { consumeLearningFeature } from "@/lib/api/billing";
+import { getPublicSystemSettings } from "@/lib/api/system-settings";
 import { MockTestHistoryModal } from "@/components/admin/content/mock-tests/MockTestHistoryModal";
 import { getRedoWrongQuestions, saveItemProgress } from "@/lib/practiceProgress";
 import { useMockTestExamController } from "@/lib/useMockTestExamController";
@@ -150,6 +152,15 @@ export default function StudentMockTestsPage() {
       }
     } catch {}
 
+    let active = true;
+    getPublicSystemSettings()
+      .then((pub) => {
+        if (active && typeof pub?.maintenanceMode === "boolean") {
+          setMaintenanceMode(pub.maintenanceMode);
+        }
+      })
+      .catch(() => undefined);
+
     const handleSettingsChange = (event: Event) => {
       const custom = event as CustomEvent<{ maintenanceMode?: boolean }>;
       if (custom.detail && typeof custom.detail.maintenanceMode === "boolean") {
@@ -157,7 +168,10 @@ export default function StudentMockTestsPage() {
       }
     };
     window.addEventListener("toeic:system-settings-changed", handleSettingsChange);
-    return () => window.removeEventListener("toeic:system-settings-changed", handleSettingsChange);
+    return () => {
+      active = false;
+      window.removeEventListener("toeic:system-settings-changed", handleSettingsChange);
+    };
   }, []);
 
 
@@ -186,6 +200,7 @@ export default function StudentMockTestsPage() {
   // State Thi thử (Exam Mode)
   const [examModalTest, setExamModalTest] = useState<TestItem | null>(null);
   const examModalTestRef = React.useRef<TestItem | null>(null);
+  const examQuotaFeatureRef = React.useRef<"MOCK_TEST_EXAM" | "MOCK_TEST_PRACTICE">("MOCK_TEST_EXAM");
   useEffect(() => {
     examModalTestRef.current = examModalTest;
   }, [examModalTest]);
@@ -206,7 +221,7 @@ export default function StudentMockTestsPage() {
     startExamNow: startControlledExam,
     advanceToReading,
     submitExam: handleSubmitExam,
-    restartExam: handleRestartExam,
+    restartExam: restartControlledExam,
     resetSession: resetExamSession,
   } = useMockTestExamController({
     activeQuestions: activeExamQuestions,
@@ -296,8 +311,30 @@ export default function StudentMockTestsPage() {
   // Modals Transcript & Từ vựng & Lịch sử
   const [transcriptModalTest, setTranscriptModalTest] = useState<TestItem | null>(null);
   const [vocabModalTest, setVocabModalTest] = useState<TestItem | null>(null);
+  const [activeVocabQuestions, setActiveVocabQuestions] = useState<PracticeQuestion[]>([]);
+  const [isVocabLoading, setIsVocabLoading] = useState(false);
+  const [isRedoPracticeMode, setIsRedoPracticeMode] = useState(false);
   const [historyModalTest, setHistoryModalTest] = useState<TestItem | null>(null);
-  const [savedVocabBag, setSavedVocabBag] = useState<string[]>([]);
+  const [savedVocabBag, setSavedVocabBag] = useState<string[]>(() => {
+    if (typeof window === "undefined") return [];
+    try {
+      const raw = localStorage.getItem("toeic_mock_saved_vocab_bag");
+      const parsed = raw ? JSON.parse(raw) : [];
+      return Array.isArray(parsed) ? parsed : [];
+    } catch {
+      return [];
+    }
+  });
+
+  const handleToggleSaveVocab = useCallback((word: string) => {
+    setSavedVocabBag((prev) => {
+      const next = prev.includes(word) ? prev.filter((w) => w !== word) : [...prev, word];
+      try {
+        localStorage.setItem("toeic_mock_saved_vocab_bag", JSON.stringify(next));
+      } catch {}
+      return next;
+    });
+  }, []);
 
   // Audio state
   const [isPlayingAudio, setIsPlayingAudio] = useState(false);
@@ -317,22 +354,47 @@ export default function StudentMockTestsPage() {
   const handleStartExamNow = async (customParts?: string[], customMinutes?: number) => {
     try {
       await consumeLearningFeature("MOCK_TEST_EXAM");
+      examQuotaFeatureRef.current = "MOCK_TEST_EXAM";
       startControlledExam(customParts, customMinutes);
     } catch (error) {
       triggerToast(error instanceof Error ? error.message : "Không thể bắt đầu thi thử.");
     }
   };
 
-  const handleOpenPractice = async (test: TestItem) => {
+  const handleStartTimedPracticeNow = async (customParts?: string[], customMinutes?: number) => {
     try {
       await consumeLearningFeature("MOCK_TEST_PRACTICE");
-      setPracticeModalTest(test);
-      setPracticeCurrentQIndex(0);
-      setPracticeAnswers({});
-      setPracticeChecked({});
-      setPracticeTimerSeconds(0);
+      examQuotaFeatureRef.current = "MOCK_TEST_PRACTICE";
+      startControlledExam(customParts, customMinutes);
+    } catch (error) {
+      triggerToast(error instanceof Error ? error.message : "Không thể bắt đầu luyện đề.");
+    }
+  };
+
+  const handleRestartExam = async () => {
+    try {
+      await consumeLearningFeature(examQuotaFeatureRef.current);
+      restartControlledExam();
+    } catch (error) {
+      triggerToast(error instanceof Error ? error.message : "Không thể bắt đầu lại bài thi thử.");
+    }
+  };
+
+  const handleOpenPractice = async (test: TestItem) => {
+    setPracticeModalTest(test);
+    setPracticeCurrentQIndex(0);
+    setPracticeAnswers({});
+    setPracticeChecked({});
+    setPracticeTimerSeconds(0);
+  };
+
+  const handleConsumePracticeQuota = async () => {
+    try {
+      await consumeLearningFeature("MOCK_TEST_PRACTICE");
+      return true;
     } catch (error) {
       triggerToast(error instanceof Error ? error.message : "Không thể bắt đầu luyện tập.");
+      return false;
     }
   };
 
@@ -361,7 +423,8 @@ export default function StudentMockTestsPage() {
         </div>
 
         <div className="flex flex-wrap items-center gap-2 self-start sm:self-auto">
-          <LearningQuotaBadge featureKey="MOCK_TEST" />
+          <LearningQuotaBadge featureKey="MOCK_TEST_EXAM" />
+          <LearningQuotaBadge featureKey="MOCK_TEST_PRACTICE" />
         </div>
       </header>
 
@@ -392,7 +455,7 @@ export default function StudentMockTestsPage() {
         setSelectedVol={setSelectedVol}
         onOpenExam={async (test) => {
           try {
-            const qs = await fetchMockTestQuestions(test.id);
+            const qs = await fetchMockTestQuestions(test.id, "EXAM");
             if (qs.length === 0) {
               triggerToast("Đề thi này hiện chưa có câu hỏi.");
               return;
@@ -406,16 +469,23 @@ export default function StudentMockTestsPage() {
         }}
         onOpenPractice={async (test, isRedo = false) => {
           try {
-            const qs = await fetchMockTestQuestions(test.id);
+            const qs = await fetchMockTestQuestions(test.id, "PRACTICE");
             if (qs.length === 0) {
               triggerToast("Đề thi này hiện chưa có câu hỏi.");
               return;
             }
             let questionsToUse = qs;
+            let actualRedo = false;
             if (isRedo) {
               const filtered = getRedoWrongQuestions(questionsToUse, `mock-test-${test.id}`, questionsToUse.length);
-              if (filtered.length > 0) questionsToUse = filtered;
+              if (filtered.length > 0) {
+                questionsToUse = filtered;
+                actualRedo = true;
+              } else {
+                triggerToast("Bạn chưa có câu sai nào cho đề này — đang mở toàn bộ đề để luyện tập.");
+              }
             }
+            setIsRedoPracticeMode(actualRedo);
             setActivePracticeQuestions(questionsToUse);
             void handleOpenPractice(test);
           } catch (error) {
@@ -436,7 +506,21 @@ export default function StudentMockTestsPage() {
           }
           setTranscriptModalTest(test);
         }}
-        onOpenVocab={(test) => setVocabModalTest(test)}
+        onOpenVocab={async (test) => {
+          setVocabModalTest(test);
+          setActiveVocabQuestions([]);
+          if ((test.keyVocab?.length || 0) === 0) {
+            setIsVocabLoading(true);
+            try {
+              const qs = await fetchMockTestQuestions(test.id);
+              setActiveVocabQuestions(qs);
+            } catch {
+              // Giữ danh sách rỗng nếu không tải được
+            } finally {
+              setIsVocabLoading(false);
+            }
+          }
+        }}
         onOpenHistory={(test) => setHistoryModalTest(test)}
       />
 
@@ -444,6 +528,7 @@ export default function StudentMockTestsPage() {
       {examModalTest && (
         <MockTestExamModal
           test={examModalTest}
+          scoringConfig={scoringConfig}
           activeExamQuestions={activeExamQuestions}
           activeExamParts={["Part 1", "Part 2", "Part 3", "Part 4", "Part 5", "Part 6", "Part 7"]}
           examDurationType={examDurationType}
@@ -470,6 +555,7 @@ export default function StudentMockTestsPage() {
             setExamModalTest(null);
           }}
           onStartExamNow={handleStartExamNow}
+          onStartPracticeNow={handleStartTimedPracticeNow}
           onAdvanceToReading={() => advanceToReading()}
           onRestartExam={handleRestartExam}
           onSubmitExam={handleSubmitExam}
@@ -521,9 +607,16 @@ export default function StudentMockTestsPage() {
           setIsVocabExpanded={setIsVocabExpanded}
           isPlayingAudio={isPlayingAudio}
           setIsPlayingAudio={setIsPlayingAudio}
+          savedVocabBag={savedVocabBag}
+          onToggleSaveVocab={handleToggleSaveVocab}
+          isRedoMode={isRedoPracticeMode}
           playSfx={playPracticeSfx}
           triggerToast={triggerToast}
-          onClose={() => setPracticeModalTest(null)}
+          onConsumePracticeQuota={handleConsumePracticeQuota}
+          onClose={() => {
+            setIsRedoPracticeMode(false);
+            setPracticeModalTest(null);
+          }}
         />
       )}
 
@@ -540,12 +633,10 @@ export default function StudentMockTestsPage() {
       {vocabModalTest && (
         <MockTestVocabModal
           test={vocabModalTest}
+          questions={activeVocabQuestions}
+          isLoading={isVocabLoading}
           savedVocabBag={savedVocabBag}
-          onToggleSaveVocab={(word) => {
-            setSavedVocabBag((prev) =>
-              prev.includes(word) ? prev.filter((w) => w !== word) : [...prev, word]
-            );
-          }}
+          onToggleSaveVocab={handleToggleSaveVocab}
           onClose={() => setVocabModalTest(null)}
         />
       )}
@@ -554,13 +645,26 @@ export default function StudentMockTestsPage() {
       {historyModalTest && (
         <MockTestHistoryModal
           test={historyModalTest}
+          totalMaxScore={scoringConfig?.totalMaxScore ?? 990}
           onClose={() => setHistoryModalTest(null)}
-          onClearHistory={(testId) => {
-            setAllTests((prev) =>
-              prev.map((t) => (t.id === testId ? { ...t, historyAttempts: [] } : t))
-            );
-            setHistoryModalTest((prev) => (prev && prev.id === testId ? { ...prev, historyAttempts: [] } : prev));
-            triggerToast("Đã làm mới lịch sử thi thử!");
+          onClearHistory={async (testId) => {
+            try {
+              await clearMyMockTestAttempts(testId);
+              setAllTests((prev) =>
+                prev.map((t) =>
+                  t.id === testId
+                    ? { ...t, historyAttempts: [], score: undefined, listeningScore: undefined, readingScore: undefined }
+                    : t
+                )
+              );
+              setHistoryModalTest((prev) =>
+                prev && prev.id === testId ? { ...prev, historyAttempts: [] } : prev
+              );
+              void loadTests();
+              triggerToast("Đã xóa toàn bộ lịch sử làm bài của đề này!");
+            } catch (error) {
+              triggerToast(error instanceof Error ? error.message : "Không thể xóa lịch sử làm bài.");
+            }
           }}
         />
       )}

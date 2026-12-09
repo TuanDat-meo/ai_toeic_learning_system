@@ -1,10 +1,17 @@
 'use client';
 
-import { FormEvent, Fragment, ReactNode, useCallback, useEffect, useRef, useState } from 'react';
+import { FormEvent, Fragment, ReactNode, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
-import { ArrowLeft, History, MessageCircle, MessageSquarePlus, Reply, Send, Sparkles, Trash2, X } from 'lucide-react';
+import { ArrowLeft, GripVertical, History, MessageCircle, MessageSquarePlus, Reply, Send, Sparkles, Trash2, X } from 'lucide-react';
 import { getCurrentUser, type AuthUser } from '@/lib/api/auth';
+import { getPublicSystemSettings } from '@/lib/api/system-settings';
+import {
+  getStudentBillingOverview,
+  getStudentFeatureUsage,
+  type FeatureQuotaUsage,
+  type StudentSubscription,
+} from '@/lib/api/billing';
 import {
   askAiChat,
   chatHeartbeat,
@@ -124,10 +131,53 @@ export function StudentChatBubble() {
   const [isMockExamActive, setIsMockExamActive] = useState(false);
   const [aiLimit, setAiLimit] = useState(30);
   const [aiUsedToday, setAiUsedToday] = useState(0);
+  const [activeSubscription, setActiveSubscription] = useState<StudentSubscription | null>(null);
+  const [aiQuotaUsage, setAiQuotaUsage] = useState<FeatureQuotaUsage | null>(null);
   const listRef = useRef<HTMLDivElement>(null);
+  const chatRootRef = useRef<HTMLDivElement>(null);
+  const dragRef = useRef<{
+    pointerId: number;
+    startX: number;
+    startY: number;
+    startLeft: number;
+    startTop: number;
+    moved: boolean;
+  } | null>(null);
+  const suppressClickRef = useRef(false);
+  const [chatPosition, setChatPosition] = useState<{ left: number; top: number } | null>(null);
+  const [isDragging, setIsDragging] = useState(false);
 
   const isAdminUser = user?.role === 'ADMIN';
   const activeQuickStarters = isAdminUser ? ADMIN_QUICK_STARTERS : STUDENT_QUICK_STARTERS;
+
+  const refreshStudentSubscriptionState = useCallback(async () => {
+    if (!user || user.role !== 'STUDENT') {
+      setActiveSubscription(null);
+      setAiQuotaUsage(null);
+      return;
+    }
+    const [billingRes, usageRes] = await Promise.allSettled([
+      getStudentBillingOverview(),
+      getStudentFeatureUsage(),
+    ]);
+    if (billingRes.status === 'fulfilled') {
+      setActiveSubscription(billingRes.value.currentSubscription);
+    }
+    if (usageRes.status === 'fulfilled') {
+      const ai = usageRes.value.find((item) => item.featureKey === 'AI_ASSISTANT') ?? null;
+      setAiQuotaUsage(ai);
+    }
+  }, [user]);
+
+  useEffect(() => {
+    void refreshStudentSubscriptionState();
+    window.addEventListener('toeic:subscription-updated', refreshStudentSubscriptionState);
+    window.addEventListener('learning-quota-updated', refreshStudentSubscriptionState);
+    return () => {
+      window.removeEventListener('toeic:subscription-updated', refreshStudentSubscriptionState);
+      window.removeEventListener('learning-quota-updated', refreshStudentSubscriptionState);
+    };
+  }, [refreshStudentSubscriptionState]);
 
   const loadAiSessions = useCallback(async () => {
     if (!user) {
@@ -173,6 +223,15 @@ export function StudentChatBubble() {
       }
     } catch {}
 
+    let active = true;
+    getPublicSystemSettings()
+      .then((pub) => {
+        if (active && typeof pub?.aiDailyChatLimitFree === 'number') {
+          setAiLimit(pub.aiDailyChatLimitFree);
+        }
+      })
+      .catch(() => undefined);
+
     const handleSettingsChange = (event: Event) => {
       const custom = event as CustomEvent<{ aiDailyChatLimitFree?: number }>;
       if (custom.detail && typeof custom.detail.aiDailyChatLimitFree === 'number') {
@@ -189,6 +248,7 @@ export function StudentChatBubble() {
     window.addEventListener('toeic:system-settings-changed', handleSettingsChange);
     window.addEventListener('toeic:clear-ai-chat', handleClearAiChat);
     return () => {
+      active = false;
       window.removeEventListener('toeic:system-settings-changed', handleSettingsChange);
       window.removeEventListener('toeic:clear-ai-chat', handleClearAiChat);
     };
@@ -284,9 +344,24 @@ export function StudentChatBubble() {
     setError('');
     setShowAiHistory(false);
     const today = new Date().toISOString().slice(0, 10);
-    const used = Number(localStorage.getItem(`toeic_ai_chat_count_${today}`) || 0);
-    if (!isAdminUser && aiLimit > 0 && used >= aiLimit) {
-      setError(`Bạn đã dùng hết ${aiLimit} lượt hỏi Trợ lý AI hôm nay. Vui lòng quay lại vào ngày mai!`);
+    const effectiveLimit = !isAdminUser && activeSubscription
+      ? activeSubscription.aiAccessMode === 'DISABLED'
+        ? -1
+        : activeSubscription.aiAccessMode === 'UNLIMITED'
+          ? 0
+          : (aiQuotaUsage?.limit ?? activeSubscription.maxAiQueriesPerDay ?? aiLimit)
+      : aiLimit;
+    const effectiveUsed = !isAdminUser && aiQuotaUsage
+      ? aiQuotaUsage.used
+      : Number(localStorage.getItem(`toeic_ai_chat_count_${today}`) || 0);
+
+    if (!isAdminUser && effectiveLimit === -1) {
+      setError('Gói học hiện tại chưa mở khóa Trợ lý AI. Vui lòng nâng cấp lên Gói Pro hoặc Premium để sử dụng!');
+      setSending(false);
+      return;
+    }
+    if (!isAdminUser && effectiveLimit > 0 && effectiveUsed >= effectiveLimit) {
+      setError(`Bạn đã dùng hết ${effectiveLimit} lượt hỏi Trợ lý AI hôm nay. Vui lòng quay lại vào ngày mai hoặc nâng cấp gói!`);
       setSending(false);
       return;
     }
@@ -315,8 +390,9 @@ export function StudentChatBubble() {
 
       try {
         if (!isAdminUser) {
-          localStorage.setItem(`toeic_ai_chat_count_${today}`, String(used + 1));
-          setAiUsedToday(used + 1);
+          localStorage.setItem(`toeic_ai_chat_count_${today}`, String(effectiveUsed + 1));
+          setAiUsedToday(effectiveUsed + 1);
+          void refreshStudentSubscriptionState();
         }
       } catch {}
 
@@ -407,13 +483,88 @@ export function StudentChatBubble() {
     setReplyTo(null);
   };
 
+  const handleDragStart = (event: React.PointerEvent<HTMLElement>) => {
+    if (event.button !== 0 || !chatRootRef.current) return;
+    const rect = chatRootRef.current.getBoundingClientRect();
+    suppressClickRef.current = false;
+    dragRef.current = {
+      pointerId: event.pointerId,
+      startX: event.clientX,
+      startY: event.clientY,
+      startLeft: rect.left,
+      startTop: rect.top,
+      moved: false,
+    };
+    event.currentTarget.setPointerCapture(event.pointerId);
+  };
+
+  const handleDragMove = (event: React.PointerEvent<HTMLElement>) => {
+    const drag = dragRef.current;
+    const root = chatRootRef.current;
+    if (!drag || drag.pointerId !== event.pointerId || !root) return;
+
+    const deltaX = event.clientX - drag.startX;
+    const deltaY = event.clientY - drag.startY;
+    if (!drag.moved && Math.hypot(deltaX, deltaY) < 5) return;
+
+    drag.moved = true;
+    setIsDragging(true);
+    const margin = 8;
+    const rect = root.getBoundingClientRect();
+    const maxLeft = Math.max(margin, window.innerWidth - rect.width - margin);
+    const maxTop = Math.max(margin, window.innerHeight - rect.height - margin);
+    setChatPosition({
+      left: Math.min(maxLeft, Math.max(margin, drag.startLeft + deltaX)),
+      top: Math.min(maxTop, Math.max(margin, drag.startTop + deltaY)),
+    });
+  };
+
+  const handleDragEnd = (event: React.PointerEvent<HTMLElement>) => {
+    const drag = dragRef.current;
+    if (!drag || drag.pointerId !== event.pointerId) return;
+    suppressClickRef.current = drag.moved;
+    dragRef.current = null;
+    setIsDragging(false);
+  };
+
+  useLayoutEffect(() => {
+    const root = chatRootRef.current;
+    if (!chatPosition || !root) return;
+
+    const clampPosition = () => {
+      const margin = 8;
+      const rect = root.getBoundingClientRect();
+      const nextPosition = {
+        left: Math.min(
+          Math.max(margin, window.innerWidth - rect.width - margin),
+          Math.max(margin, chatPosition.left),
+        ),
+        top: Math.min(
+          Math.max(margin, window.innerHeight - rect.height - margin),
+          Math.max(margin, chatPosition.top),
+        ),
+      };
+      if (nextPosition.left !== chatPosition.left || nextPosition.top !== chatPosition.top) {
+        setChatPosition(nextPosition);
+      }
+    };
+
+    clampPosition();
+    window.addEventListener('resize', clampPosition);
+    return () => window.removeEventListener('resize', clampPosition);
+  }, [chatPosition, open]);
+
   if (isMockExamActive) return null;
 
   const isPracticeWorkspace = ['/mock-tests', '/listening', '/reading'].some((route) => pathname.startsWith(route));
   const positionClass = isPracticeWorkspace ? 'bottom-16' : 'bottom-5 sm:bottom-6';
 
   return (
-    <div className={`fixed ${positionClass} right-5 z-[60] flex flex-col items-end gap-3 sm:right-6`}>
+    <div
+      ref={chatRootRef}
+      className={`fixed ${chatPosition ? '' : `${positionClass} right-5 sm:right-6`} z-[60] flex flex-col items-end gap-3 ${isDragging ? 'select-none' : ''}`}
+      style={chatPosition ? { left: chatPosition.left, top: chatPosition.top } : undefined}
+    >
       {open ? (
         <section
           id="student-chat-panel"
@@ -428,7 +579,17 @@ export function StudentChatBubble() {
                 {tab === 'discussion' && <span className="font-normal text-emerald-600 text-xs">• {onlineCount} online</span>}
                 {tab === 'ai' && (
                   <span className="shrink-0 rounded-full bg-blue-50 px-2 py-0.5 text-[10px] font-semibold text-blue-700 border border-blue-200 dark:bg-blue-950/60 dark:text-blue-300 dark:border-blue-800">
-                    Lượt hôm nay: {isAdminUser || aiLimit === 0 ? '∞' : `${aiUsedToday}/${aiLimit}`}
+                    {isAdminUser
+                      ? 'Lượt hôm nay: ∞'
+                      : activeSubscription?.aiAccessMode === 'DISABLED'
+                        ? 'AI: Cần nâng cấp'
+                        : activeSubscription?.aiAccessMode === 'UNLIMITED'
+                          ? 'Lượt hôm nay: ∞'
+                          : activeSubscription?.aiAccessMode === 'LIMITED'
+                            ? `Lượt hôm nay: ${aiQuotaUsage?.used ?? aiUsedToday}/${aiQuotaUsage?.limit ?? activeSubscription.maxAiQueriesPerDay}`
+                            : aiLimit === 0
+                              ? 'Lượt hôm nay: ∞'
+                              : `Lượt hôm nay: ${aiUsedToday}/${aiLimit}`}
                   </span>
                 )}
               </h2>
@@ -443,6 +604,18 @@ export function StudentChatBubble() {
               </p>
             </div>
             <div className="flex items-center gap-1">
+              <button
+                type="button"
+                aria-label="Kéo để di chuyển cửa sổ chat"
+                title="Kéo để di chuyển cửa sổ chat"
+                onPointerDown={handleDragStart}
+                onPointerMove={handleDragMove}
+                onPointerUp={handleDragEnd}
+                onPointerCancel={handleDragEnd}
+                className="touch-none cursor-grab rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 hover:text-slate-700 active:cursor-grabbing dark:text-slate-500 dark:hover:bg-slate-800 dark:hover:text-slate-200"
+              >
+                <GripVertical className="size-4" />
+              </button>
               {tab === 'ai' && user && (
                 <button
                   type="button"
@@ -863,11 +1036,21 @@ export function StudentChatBubble() {
       {/* Floating Chat Trigger Button */}
       <button
         type="button"
-        onClick={() => setOpen((value) => !value)}
+        onPointerDown={handleDragStart}
+        onPointerMove={handleDragMove}
+        onPointerUp={handleDragEnd}
+        onPointerCancel={handleDragEnd}
+        onClick={() => {
+          if (suppressClickRef.current) {
+            suppressClickRef.current = false;
+            return;
+          }
+          setOpen((value) => !value);
+        }}
         aria-label={open ? 'Đóng chat' : 'Mở chat'}
         aria-expanded={open}
         aria-controls="student-chat-panel"
-        className="flex size-14 items-center justify-center rounded-full bg-blue-600 text-white shadow-xl shadow-blue-600/30 transition-all hover:bg-blue-700 hover:scale-105 active:scale-95 cursor-pointer"
+        className="flex size-14 touch-none items-center justify-center rounded-full bg-blue-600 text-white shadow-xl shadow-blue-600/30 transition-all hover:bg-blue-700 hover:scale-105 active:scale-95 cursor-grab active:cursor-grabbing"
       >
         {open ? <X className="size-6" /> : <MessageCircle className="size-6" />}
       </button>

@@ -60,7 +60,10 @@ public class ContentPayloadValidator {
             "vocabList", "vocabulary", "keywords");
     private static final Set<String> QUESTION_FIELDS = Set.of(
             "part", "questionText", "passage", "options", "correctAnswer", "explanation",
-            "skill", "difficulty", "imageUrl", "audioUrl", "code", "status");
+            "skill", "difficulty", "imageUrl", "audioUrl", "code", "status",
+            "sourceQuestionKey", "sourceDocumentTitle", "sourceDocumentVersion", "sourcePage",
+            "sourceLocation", "sourceQuestionNumber", "translation", "questionTranslation",
+            "optionTranslations", "transcript", "bilingualPassage", "trapNote", "vocabList", "tags");
     private static final Set<String> MOCK_TEST_FIELDS = Set.of(
             "title", "description", "durationMinutes", "questionCodes", "level");
 
@@ -511,7 +514,7 @@ public class ContentPayloadValidator {
             ObjectNode mergedOptions = currentOptions.isObject()
                     ? (ObjectNode) currentOptions.deepCopy()
                     : objectMapper.createObjectNode();
-            inlineOptions.fields().forEachRemaining(entry -> {
+            inlineOptions.properties().forEach(entry -> {
                 if (!mergedOptions.hasNonNull(entry.getKey())
                         || mergedOptions.path(entry.getKey()).asText().isBlank()) {
                     mergedOptions.set(entry.getKey(), entry.getValue().deepCopy());
@@ -533,7 +536,7 @@ public class ContentPayloadValidator {
                 ? (ObjectNode) question.path("underlinedParts").deepCopy()
                 : objectMapper.createObjectNode();
 
-        options.fields().forEachRemaining(entry -> {
+        options.properties().forEach(entry -> {
             if (!entry.getValue().isTextual()) return;
             Matcher underlineMatcher = UNDERLINE_MARKER.matcher(entry.getValue().asText());
             if (!underlineMatcher.find()) return;
@@ -607,7 +610,7 @@ public class ContentPayloadValidator {
         }
         if (inferred.isEmpty() && (normalizedContext.contains("nguyên âm") || normalizedContext.contains("vowel")
                 || normalizedContext.contains("'ee'") || normalizedContext.contains("'ea'"))) {
-            options.fields().forEachRemaining(entry -> {
+            options.properties().forEach(entry -> {
                 if (!entry.getValue().isTextual()) return;
                 Matcher vowelGroup = Pattern.compile("(?i)[aeiou]{1,3}")
                         .matcher(entry.getValue().asText());
@@ -650,7 +653,7 @@ public class ContentPayloadValidator {
 
     private boolean hasDuplicateOptionTexts(ObjectNode options) {
         List<String> values = new ArrayList<>();
-        options.fields().forEachRemaining(entry -> {
+        options.properties().forEach(entry -> {
             if (entry.getValue().isTextual()) {
                 values.add(entry.getValue().asText().trim().toLowerCase(Locale.ROOT));
             }
@@ -660,7 +663,7 @@ public class ContentPayloadValidator {
 
     private void addOptionSuffixes(ObjectNode options, Map<String, String> result, String suffixPattern) {
         Pattern pattern = Pattern.compile("(?i)(" + suffixPattern + ")$");
-        options.fields().forEachRemaining(entry -> {
+        options.properties().forEach(entry -> {
             if (!entry.getValue().isTextual()) return;
             Matcher matcher = pattern.matcher(entry.getValue().asText());
             if (matcher.find()) result.put(entry.getKey(), matcher.group(1));
@@ -669,7 +672,7 @@ public class ContentPayloadValidator {
 
     private void addOptionMatches(ObjectNode options, Map<String, String> result, String expression) {
         Pattern pattern = Pattern.compile(expression);
-        options.fields().forEachRemaining(entry -> {
+        options.properties().forEach(entry -> {
             if (!entry.getValue().isTextual()) return;
             Matcher matcher = pattern.matcher(entry.getValue().asText());
             if (matcher.find()) result.put(entry.getKey(), matcher.group());
@@ -887,6 +890,29 @@ public class ContentPayloadValidator {
         copyText(raw, out, "audioUrl", errors, false);
         copyText(raw, out, "code", errors, false);
         copyText(raw, out, "status", errors, false);
+        for (String field : Set.of(
+                "sourceQuestionKey", "sourceDocumentTitle", "sourceDocumentVersion", "sourcePage",
+                "sourceLocation", "sourceQuestionNumber", "translation", "questionTranslation",
+                "transcript", "bilingualPassage", "trapNote")) {
+            copyText(raw, out, field, errors, false);
+        }
+        normalizeStringArray(raw, out, "tags", errors);
+        JsonNode optionTranslationsNode = raw.get("optionTranslations");
+        if (optionTranslationsNode != null && !optionTranslationsNode.isNull()) {
+            if (optionTranslationsNode.isObject()) {
+                out.set("optionTranslations", optionTranslationsNode);
+            } else {
+                errors.add("Trường \"optionTranslations\" phải là object dạng {\"A\": \"...\"}.");
+            }
+        }
+        JsonNode vocabListNode = raw.get("vocabList");
+        if (vocabListNode != null && !vocabListNode.isNull()) {
+            if (vocabListNode.isArray()) {
+                out.set("vocabList", vocabListNode);
+            } else {
+                errors.add("Trường \"vocabList\" phải là một mảng.");
+            }
+        }
         normalizeQuestionPart(out, errors);
         normalizeQuestionDifficulty(out, errors);
         String status = out.path("status").asText("DRAFT").toUpperCase(Locale.ROOT);
@@ -1105,6 +1131,16 @@ public class ContentPayloadValidator {
                 errors.add("Trường \"options\" phải là mảng JSON hợp lệ.");
                 return;
             }
+        }
+        if (options.isObject()) {
+            ArrayNode converted = objectMapper.createArrayNode();
+            options.properties().forEach(entry -> {
+                ObjectNode item = objectMapper.createObjectNode();
+                item.put("id", entry.getKey());
+                item.put("text", entry.getValue().asText());
+                converted.add(item);
+            });
+            options = converted;
         }
         if (!options.isArray() || options.size() < 2 || options.size() > 4) {
             errors.add("Câu hỏi cần có từ 2 đến 4 lựa chọn.");

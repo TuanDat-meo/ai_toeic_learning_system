@@ -47,10 +47,12 @@ import {
 } from "lucide-react";
 import { AudioWaveformPlayer } from "@/components/common/AudioWaveformPlayer";
 import { QuestionErrorReportButton } from "@/components/support/QuestionErrorReportButton";
-import { isListeningQuestion } from "@/lib/mockTestScoring";
+import { isListeningQuestion, type MockTestScoringConfig } from "@/lib/mockTestScoring";
+import { getPublicSystemSettings } from "@/lib/api/system-settings";
 
 interface MockTestExamModalProps {
   test: TestItem;
+  scoringConfig?: MockTestScoringConfig | null;
   activeExamQuestions: PracticeQuestion[];
   activeExamParts: string[];
   examDurationType: "120" | "60" | "30";
@@ -88,12 +90,14 @@ interface MockTestExamModalProps {
   formatTime: (sec: number) => string;
   onClose: () => void;
   onStartExamNow: (customParts?: string[], customMinutes?: number) => void;
+  onStartPracticeNow: (customParts?: string[], customMinutes?: number) => void;
   onSubmitExam: (effectiveQuestions?: PracticeQuestion[]) => void;
   onOpenQuestionGrid: () => void;
 }
 
 export const MockTestExamModal: React.FC<MockTestExamModalProps> = ({
   test,
+  scoringConfig = null,
   activeExamQuestions,
   activeExamParts,
   examDurationType,
@@ -119,6 +123,7 @@ export const MockTestExamModal: React.FC<MockTestExamModalProps> = ({
   formatTime,
   onClose,
   onStartExamNow,
+  onStartPracticeNow,
   onSubmitExam,
   onOpenQuestionGrid,
 }) => {
@@ -143,6 +148,27 @@ export const MockTestExamModal: React.FC<MockTestExamModalProps> = ({
     } catch {
       // ignore
     }
+
+    let active = true;
+    getPublicSystemSettings()
+      .then((pub) => {
+        if (active && typeof pub?.preventCopyingExam === "boolean") {
+          setPreventCopyingExam(pub.preventCopyingExam);
+        }
+      })
+      .catch(() => undefined);
+
+    const handleSettingsChange = (event: Event) => {
+      const custom = event as CustomEvent<{ preventCopyingExam?: boolean }>;
+      if (custom.detail && typeof custom.detail.preventCopyingExam === "boolean") {
+        setPreventCopyingExam(custom.detail.preventCopyingExam);
+      }
+    };
+    window.addEventListener("toeic:system-settings-changed", handleSettingsChange);
+    return () => {
+      active = false;
+      window.removeEventListener("toeic:system-settings-changed", handleSettingsChange);
+    };
   }, []);
 
   // Review mode states
@@ -310,6 +336,20 @@ export const MockTestExamModal: React.FC<MockTestExamModalProps> = ({
     const duration = test.durationMinutes && test.durationMinutes > 0 ? test.durationMinutes : 120;
     setExamDurationType(duration >= 90 ? "120" : duration >= 45 ? "60" : "30");
     onStartExamNow(["Part 1", "Part 2", "Part 3", "Part 4", "Part 5", "Part 6", "Part 7"], duration);
+  };
+
+  const startFullPractice = () => {
+    setShowDetailedReview(false);
+    const parts = ["Part 1", "Part 2", "Part 3", "Part 4", "Part 5", "Part 6", "Part 7"];
+    const filtered = activeExamQuestions.filter((q) => parts.includes(normalizeToeicPart(q.part)));
+    if (filtered.length === 0) {
+      triggerToast("Đề thi này chưa có câu hỏi để luyện tập!");
+      return;
+    }
+    setExamQuestions(filtered);
+    setCurrentExamParts(parts);
+    setExamDurationType("120");
+    onStartPracticeNow(parts, 120);
   };
 
   const startListeningTest = () => {
@@ -639,7 +679,7 @@ export const MockTestExamModal: React.FC<MockTestExamModalProps> = ({
                       type="button"
                       onClick={() => {
                         if (item.id === "ALL") {
-                          startFullTest();
+                          startFullPractice();
                         } else {
                           const filtered = activeExamQuestions.filter((q) => normalizeToeicPart(q.part) === item.id);
                           if (filtered.length === 0) {
@@ -649,7 +689,7 @@ export const MockTestExamModal: React.FC<MockTestExamModalProps> = ({
                           setExamQuestions(filtered);
                           setCurrentExamParts([item.id]);
                           setExamDurationType("30");
-                          onStartExamNow([item.id], 30);
+                          onStartPracticeNow([item.id], 30);
                         }
                       }}
                       className="p-4 rounded-2xl bg-white border border-slate-200/90 hover:border-blue-400 hover:bg-blue-50/40 text-left transition shadow-2xs group cursor-pointer"
@@ -1152,7 +1192,7 @@ export const MockTestExamModal: React.FC<MockTestExamModalProps> = ({
                     {examQuestions[examCurrentQIndex] && (
                       <QuestionErrorReportButton
                         source="MOCK_TEST"
-                        questionRef={`exam-${test.id}-${examQuestions[examCurrentQIndex].id}`}
+                        questionRef={`MOCK-${test.id}-${examQuestions[examCurrentQIndex].id}`}
                         relatedContent={`Đề thi: ${test.title} · Câu ${examQuestions[examCurrentQIndex].id} (${examQuestions[examCurrentQIndex].part})`}
                         questionSnapshot={{
                           questionText: examQuestions[examCurrentQIndex].questionText,
@@ -1223,9 +1263,16 @@ export const MockTestExamModal: React.FC<MockTestExamModalProps> = ({
             const lcWrong = examResultScore.listeningWrong ?? Math.max(0, lcQuestionsCount - lcCorrect);
             const rcWrong = examResultScore.readingWrong ?? Math.max(0, rcQuestionsCount - rcCorrect);
 
-            const maxLC = lcQuestionsCount > 0 ? 495 : 0;
-            const maxRC = rcQuestionsCount > 0 ? 495 : 0;
-            const maxTotal = Math.min(990, maxLC + maxRC);
+            const configuredMaxLC = scoringConfig?.listeningMaxScore ?? 495;
+            const configuredMaxRC = scoringConfig?.readingMaxScore ?? 495;
+            const configuredTotalMax = scoringConfig?.totalMaxScore ?? 990;
+            const maxLC = lcQuestionsCount > 0 ? configuredMaxLC : 0;
+            const maxRC = rcQuestionsCount > 0 ? configuredMaxRC : 0;
+            const maxTotal = Math.min(configuredTotalMax, maxLC + maxRC);
+            const scoringSubtitle =
+              scoringConfig?.scoringMode === "ETS_CONVERSION_TABLE"
+                ? `Thang quy đổi ETS chuẩn (tối đa ${configuredMaxLC}/phần · ${configuredTotalMax} toàn đề)`
+                : `Mỗi câu đúng ${scoringConfig?.pointsPerCorrect ?? 5} điểm (tối đa ${configuredMaxLC}/phần · ${configuredTotalMax} toàn đề)`;
 
             const totalQ = examQuestions.length;
             const correctQ = examResultScore.correctCount;
@@ -1292,7 +1339,7 @@ export const MockTestExamModal: React.FC<MockTestExamModalProps> = ({
                         Kết quả bài thi thử TOEIC
                       </h2>
                       <p className="text-xs sm:text-sm text-blue-100 font-medium mt-1">
-                        {test.title} • Mỗi câu đúng 5 điểm (tối đa 495/phần · 990 toàn đề)
+                        {test.title} • {scoringSubtitle}
                       </p>
                     </div>
 
@@ -1488,7 +1535,12 @@ export const MockTestExamModal: React.FC<MockTestExamModalProps> = ({
                               <div className="space-y-3">
                                 {q.audioUrl && (
                                   <AudioWaveformPlayer
-                                    audioUrl={q.audioUrl}
+                                    audioUrl={
+                                      normalizeMockMediaUrl(
+                                        q.audioUrl,
+                                        extractYearAndTestFromText(test.volId, test.title)
+                                      ) || q.audioUrl
+                                    }
                                     showSpeedControl={true}
                                     showReplayButton={true}
                                     title={`Audio ${qPart} • Câu ${q.questionNum || idx + 1}`}
@@ -1719,7 +1771,7 @@ export const MockTestExamModal: React.FC<MockTestExamModalProps> = ({
                               <span>Phát hiện câu hỏi có vấn đề?</span>
                               <QuestionErrorReportButton
                                 source="MOCK_TEST"
-                                questionRef={`exam-${test.id}-${q.id}`}
+                                questionRef={`MOCK-${test.id}-${q.id}`}
                                 relatedContent={`Đề thi: ${test.title} · Câu ${q.questionNum || idx + 1} (${qPart})`}
                                 questionSnapshot={{
                                   questionText: q.questionText,

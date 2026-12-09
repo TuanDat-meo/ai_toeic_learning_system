@@ -62,12 +62,14 @@ public class SecurityConfig {
                 .userDetailsService(userAccountService)
                 .securityContext(context -> context.securityContextRepository(contextRepository))
                 .cors(cors -> cors.configurationSource(corsConfigurationSource))
-                .csrf(csrf -> csrf.ignoringRequestMatchers("/api/webhooks/sepay"))
+                .csrf(csrf -> csrf.ignoringRequestMatchers("/api/webhooks/sepay", "/api/webhooks/payos"))
                 .exceptionHandling(exceptions -> exceptions.defaultAuthenticationEntryPointFor(
                         new HttpStatusEntryPoint(HttpStatus.UNAUTHORIZED),
                         request -> request.getServletPath().startsWith("/api/")))
                 .authorizeHttpRequests(authorize -> authorize
                         .requestMatchers(HttpMethod.OPTIONS, "/**").permitAll()
+                        .requestMatchers(HttpMethod.GET, "/api/settings/public").permitAll()
+                        .requestMatchers(HttpMethod.POST, "/api/webhooks/sepay", "/api/webhooks/payos").permitAll()
                         .requestMatchers(HttpMethod.GET, "/api/media-assets/**").permitAll()
                         .requestMatchers(HttpMethod.GET, "/api/community/**").permitAll()
                         .requestMatchers(HttpMethod.POST, "/api/mock-tests/submit").hasRole("STUDENT")
@@ -98,12 +100,35 @@ public class SecurityConfig {
                         .requestMatchers("/api/community/**").authenticated()
                         .requestMatchers("/api/announcements/**").authenticated()
                         .requestMatchers("/api/question-corrections/**").authenticated()
+                        .requestMatchers("/api/admin/mock-tests/compose/**",
+                                "/api/admin/question-bank/v2/**",
+                                "/api/admin/question-bank/aggregation/**",
+                                "/api/admin/question-bank/vocabulary-links/**",
+                                "/api/admin/question-bank/questions/*/new-version",
+                                "/api/admin/question-bank/questions/*/approve",
+                                "/api/admin/question-bank/questions/*/reject",
+                                "/api/admin/question-bank/questions/approve",
+                                "/api/admin/question-bank/questions/reject",
+                                "/api/admin/question-bank/questions/approve-by-source",
+                                "/api/admin/question-bank/questions/hash-backfill",
+                                "/api/admin/question-bank/questions/groups/backfill-preview",
+                                "/api/admin/question-bank/questions/stimuli/*").hasRole("ADMIN")
+                        .requestMatchers(HttpMethod.GET, "/api/admin/question-bank/questions")
+                            .hasAnyRole("ADMIN", "TEACHER")
+                        .requestMatchers(HttpMethod.POST, "/api/admin/question-bank/questions",
+                                "/api/admin/question-bank/questions/media")
+                            .hasAnyRole("ADMIN", "TEACHER")
+                        .requestMatchers(HttpMethod.PUT, "/api/admin/question-bank/questions/*")
+                            .hasAnyRole("ADMIN", "TEACHER")
+                        .requestMatchers(HttpMethod.DELETE, "/api/admin/question-bank/questions",
+                                "/api/admin/question-bank/questions/*")
+                            .hasAnyRole("ADMIN", "TEACHER")
+                        .requestMatchers("/api/admin/question-bank/**").hasRole("ADMIN")
                         .requestMatchers("/api/admin/dashboard", "/api/admin/support/**", "/api/admin/chat/support",
                             "/api/admin/announcements", "/api/admin/announcements/**",
                             "/api/admin/settings", "/api/admin/settings/**",
                             "/api/admin/mock-tests/**", "/api/admin/reading/**",
-                            "/api/admin/ai-review/**",
-                            "/api/admin/question-bank/**")
+                            "/api/admin/ai-review/**")
                             .hasAnyRole("ADMIN", "TEACHER")
                         .requestMatchers(HttpMethod.POST, "/api/admin/data/import/preview")
                             .hasAnyRole("ADMIN", "TEACHER")

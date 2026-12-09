@@ -93,7 +93,7 @@ const QUICK_TEMPLATES: QuickTemplate[] = [
     title: "Ưu đãi đặc biệt: Giảm 40% Gói VIP Trọn đời TOEIC Master",
     summary: "Nhận ưu đãi lên đến 40% cho các gói học PRO & PREMIUM để mở khóa toàn bộ kho tàng câu hỏi và gia sư AI.",
     content: "Chào bạn,\n\nĐể hỗ trợ bạn bứt phá band điểm mục tiêu trong kỳ thi sắp tới, hệ thống đang áp dụng chương trình ưu đãi đặc biệt dành cho học viên nâng cấp gói học.\n\nQuyền lợi VIP bao gồm:\n- Mở khóa trọn bộ ngân hàng câu hỏi Part 1-7\n- Gia sư AI giải đáp thắc mắc 24/7\n- Phân tích chi tiết lộ trình và dự đoán điểm thi chính xác\n\nNhanh tay nâng cấp ngay để không bỏ lỡ!",
-    actionUrl: "/billing/subscriptions",
+    actionUrl: "/billing",
     isPinned: true,
   },
   {

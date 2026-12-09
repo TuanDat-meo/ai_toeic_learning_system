@@ -3,6 +3,7 @@
 import React from "react";
 import { Eye, Pencil, Trash2, Volume2, Image as ImageIcon } from "lucide-react";
 import { QuestionItem } from "@/app/admin/content/questions/types";
+import { resolveQuestionMediaUrl } from "@/lib/mediaUrl";
 
 interface QuestionCardGridViewProps {
   questions: QuestionItem[];
@@ -66,7 +67,7 @@ export const QuestionCardGridView: React.FC<QuestionCardGridViewProps> = ({
             {q.imageUrl && (
               <div className="relative rounded-2xl overflow-hidden bg-slate-100 aspect-video border border-slate-200/80 flex items-center justify-center p-1">
                 <img
-                  src={q.imageUrl}
+                  src={resolveQuestionMediaUrl(q.imageUrl)}
                   alt={q.code || "Question Image"}
                   className="w-full h-full object-contain"
                 />

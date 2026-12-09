@@ -36,8 +36,8 @@ class ChatServiceTest {
     @Test
     void returnsExistingOpenSupportThreadOrCreatesOne() {
         UUID existing = UUID.randomUUID();
-        when(jdbc.query(anyString(), any(RowMapper.class), eq(userId)))
-                .thenReturn(List.of(existing), List.of());
+        when(jdbc.query(anyString(), org.mockito.ArgumentMatchers.<RowMapper<UUID>>any(), eq(userId)))
+                .thenReturn(List.of(existing)).thenReturn(List.of());
         assertThat(service.getOrCreateThread(userId)).isEqualTo(existing);
         UUID created = service.getOrCreateThread(userId);
         assertThat(created).isNotNull();
@@ -67,7 +67,8 @@ class ChatServiceTest {
 
         when(jdbc.queryForObject(contains("chat_support_threads"), eq(Integer.class), eq(threadId)))
                 .thenReturn(1);
-        when(jdbc.query(anyString(), any(RowMapper.class), eq(threadId))).thenReturn(List.of());
+        when(jdbc.query(anyString(),
+                org.mockito.ArgumentMatchers.<RowMapper<ChatMessage>>any(), eq(threadId))).thenReturn(List.of());
         assertThat(service.supportMessages(threadId, userId, true)).isEmpty();
     }
 

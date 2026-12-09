@@ -103,7 +103,7 @@ export const PRESET_ACTION_DESTINATIONS: ActionDestination[] = [
   },
   {
     label: "💎 Nâng cấp Gói học VIP & Khuyến mãi",
-    url: "/billing/subscriptions",
+    url: "/billing",
     description: "Chuyển học viên đến bảng giá và cổng đăng ký tài khoản VIP",
     buttonText: "Xem ưu đãi ngay",
   },
@@ -132,7 +132,9 @@ export function resolveStudentActionUrl(url?: string | null): string {
   if (trimmed.startsWith('/admin/content/listening')) return '/listening';
   if (trimmed.startsWith('/admin/content/grammar')) return '/grammar';
   if (trimmed.startsWith('/admin/content/vocabulary')) return '/vocabulary';
-  if (trimmed.startsWith('/admin/content/questions')) return '/questions';
+  if (trimmed.startsWith('/admin/content/questions')) return '/mock-tests';
+  if (trimmed.startsWith('/admin/billing')) return '/billing';
+  if (trimmed.startsWith('/billing/subscriptions')) return '/billing';
   if (trimmed.startsWith('/admin')) return '/dashboard';
   if (trimmed.startsWith('/practice/reading')) return '/reading';
   if (trimmed.startsWith('/practice/listening')) return '/listening';
@@ -178,6 +180,10 @@ export async function getMySupportReports(): Promise<SupportReport[]> {
 
 export async function deleteSupportReport(id: string): Promise<void> {
   await writeAuthRequest<void>("DELETE", `/api/admin/support/reports/${id}`);
+}
+
+export async function deleteMySupportReport(id: string): Promise<void> {
+  await writeAuthRequest<void>("DELETE", `/api/support-reports/${id}`);
 }
 
 export async function batchUpdateSupportReports(ids: string[], status: SupportReportStatus): Promise<void> {

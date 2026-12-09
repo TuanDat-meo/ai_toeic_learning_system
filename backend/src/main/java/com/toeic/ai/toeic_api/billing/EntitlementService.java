@@ -4,7 +4,7 @@ import java.sql.Timestamp;
 import java.time.Instant;
 import java.time.temporal.TemporalAdjusters;
 import java.time.DayOfWeek;
-import java.time.ZoneOffset;
+import java.time.ZoneId;
 import java.util.Map;
 import java.util.ArrayList;
 import java.util.HashSet;
@@ -25,11 +25,17 @@ import org.springframework.web.server.ResponseStatusException;
 public class EntitlementService {
     private static final TypeReference<Map<String, PlanEntitlement>> ENTITLEMENTS = new TypeReference<>() { };
     private static final Instant OPEN_ENDED_PERIOD = Instant.parse("9999-12-31T23:59:59Z");
+    private static final ZoneId QUOTA_ZONE = ZoneId.of("Asia/Ho_Chi_Minh");
     private final JdbcTemplate jdbc;
     private final ObjectMapper mapper = new ObjectMapper();
 
     public EntitlementService(JdbcTemplate jdbc) {
         this.jdbc = jdbc;
+    }
+
+    @Transactional(readOnly = true)
+    public void assertEntitled(UUID userId, String featureKey) {
+        resolve(userId, featureKey, false);
     }
 
     @Transactional(readOnly = true)
@@ -85,10 +91,17 @@ public class EntitlementService {
             if (entitlement.usageFeatureKey() == null
                     || !includedUsageKeys.add(entitlement.usageFeatureKey())) continue;
 
+            if (entitlement.featureLimit() == null && entitlement.period() == null) {
+                usage.add(new FeatureQuotaUsage(entitlement.usageFeatureKey(), feature.name(),
+                        0L, null, null, null));
+                continue;
+            }
             Period currentPeriod = period(entitlement);
             usage.add(new FeatureQuotaUsage(entitlement.usageFeatureKey(), feature.name(),
                     currentUsage(entitlement.subscriptionId(), entitlement.usageFeatureKey(), currentPeriod.start()),
-                    entitlement.featureLimit(), entitlement.period(), currentPeriod.end()));
+                    entitlement.featureLimit(),
+                    entitlement.period() == null ? "DAY" : entitlement.period(),
+                    currentPeriod.end()));
         }
         return List.copyOf(usage);
     }
@@ -105,7 +118,10 @@ public class EntitlementService {
     @Transactional
     public long consumeUse(UUID userId, String featureKey, UUID operationId) {
         ActiveEntitlement entitlement = resolve(userId, featureKey, true);
-        if (entitlement.usageFeatureKey() == null) return 0;
+        if (entitlement.usageFeatureKey() == null
+                || (entitlement.featureLimit() == null && entitlement.period() == null)) {
+            return 0;
+        }
         Period period = period(entitlement);
         int newOperation = jdbc.update("""
                 INSERT INTO feature_usage_operations(user_subscription_id,feature_key,operation_id,period_start)
@@ -182,7 +198,8 @@ public class EntitlementService {
             }
         }
 
-        if (usageFeature != null && (planEntitlement.period() == null || planEntitlement.unit() == null)) {
+        if (usageFeature != null && planEntitlement.limit() != null
+                && (planEntitlement.period() == null || planEntitlement.unit() == null)) {
             throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Hạn mức của tính năng chưa được cấu hình đầy đủ.");
         }
         return new ActiveEntitlement(subscription.subscriptionId(), subscription.entitlements(),
@@ -201,7 +218,10 @@ public class EntitlementService {
     private static PlanEntitlement requireEnabled(Map<String, PlanEntitlement> entitlements, String key) {
         PlanEntitlement entitlement = entitlements.get(key);
         if (entitlement == null || !entitlement.enabled()) {
-            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Gói học hiện tại chưa cấp quyền cho tính năng này.");
+            String message = "AI_ASSISTANT".equals(key)
+                    ? "Gói học hiện tại chưa mở khóa Trợ lý AI. Vui lòng nâng cấp lên Gói Pro hoặc Premium để sử dụng."
+                    : "Gói học hiện tại chưa cấp quyền cho tính năng này.";
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, message);
         }
         return entitlement;
     }
@@ -247,16 +267,18 @@ public class EntitlementService {
             Instant now = Instant.now();
             return switch (period) {
                 case "DAY" -> {
-                    var start = now.atZone(ZoneOffset.UTC).toLocalDate().atStartOfDay(ZoneOffset.UTC);
+                    var start = now.atZone(QUOTA_ZONE).toLocalDate().atStartOfDay(QUOTA_ZONE);
                     yield new Period(start.toInstant(), start.plusDays(1).toInstant());
                 }
                 case "WEEK" -> {
-                    var start = now.atZone(ZoneOffset.UTC).with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY))
-                            .toLocalDate().atStartOfDay(ZoneOffset.UTC);
+                    var start = now.atZone(QUOTA_ZONE)
+                            .with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY))
+                            .toLocalDate().atStartOfDay(QUOTA_ZONE);
                     yield new Period(start.toInstant(), start.plusWeeks(1).toInstant());
                 }
                 case "MONTH" -> {
-                    var start = now.atZone(ZoneOffset.UTC).withDayOfMonth(1).toLocalDate().atStartOfDay(ZoneOffset.UTC);
+                    var start = now.atZone(QUOTA_ZONE).withDayOfMonth(1)
+                            .toLocalDate().atStartOfDay(QUOTA_ZONE);
                     yield new Period(start.toInstant(), start.plusMonths(1).toInstant());
                 }
                 case "PLAN_TERM" -> new Period(startAt, endAt == null ? OPEN_ENDED_PERIOD : endAt);

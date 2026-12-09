@@ -657,6 +657,13 @@ export function ContentImportManagement() {
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
+          <Link
+            href="/admin/content/questions"
+            className="inline-flex h-11 items-center gap-2 rounded-xl border border-slate-200 bg-white px-4 text-sm font-semibold text-slate-700 shadow-xs transition hover:bg-slate-50"
+          >
+            <Database size={16} aria-hidden="true" />
+            Mở Ngân hàng câu hỏi
+          </Link>
           <div className="hidden items-center gap-2 rounded-xl border border-blue-100 bg-blue-50 px-3 py-2 text-xs font-medium text-blue-800 sm:flex">
             <ShieldCheck size={16} aria-hidden="true" />
             Admin và giáo viên tạo preview · admin publish
@@ -673,33 +680,39 @@ export function ContentImportManagement() {
         </div>
       </header>
 
-      {/* Banner thông báo điều hướng cho Listening & Đề thi thử */}
       <div className="flex flex-col gap-3 rounded-2xl border border-blue-100 bg-linear-to-r from-blue-50/70 via-indigo-50/40 to-slate-50 p-4 sm:flex-row sm:items-center sm:justify-between">
         <div className="flex items-start gap-3">
           <div className="rounded-xl bg-blue-600/10 p-2 text-blue-700">
             <Sparkles size={18} />
           </div>
           <div>
-            <h4 className="text-xs font-bold text-slate-900 sm:text-sm">Tạo trực tiếp Bài nghe và Đề thi thử</h4>
+            <h4 className="text-xs font-bold text-slate-900 sm:text-sm">Import Reading, Listening và Đề thi thử tại trang quản lý riêng</h4>
             <p className="mt-0.5 text-xs text-slate-600">
-              Các bài nghe TOEIC Listening (Part 1–4, Chép chính tả) và Đề thi thử ETS hiện được tạo trực tiếp tại trang quản lý riêng biệt với trình biên soạn âm thanh &amp; đề thi chuyên dụng.
+              Chọn trang tương ứng để nhập và quản lý nội dung bằng công cụ chuyên dụng.
             </p>
           </div>
         </div>
-        <div className="flex shrink-0 items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          <Link
+            href="/admin/content/reading"
+            className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 text-xs font-semibold text-slate-700 shadow-xs transition hover:border-emerald-300 hover:bg-emerald-50 hover:text-emerald-700"
+          >
+            <FileText size={14} className="text-emerald-600" />
+            Quản lý Reading
+          </Link>
           <Link
             href="/admin/content/listening"
             className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 text-xs font-semibold text-slate-700 shadow-xs transition hover:border-blue-300 hover:bg-blue-50 hover:text-blue-700"
           >
             <Headphones size={14} className="text-blue-600" />
-            Tạo bài nghe
+            Quản lý Listening
           </Link>
           <Link
             href="/admin/content/mock-tests"
             className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 text-xs font-semibold text-slate-700 shadow-xs transition hover:border-indigo-300 hover:bg-indigo-50 hover:text-indigo-700"
           >
-            <FileText size={14} className="text-indigo-600" />
-            Tạo đề thi thử
+            <FileJson2 size={14} className="text-indigo-600" />
+            Quản lý đề thi thử
           </Link>
         </div>
       </div>
@@ -794,22 +807,6 @@ export function ContentImportManagement() {
                 </div>
                 <p className="mt-2 text-xs leading-5 text-slate-500">
                   Tài liệu được nhận dạng theo nội dung thực kể cả khi tên đuôi sai; {formatGuidance(selectedType)}.
-                </p>
-              </div>
-
-              {/* Thông báo điều hướng cho Listening & Đề thi thử */}
-              <div className="mt-3.5 flex items-start gap-2.5 rounded-xl border border-amber-200 bg-amber-50/70 p-3 text-xs text-amber-900">
-                <Sparkles size={16} className="mt-0.5 shrink-0 text-amber-600" aria-hidden="true" />
-                <p className="leading-relaxed">
-                  <span className="font-semibold">Lưu ý:</span> Chức năng nhập cho <strong>Bài nghe (Listening)</strong> và <strong>Đề thi thử</strong> hiện được tạo trực tiếp tại module chính để kiểm duyệt âm thanh &amp; cấu trúc đề chuẩn.
-                  <span className="ml-1 inline-flex gap-2 font-medium">
-                    <Link href="/admin/content/listening" className="text-blue-700 underline hover:text-blue-800">
-                      Đến Quản lý Listening →
-                    </Link>
-                    <Link href="/admin/content/mock-tests" className="text-blue-700 underline hover:text-blue-800">
-                      Đến Quản lý Đề thi thử →
-                    </Link>
-                  </span>
                 </p>
               </div>
 

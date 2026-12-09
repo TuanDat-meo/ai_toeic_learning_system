@@ -13,6 +13,7 @@ import org.junit.jupiter.api.Test;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.security.core.Authentication;
 
+import com.toeic.ai.toeic_api.billing.EntitlementService;
 import com.toeic.ai.toeic_api.user.ManagedUser;
 import com.toeic.ai.toeic_api.user.UserAccountService;
 
@@ -101,5 +102,21 @@ class ChatControllerTest {
         controller.sendSupport(threadId, request, auth);
         verify(chat).supportMessages(threadId, userId, false);
         verify(chat).sendSupport(threadId, userId, false, "Need help", null);
+    }
+
+    @Test
+    void checksAndConsumesAiAssistantEntitlementForStudents() {
+        EntitlementService entitlements = mock(EntitlementService.class);
+        ChatController gated = new ChatController(chat, users, gemini, sessions, jdbc, "test-model", entitlements);
+        List<AiChatTurn> turns = List.of(new AiChatTurn("user", "Giải thích TOEIC Part 5"));
+        when(gemini.reply(turns, false)).thenReturn(new AiChatResponse("Explanation"));
+        when(sessions.recordExchange(userId, null, false, "Giải thích TOEIC Part 5", "Explanation"))
+                .thenReturn(new AiChatSessionService.SavedTurnResult(UUID.randomUUID(), "Giải thích TOEIC Part 5"));
+
+        AiChatResponse res = gated.askAi(new AiChatRequest(null, turns), auth);
+
+        assertThat(res.reply()).isEqualTo("Explanation");
+        verify(entitlements).assertCanUse(userId, "AI_ASSISTANT");
+        verify(entitlements).consumeUse(eq(userId), eq("AI_ASSISTANT"), any(UUID.class));
     }
 }

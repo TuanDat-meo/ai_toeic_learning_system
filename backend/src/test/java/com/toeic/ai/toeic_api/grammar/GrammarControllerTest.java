@@ -17,8 +17,10 @@ import org.springframework.http.HttpStatus;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.Authentication;
 import org.springframework.security.core.authority.SimpleGrantedAuthority;
+import org.springframework.test.util.ReflectionTestUtils;
 import org.springframework.web.server.ResponseStatusException;
 
+import com.toeic.ai.toeic_api.billing.ContentEntitlementGuard;
 import com.toeic.ai.toeic_api.user.ManagedUser;
 import com.toeic.ai.toeic_api.user.UserAccountService;
 
@@ -28,12 +30,14 @@ class GrammarControllerTest {
     private final UserAccountService users = mock(UserAccountService.class);
     private final GrammarOperationsService operations = mock(GrammarOperationsService.class);
     private final GrammarController controller = new GrammarController(grammar, suggestions, users, operations);
+    private final ContentEntitlementGuard guard = mock(ContentEntitlementGuard.class);
     private final UUID userId = UUID.randomUUID();
     private Authentication student;
     private Authentication reviewer;
 
     @BeforeEach
     void setUp() {
+        ReflectionTestUtils.setField(controller, "contentEntitlementGuard", guard);
         when(users.findManagedUser("student@example.test"))
                 .thenReturn(new ManagedUser(userId, "student@example.test", "Student", "STUDENT", "ACTIVE", Instant.now()));
         student = UsernamePasswordAuthenticationToken.authenticated("student@example.test", "",
@@ -125,7 +129,7 @@ class GrammarControllerTest {
         controller.adminCoverage();
         controller.trapAnalysis(null);
         controller.today(student);
-        controller.search("tense", null);
+        controller.search("tense", student);
         controller.pathSummary(student);
         controller.getGrammarSettings(student);
         controller.putGrammarSettings(null, student);
@@ -139,7 +143,7 @@ class GrammarControllerTest {
         assertThatThrownBy(() -> controller.linkRule("r1", Map.of())).isInstanceOf(ResponseStatusException.class);
         controller.linkRule("r1", Map.of("questionIds", List.of("q1")));
         controller.cacheAiExplanation(null, student);
-        controller.getAiExplanation("q1", "A");
+        controller.getAiExplanation("q1", "A", student);
         controller.feedbackAiExplanation(1L, null, student);
         controller.createRevision(null, student);
         controller.revisions("TOPIC", "topic-1");
@@ -152,6 +156,15 @@ class GrammarControllerTest {
         verify(operations).linkPassage("p1", List.of("1", "q2"));
         verify(operations).linkRule("r1", List.of("q1"));
         verify(operations).pagedAdminTopics(2, 10, "DRAFT", "verb", "title");
+    }
+
+    @Test
+    void guardsGrammarTopicSearchAndExplanationContent() {
+        controller.listTopics(student);
+        controller.search("tense", student);
+        controller.getAiExplanation("q1", "A", student);
+
+        verify(guard, org.mockito.Mockito.times(3)).check(student, "GRAMMAR");
     }
 
     private void assertUnauthorized(Runnable action) {

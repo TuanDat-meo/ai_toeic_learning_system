@@ -34,11 +34,8 @@ import {
   detectAudioSlicesInBrowser,
   buildTranscriptSegmentsFromText,
   uploadListeningPackageOrExcel,
-  requestAiListeningAssist,
   predictPart1AnswerFromImageInBrowser,
-  isPart1VisionModelReady,
   warmupWhisperModelInBrowser,
-  transcribeAudioWithWhisperInBrowser,
   parseQuickPastedListeningQuestions,
   mapStructuredRowsToQuestions,
   buildSampleExcelXlsxBlob,
@@ -47,6 +44,7 @@ import {
   isSyntacticallyValidMediaUrl,
   verifyListeningMediaUrls,
 } from "@/lib/api/listening";
+import { executeFullAiListeningPipeline } from "@/lib/listeningAiPipeline";
 
 function useQuestionsMediaVerification(
   isOpen: boolean,
@@ -125,197 +123,6 @@ function useQuestionsMediaVerification(
   );
 
   return { isMediaBroken, markUrlBroken, markUrlValid };
-}
-
-async function executeFullAiListeningPipeline(params: {
-  qIdx: number;
-  targetQ: DictationQuestion;
-  defaultPart: "ALL" | "Part 1" | "Part 2" | "Part 3" | "Part 4";
-  onProgress: (msg: string) => void;
-  onPartialTranscript?: (partialTranscript: string, segments: TranscriptSegment[]) => void;
-  prefixLabel?: string;
-  forceRetranscribeAudio?: boolean;
-  forceVisionMatching?: boolean;
-}): Promise<{ updated: DictationQuestion; source: string; segmentCount: number }> {
-  const {
-    qIdx,
-    targetQ,
-    defaultPart,
-    onProgress,
-    onPartialTranscript,
-    prefixLabel = "",
-    forceRetranscribeAudio = false,
-    forceVisionMatching = false,
-  } = params;
-
-  const effectiveQPart =
-    targetQ.part || (defaultPart === "ALL" ? inferToeicPartByQuestionNumber(qIdx + 1) : defaultPart);
-
-  let transcriptText = (targetQ.fullTranscript || "").trim();
-  let detectedSegments: TranscriptSegment[] | undefined = targetQ.segments;
-  let audioDuration: number | undefined;
-
-  const hasExistingOptions = Boolean(
-    targetQ.options?.A?.trim() && targetQ.options?.B?.trim() && targetQ.options?.C?.trim()
-  );
-  const transcriptAlreadyHasFullOptions =
-    /\(\s*A\s*\).*\(\s*B\s*\)/i.test(transcriptText) ||
-    transcriptText.split(/(?<=[.?!])\s+/).filter((s) => s.trim().length > 3).length >= 4;
-
-  // Nếu câu hỏi cũ trong DB mới chỉ lưu 1 câu đáp án lẻ mà chưa có đủ 4 phương án A,B,C,D:
-  // Lưu lại câu lẻ đó làm gợi ý đáp án đúng, rồi BẮT BUỘC cho AI Whisper nghe lại TRỌN VẸN cả file Audio!
-  const knownAnswerSentenceHint =
-    !hasExistingOptions && transcriptText && !transcriptAlreadyHasFullOptions
-      ? transcriptText
-      : undefined;
-
-  const shouldListenFullAudio =
-    Boolean(targetQ.audioUrl?.trim()) &&
-    (forceRetranscribeAudio ||
-      !transcriptText ||
-      (!hasExistingOptions && !transcriptAlreadyHasFullOptions));
-
-  let didTranscribeFreshFromAudio = false;
-  if (shouldListenFullAudio && targetQ.audioUrl?.trim()) {
-    const sttResult = await transcribeAudioWithWhisperInBrowser(targetQ.audioUrl, (msg) =>
-      onProgress(prefixLabel ? `${prefixLabel} ${msg}` : msg)
-    );
-    if (sttResult.fullTranscript.trim()) {
-      transcriptText = sttResult.fullTranscript.trim();
-      detectedSegments = sttResult.segments;
-      audioDuration = sttResult.durationSeconds;
-      didTranscribeFreshFromAudio = true;
-      // Điền ngay Transcript tiếng Anh lên giao diện trước khi đợi bước dịch thuật (~200ms)
-      onPartialTranscript?.(transcriptText, sttResult.segments);
-    }
-  }
-
-  if (!transcriptText) {
-    throw new Error(`Câu ${qIdx + 1}: AI không nhận diện được lời thoại từ tệp âm thanh.`);
-  }
-
-  onProgress(
-    `${prefixLabel}AI Biên tập sư đang dịch toàn bộ bài Audio, tách gán phương án A/B/C/D & chấm đáp án đúng cho Câu ${qIdx + 1}...`
-  );
-
-  const hasImageAttached = Boolean(targetQ.imageUrl?.trim());
-  const aiEdit = await requestAiListeningAssist({
-    part: effectiveQPart,
-    transcript: transcriptText,
-    segments: detectedSegments?.map((s) => s.text).filter(Boolean),
-    knownAnswerSentenceHint,
-    question: didTranscribeFreshFromAudio ? undefined : targetQ.question,
-    options: didTranscribeFreshFromAudio || !hasExistingOptions ? undefined : targetQ.options,
-    correctAnswer: targetQ.correctAnswer,
-    autoDetectAnswer: true,
-    hasImage: hasImageAttached,
-  });
-
-  const nextOpts = {
-    A:
-      (didTranscribeFreshFromAudio ? aiEdit.options?.A?.trim() : targetQ.options?.A?.trim()) ||
-      aiEdit.options?.A?.trim() ||
-      targetQ.options?.A?.trim() ||
-      "",
-    B:
-      (didTranscribeFreshFromAudio ? aiEdit.options?.B?.trim() : targetQ.options?.B?.trim()) ||
-      aiEdit.options?.B?.trim() ||
-      targetQ.options?.B?.trim() ||
-      "",
-    C:
-      (didTranscribeFreshFromAudio ? aiEdit.options?.C?.trim() : targetQ.options?.C?.trim()) ||
-      aiEdit.options?.C?.trim() ||
-      targetQ.options?.C?.trim() ||
-      "",
-    D:
-      effectiveQPart === "Part 2"
-        ? ""
-        : (didTranscribeFreshFromAudio ? aiEdit.options?.D?.trim() : targetQ.options?.D?.trim()) ||
-          aiEdit.options?.D?.trim() ||
-          targetQ.options?.D?.trim() ||
-          "",
-  };
-
-  const nextOptTrans = {
-    A: aiEdit.optionTranslations?.A || targetQ.optionTranslations?.A || "",
-    B: aiEdit.optionTranslations?.B || targetQ.optionTranslations?.B || "",
-    C: aiEdit.optionTranslations?.C || targetQ.optionTranslations?.C || "",
-    D:
-      effectiveQPart === "Part 2"
-        ? ""
-        : aiEdit.optionTranslations?.D || targetQ.optionTranslations?.D || "",
-  };
-
-  const rawCandidateKey = (aiEdit.correctAnswer || targetQ.correctAnswer || "A")
-    .trim()
-    .toUpperCase();
-  let finalCorrectAnswer: "A" | "B" | "C" | "D" =
-    rawCandidateKey === "B" || rawCandidateKey === "C" || rawCandidateKey === "D"
-      ? rawCandidateKey
-      : "A";
-  let finalExplanation = aiEdit.explanation || targetQ.explanation || "";
-  let finalSource = aiEdit.source;
-  let extraNote = aiEdit.answerConfidenceNote || "";
-
-  // TỐI ƯU TỐC ĐỘ: Mô hình CLIP Vision nặng ~150MB nên chỉ tự chạy nếu đã nạp sẵn trong RAM hoặc người dùng chủ động bấm "Chấm tranh AI"
-  if (
-    effectiveQPart === "Part 1" &&
-    targetQ.imageUrl?.trim() &&
-    nextOpts.A &&
-    nextOpts.B &&
-    nextOpts.C &&
-    !knownAnswerSentenceHint &&
-    (forceVisionMatching || isPart1VisionModelReady())
-  ) {
-    const visionMatch = await predictPart1AnswerFromImageInBrowser(
-      targetQ.imageUrl,
-      nextOpts,
-      (msg) => onProgress(prefixLabel ? `${prefixLabel} ${msg}` : msg)
-    );
-    if (visionMatch) {
-      finalCorrectAnswer = visionMatch.bestKey;
-      const chosenEn = nextOpts[visionMatch.bestKey];
-      const chosenVi = nextOptTrans[visionMatch.bestKey];
-      finalExplanation = `🖼️ AI Vision đối chiếu bức tranh chọn đáp án ${visionMatch.bestKey} (độ khớp ${visionMatch.confidencePercent}%): "${chosenEn}"${
-        chosenVi ? ` – ${chosenVi}` : ""
-      }.`;
-      finalSource = `${aiEdit.source} + CLIP Vision`;
-      extraNote = "";
-    }
-  }
-
-  if (extraNote && !finalExplanation.includes(extraNote)) {
-    finalExplanation = `${finalExplanation} (${extraNote})`.trim();
-  }
-
-  const finalFullTranscript = (aiEdit.transcript || transcriptText).trim();
-  const finalFullVi = (aiEdit.vietnameseTranslation || targetQ.vietnameseTranslation || "").trim();
-
-  const finalSegments =
-    detectedSegments && detectedSegments.length > 0
-      ? buildTranscriptSegmentsFromText(finalFullTranscript, finalFullVi, audioDuration).map(
-          (seg, sIdx) => ({
-            ...seg,
-            startTime: detectedSegments?.[sIdx]?.startTime ?? seg.startTime,
-            endTime: detectedSegments?.[sIdx]?.endTime ?? seg.endTime,
-          })
-        )
-      : buildTranscriptSegmentsFromText(finalFullTranscript, finalFullVi, audioDuration);
-
-  const updated: DictationQuestion = {
-    ...targetQ,
-    fullTranscript: finalFullTranscript,
-    vietnameseTranslation: finalFullVi,
-    question: aiEdit.question || targetQ.question?.trim() || "",
-    options: nextOpts,
-    optionTranslations: nextOptTrans,
-    correctAnswer: finalCorrectAnswer,
-    explanation: finalExplanation,
-    trapNote: aiEdit.trapNote || targetQ.trapNote || "",
-    segments: finalSegments,
-  };
-
-  return { updated, source: finalSource, segmentCount: finalSegments.length };
 }
 
 interface SmartMediaAssistantProps {
@@ -846,10 +653,12 @@ const SmartListeningMediaAssistant: React.FC<SmartMediaAssistantProps> = ({
         const qIdx = eligibleIndices[step];
         const snapQ = questionsList[qIdx];
         if (!snapQ) continue;
+        const resolvedQPart = snapQ.part || (part === "ALL" ? undefined : part);
         const { updated } = await executeFullAiListeningPipeline({
           qIdx,
           targetQ: snapQ,
           defaultPart: part,
+          forceVisionMatching: resolvedQPart === "Part 1" && Boolean(snapQ.imageUrl?.trim()),
           onProgress: setAiProgressText,
           prefixLabel: `[${step + 1}/${eligibleIndices.length} • Câu ${qIdx + 1}] `,
         });
@@ -1704,28 +1513,32 @@ export const DictationFormModal: React.FC<DictationFormModalProps> = ({
     : [];
 
   return (
-    <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4">
-      <div className="bg-white rounded-3xl max-w-2xl w-full p-6 sm:p-7 shadow-2xl border border-slate-200 space-y-4 animate-in zoom-in-95 duration-150 max-h-[92vh] overflow-y-auto custom-scrollbar">
-        <div className="flex items-center justify-between pb-3 border-b border-slate-100">
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 p-2 backdrop-blur-xs sm:p-4">
+      <div className="flex max-h-[95dvh] w-full max-w-6xl flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white p-5 shadow-2xl animate-in zoom-in-95 duration-150 sm:rounded-3xl sm:p-8">
+        <div className="flex shrink-0 items-center justify-between border-b border-slate-100 pb-4">
           <div>
-            <span className="text-xs font-bold text-blue-600 uppercase tracking-wider">
+            <span className="text-sm font-bold text-blue-600 uppercase tracking-wider">
               Listening Studio • Luyện nghe &amp; Chép chính tả
             </span>
-            <h3 className="text-lg font-bold text-slate-900 mt-0.5">
+            <h3 className="text-xl sm:text-2xl font-bold text-slate-900 mt-1">
               {editingDictationCard ? "Chỉnh sửa bài luyện nghe TOEIC" : "Tạo bài luyện nghe TOEIC mới"}
             </h3>
           </div>
           <button
             type="button"
             onClick={() => setShowDictationModal(false)}
-            className="w-8 h-8 rounded-full bg-slate-100 hover:bg-slate-200 text-slate-500 flex items-center justify-center transition cursor-pointer"
+            className="w-10 h-10 rounded-full bg-slate-100 hover:bg-slate-200 text-slate-500 flex items-center justify-center transition cursor-pointer"
           >
             <X className="w-4 h-4" />
           </button>
         </div>
 
-        <form onSubmit={(e) => triggerSubmitWithStatus(e, dictationFormContentStatus)} className="space-y-3.5 text-xs font-medium">
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+        <form
+          onSubmit={(e) => triggerSubmitWithStatus(e, dictationFormContentStatus)}
+          className="flex min-h-0 flex-1 flex-col text-sm font-medium"
+        >
+          <div className="min-h-0 flex-1 space-y-5 overflow-y-auto py-5 pr-1 custom-scrollbar sm:pr-2">
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
             <div className="sm:col-span-2">
               <label className="block text-slate-700 font-bold mb-1">
                 Tiêu đề bài nghe <span className="text-red-500">*</span>
@@ -1758,7 +1571,7 @@ export const DictationFormModal: React.FC<DictationFormModalProps> = ({
             </div>
           </div>
 
-          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
             <div>
               <label className="block text-slate-700 font-bold mb-1" title="Nhập 0 nếu là bài nghe bổ trợ theo chủ đề không gắn Test số">
                 Test số <span className="text-[10px] font-normal text-slate-400">(0 = chủ đề)</span>
@@ -2186,25 +1999,25 @@ export const DictationFormModal: React.FC<DictationFormModalProps> = ({
                 Đoạn Transcript Tiếng Anh (Câu {safeIdx + 1}) <span className="text-red-500">*</span>
               </label>
               <textarea
-                rows={3}
+                rows={5}
                 placeholder="Ví dụ: Some workers are setting up a conference room for the annual shareholders meeting."
                 value={currentQ.fullTranscript || ""}
                 onChange={(e) => {
                   updateCurrentQuestion({ fullTranscript: e.target.value });
                   if (errorMsg) setErrorMsg(null);
                 }}
-                className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 text-xs font-medium focus:outline-hidden focus:border-blue-500 bg-white resize-none"
+                className="w-full resize-y rounded-xl border border-slate-200 bg-white px-3.5 py-3 text-sm font-medium focus:outline-hidden focus:border-blue-500"
               />
             </div>
 
             <div>
               <label className="block text-slate-700 font-bold mb-1">Bản dịch nghĩa Tiếng Việt (Câu {safeIdx + 1})</label>
               <textarea
-                rows={2}
+                rows={3}
                 placeholder="Ví dụ: Một số công nhân đang sắp xếp phòng hội thảo cho cuộc họp cổ đông thường niên."
                 value={currentQ.vietnameseTranslation || ""}
                 onChange={(e) => updateCurrentQuestion({ vietnameseTranslation: e.target.value })}
-                className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 text-xs font-medium focus:outline-hidden focus:border-blue-500 bg-white resize-none"
+                className="w-full resize-y rounded-xl border border-slate-200 bg-white px-3.5 py-3 text-sm font-medium focus:outline-hidden focus:border-blue-500"
               />
             </div>
 
@@ -2521,30 +2334,31 @@ export const DictationFormModal: React.FC<DictationFormModalProps> = ({
               ⚠️ {errorMsg}
             </div>
           )}
+          </div>
 
-          <div className="flex flex-wrap items-center justify-between gap-2 pt-3 border-t border-slate-100">
-            <span className="text-[11px] text-slate-500">
+          <div className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-t border-slate-200 bg-white pt-4">
+            <span className="text-sm text-slate-600">
               Tổng cộng <strong>{dictationQuestionsList.length} câu</strong> trong bài luyện nghe này
             </span>
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
               <button
                 type="button"
                 onClick={() => setShowDictationModal(false)}
-                className="px-4 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-semibold cursor-pointer"
+                className="px-5 py-3 rounded-xl bg-slate-100 text-slate-800 hover:bg-slate-200 text-sm font-semibold cursor-pointer focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-slate-500"
               >
                 Hủy
               </button>
               <button
                 type="button"
                 onClick={(e) => triggerSubmitWithStatus(e, "DRAFT")}
-                className="px-4 py-2 rounded-xl bg-amber-100 hover:bg-amber-200 text-amber-900 border border-amber-300 text-xs font-bold cursor-pointer"
+                className="px-5 py-3 rounded-xl bg-amber-100 text-amber-950 hover:bg-amber-200 text-sm font-bold cursor-pointer focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-amber-700"
               >
                 📝 Lưu bản nháp
               </button>
               <button
                 type="button"
                 onClick={(e) => triggerSubmitWithStatus(e, "PUBLISHED")}
-                className="px-5 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold shadow-xs cursor-pointer"
+                className="px-6 py-3 rounded-xl bg-blue-700 text-white hover:bg-blue-800 text-sm font-bold shadow-xs cursor-pointer focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-700"
               >
                 🚀 {editingDictationCard ? "Lưu & Xuất bản" : "Tạo & Xuất bản"}
               </button>
@@ -2869,26 +2683,30 @@ export const LevelFormModal: React.FC<LevelFormModalProps> = ({
   };
 
   return (
-    <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4">
-      <div className="bg-white rounded-3xl max-w-2xl w-full p-6 shadow-2xl border border-slate-200 space-y-4 animate-in zoom-in-95 duration-150 max-h-[90vh] overflow-y-auto custom-scrollbar">
-        <div className="flex items-center justify-between">
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 p-2 backdrop-blur-xs sm:p-4">
+      <div className="flex max-h-[95dvh] w-full max-w-6xl flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white p-5 shadow-2xl animate-in zoom-in-95 duration-150 sm:rounded-3xl sm:p-8">
+        <div className="flex shrink-0 items-center justify-between border-b border-slate-100 pb-4">
           <div>
-            <span className="text-xs font-bold text-blue-600 uppercase tracking-wider">{levelFormPart}</span>
-            <h3 className="text-lg font-bold text-slate-900">
+            <span className="text-sm font-bold text-blue-600 uppercase tracking-wider">{levelFormPart}</span>
+            <h3 className="text-xl sm:text-2xl font-bold text-slate-900 mt-1">
               {editingLevelCard ? "Chỉnh sửa chủ điểm" : "Thêm chủ điểm luyện nghe mới"}
             </h3>
           </div>
           <button
             type="button"
             onClick={() => setShowLevelModal(false)}
-            className="w-8 h-8 rounded-full bg-slate-100 hover:bg-slate-200 text-slate-500 flex items-center justify-center transition cursor-pointer"
+            className="w-10 h-10 rounded-full bg-slate-100 hover:bg-slate-200 text-slate-500 flex items-center justify-center transition cursor-pointer"
           >
             <X className="w-4 h-4" />
           </button>
         </div>
 
-        <form onSubmit={(e) => triggerSubmitWithStatus(e, levelFormContentStatus)} className="space-y-3.5">
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+        <form
+          onSubmit={(e) => triggerSubmitWithStatus(e, levelFormContentStatus)}
+          className="flex min-h-0 flex-1 flex-col"
+        >
+          <div className="min-h-0 flex-1 space-y-5 overflow-y-auto py-5 pr-1 custom-scrollbar sm:pr-2">
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
             <div className="sm:col-span-2">
               <label className="block text-xs font-bold text-slate-700 mb-1">Tiêu đề chủ điểm *</label>
               <input
@@ -2921,7 +2739,7 @@ export const LevelFormModal: React.FC<LevelFormModalProps> = ({
             </div>
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
             <div>
               <label className="block text-xs font-bold text-slate-700 mb-1">Phần thi</label>
               <select
@@ -3479,29 +3297,31 @@ export const LevelFormModal: React.FC<LevelFormModalProps> = ({
             </div>
           )}
 
-          <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-100">
-            <span className="text-[11px] text-slate-500">
+          </div>
+
+          <div className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-t border-slate-200 bg-white pt-4">
+            <span className="text-sm text-slate-600">
               Tổng cộng <strong>{levelFormQuestionsList.length} câu hỏi</strong> trong chủ điểm này
             </span>
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
               <button
                 type="button"
                 onClick={() => setShowLevelModal(false)}
-                className="px-4 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-semibold cursor-pointer"
+                className="px-5 py-3 rounded-xl bg-slate-100 text-slate-800 hover:bg-slate-200 text-sm font-semibold cursor-pointer focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-slate-500"
               >
                 Hủy
               </button>
               <button
                 type="button"
                 onClick={(e) => triggerSubmitWithStatus(e, "DRAFT")}
-                className="px-4 py-2 rounded-xl bg-amber-100 hover:bg-amber-200 text-amber-900 border border-amber-300 text-xs font-bold cursor-pointer"
+                className="px-5 py-3 rounded-xl bg-amber-100 text-amber-950 hover:bg-amber-200 text-sm font-bold cursor-pointer focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-amber-700"
               >
                 📝 Lưu bản nháp
               </button>
               <button
                 type="button"
                 onClick={(e) => triggerSubmitWithStatus(e, "PUBLISHED")}
-                className="px-5 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold shadow-xs cursor-pointer"
+                className="px-6 py-3 rounded-xl bg-blue-700 text-white hover:bg-blue-800 text-sm font-bold shadow-xs cursor-pointer focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-700"
               >
                 🚀 {editingLevelCard ? "Lưu & Xuất bản" : "Tạo & Xuất bản"}
               </button>

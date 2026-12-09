@@ -26,6 +26,8 @@ import {
   type LucideIcon,
 } from 'lucide-react';
 import { getCurrentUser, logout, type AuthUser } from '@/lib/api/auth';
+import { getStudentBillingOverview, type StudentSubscription } from '@/lib/api/billing';
+import { getPublicSystemSettings } from '@/lib/api/system-settings';
 import { setPracticeProgressUser } from '@/lib/practiceProgress';
 import {
   getStudentAnnouncements,
@@ -93,6 +95,7 @@ export function Header() {
   const router = useRouter();
   const pathname = usePathname();
   const [user, setUser] = useState<AuthUser | null>(null);
+  const [activeSubscription, setActiveSubscription] = useState<StudentSubscription | null>(null);
   const [systemName, setSystemName] = useState('TOEIC AI');
   const [unreadAnnouncementCount, setUnreadAnnouncementCount] = useState(0);
   const [logoutError, setLogoutError] = useState('');
@@ -144,6 +147,15 @@ export function Header() {
       // Ignore storage access errors
     }
 
+    let active = true;
+    getPublicSystemSettings()
+      .then((pub) => {
+        if (active && pub?.systemName) {
+          setSystemName(pub.systemName);
+        }
+      })
+      .catch(() => undefined);
+
     const handleBrandingChange = (event: Event) => {
       const custom = event as CustomEvent<{ systemName?: string }>;
       if (custom.detail?.systemName) {
@@ -151,7 +163,10 @@ export function Header() {
       }
     };
     window.addEventListener('toeic:system-settings-changed', handleBrandingChange);
-    return () => window.removeEventListener('toeic:system-settings-changed', handleBrandingChange);
+    return () => {
+      active = false;
+      window.removeEventListener('toeic:system-settings-changed', handleBrandingChange);
+    };
   }, []);
 
   const closeMenu = () => {
@@ -221,6 +236,30 @@ export function Header() {
       window.removeEventListener('toeic:user-profile-updated', handleProfileUpdate);
     };
   }, [router]);
+
+  useEffect(() => {
+    if (!user || user.role !== 'STUDENT') {
+      setActiveSubscription(null);
+      return;
+    }
+    let active = true;
+    const refreshSubscription = async () => {
+      try {
+        const overview = await getStudentBillingOverview();
+        if (active) setActiveSubscription(overview.currentSubscription);
+      } catch {
+        // Ignore transient billing lookup failures in header
+      }
+    };
+    void refreshSubscription();
+    window.addEventListener('toeic:subscription-updated', refreshSubscription);
+    window.addEventListener('learning-quota-updated', refreshSubscription);
+    return () => {
+      active = false;
+      window.removeEventListener('toeic:subscription-updated', refreshSubscription);
+      window.removeEventListener('learning-quota-updated', refreshSubscription);
+    };
+  }, [user]);
 
   useEffect(() => {
     let active = true;
@@ -333,13 +372,34 @@ export function Header() {
           })}
         </nav>
 
-        <Link
-          href="/billing"
-          className="inline-flex h-9 shrink-0 items-center gap-1.5 rounded-xl bg-amber-500 px-2.5 text-xs font-bold text-white shadow-sm transition hover:bg-amber-600 sm:h-10 sm:gap-2 sm:px-4 sm:text-sm"
-        >
-          <Target className="size-4" aria-hidden="true" />
-          <span className="hidden sm:inline">Nâng cấp</span>
-        </Link>
+        {activeSubscription && activeSubscription.planCategory && activeSubscription.planCategory !== 'FREE' ? (
+          <Link
+            href="/billing"
+            title={`Đang sử dụng: ${activeSubscription.planName}`}
+            className={`inline-flex h-9 shrink-0 items-center gap-1.5 rounded-xl px-2.5 text-xs font-bold text-white shadow-sm transition sm:h-10 sm:gap-2 sm:px-3.5 sm:text-sm ${
+              activeSubscription.planCategory === 'PREMIUM'
+                ? 'bg-violet-600 hover:bg-violet-700'
+                : 'bg-emerald-600 hover:bg-emerald-700'
+            }`}
+          >
+            <Target className="size-4" aria-hidden="true" />
+            <span className="hidden sm:inline">
+              {activeSubscription.planCategory === 'PREMIUM'
+                ? 'Gói Premium'
+                : activeSubscription.planCategory === 'PRO'
+                  ? 'Gói Pro'
+                  : activeSubscription.planName}
+            </span>
+          </Link>
+        ) : (
+          <Link
+            href="/billing"
+            className="inline-flex h-9 shrink-0 items-center gap-1.5 rounded-xl bg-amber-500 px-2.5 text-xs font-bold text-white shadow-sm transition hover:bg-amber-600 sm:h-10 sm:gap-2 sm:px-4 sm:text-sm"
+          >
+            <Target className="size-4" aria-hidden="true" />
+            <span className="hidden sm:inline">Nâng cấp</span>
+          </Link>
+        )}
 
         <details ref={profileMenuRef} className="group relative shrink-0">
           <summary
@@ -348,7 +408,7 @@ export function Header() {
             className="relative flex size-10 cursor-pointer list-none items-center justify-center rounded-full border border-primary/20 bg-primary/10 text-sm font-bold text-primary transition hover:border-primary/40 hover:bg-primary/15 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary [&::-webkit-details-marker]:hidden"
           >
             {user?.fullName.split(/\s+/).slice(-1)[0]?.slice(0, 1).toUpperCase() ?? <UserRound className="size-5" aria-hidden="true" />}
-            {unreadAnnouncementCount > 0 && <span aria-label={`${unreadAnnouncementCount} thông báo chưa đọc`} className="absolute -right-1 -top-1 flex min-h-4 min-w-4 items-center justify-center rounded-full border-2 border-white bg-red-600 px-1 text-[9px] font-extrabold leading-none text-white shadow-sm">{unreadAnnouncementCount > 9 ? '9+' : unreadAnnouncementCount}</span>}
+            {unreadAnnouncementCount > 0 && <span aria-label={`${unreadAnnouncementCount} thông báo chưa đọc`} className="absolute -right-1.5 -top-1.5 flex min-h-4 min-w-4 items-center justify-center rounded-full border-2 border-white bg-red-600 px-1 text-[9px] font-extrabold leading-none text-white tabular-nums shadow-sm">{unreadAnnouncementCount > 99 ? '99+' : unreadAnnouncementCount}</span>}
           </summary>
           <div className="absolute right-0 top-[calc(100%+10px)] z-50 max-h-[min(78vh,42rem)] w-[min(21rem,calc(100vw-1.5rem))] overflow-y-auto rounded-2xl border border-outline-variant/50 bg-surface-container-lowest p-1.5 text-on-surface shadow-xl shadow-slate-900/10">
             <div className="border-b border-outline-variant/40 px-3 py-3.5">
