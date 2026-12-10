@@ -384,38 +384,54 @@ class MockTestComposeIntegrationTest {
 
     @Test
     void autoSuggestUsesStimulusGroupsExclusionsAndBestPartialSubsetThenAllowsUnpublish() throws Exception {
-        List<Long> questionIds = seed200ApprovedQuestions("suggest-word-" + UUID.randomUUID());
-        var exact = composeService.autoSuggest(new MockTestComposeService.AutoSuggestRequest(
-                Map.of("PART_3", 6, "PART_5", 2), List.of(), "MEDIUM", true, 123L));
-        assertThat(exact.suggestedQuestions()).hasSize(8);
-        assertThat(exact.partSummaries()).filteredOn(summary -> summary.part().equals("PART_3"))
-                .singleElement().satisfies(summary -> {
-                    assertThat(summary.suggested()).isEqualTo(6);
-                    assertThat(summary.exactMatch()).isTrue();
-                });
+        List<Long> preExistingPart3 = jdbc.queryForList(
+                "SELECT id FROM toeic_question_bank WHERE part = 'PART_3' AND approval_status = 'APPROVED' AND deleted_at IS NULL",
+                Long.class);
+        if (!preExistingPart3.isEmpty()) {
+            String marks = String.join(",", Collections.nCopies(preExistingPart3.size(), "?"));
+            jdbc.update("UPDATE toeic_question_bank SET approval_status = 'DRAFT' WHERE id IN (" + marks + ")",
+                    preExistingPart3.toArray());
+        }
+        try {
+            List<Long> questionIds = seed200ApprovedQuestions("suggest-word-" + UUID.randomUUID());
+            var exact = composeService.autoSuggest(new MockTestComposeService.AutoSuggestRequest(
+                    Map.of("PART_3", 6, "PART_5", 2), List.of(), "MEDIUM", true, 123L));
+            assertThat(exact.suggestedQuestions()).hasSize(8);
+            assertThat(exact.partSummaries()).filteredOn(summary -> summary.part().equals("PART_3"))
+                    .singleElement().satisfies(summary -> {
+                        assertThat(summary.suggested()).isEqualTo(6);
+                        assertThat(summary.exactMatch()).isTrue();
+                    });
 
-        Long excludedGroupMember = questionIds.stream().filter(id -> jdbc.queryForObject(
-                "SELECT part = 'PART_3' FROM toeic_question_bank WHERE id = ?", Boolean.class, id)).findFirst().orElseThrow();
-        var partial = composeService.autoSuggest(new MockTestComposeService.AutoSuggestRequest(
-                Map.of("PART_3", 2), List.of(excludedGroupMember), null, false, 7L));
-        assertThat(partial.suggestedQuestions()).isEmpty();
-        assertThat(partial.partSummaries()).filteredOn(summary -> summary.part().equals("PART_3"))
-                .singleElement().satisfies(summary -> assertThat(summary.exactMatch()).isFalse());
+            Long excludedGroupMember = questionIds.stream().filter(id -> jdbc.queryForObject(
+                    "SELECT part = 'PART_3' FROM toeic_question_bank WHERE id = ?", Boolean.class, id)).findFirst().orElseThrow();
+            var partial = composeService.autoSuggest(new MockTestComposeService.AutoSuggestRequest(
+                    Map.of("PART_3", 2), List.of(excludedGroupMember), null, false, 7L));
+            assertThat(partial.suggestedQuestions()).isEmpty();
+            assertThat(partial.partSummaries()).filteredOn(summary -> summary.part().equals("PART_3"))
+                    .singleElement().satisfies(summary -> assertThat(summary.exactMatch()).isFalse());
 
-        MvcResult draft = mockMvc.perform(post("/api/admin/mock-tests/compose/draft").with(csrf())
-                        .with(user(adminEmail).roles("ADMIN"))
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content("""
-                                {"title":"Unpublish test %s","volId":"vol1","durationMinutes":15,
-                                 "targetStructure":{"PART_1":0,"PART_2":0,"PART_3":0,"PART_4":0,"PART_5":1,"PART_6":0,"PART_7":0},
-                                 "items":[{"questionId":%d}]}
-                                """.formatted(UUID.randomUUID(), questionIds.get(100))))
-                .andExpect(status().isCreated()).andReturn();
-        int testId = objectMapper.readTree(draft.getResponse().getContentAsString()).path("test").path("id").asInt();
-        mockMvc.perform(post("/api/admin/mock-tests/compose/" + testId + "/unpublish?expectedVersion=1")
-                        .with(csrf()).with(user(adminEmail).roles("ADMIN")))
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$.test.status").value("DRAFT"));
+            MvcResult draft = mockMvc.perform(post("/api/admin/mock-tests/compose/draft").with(csrf())
+                            .with(user(adminEmail).roles("ADMIN"))
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content("""
+                                    {"title":"Unpublish test %s","volId":"vol1","durationMinutes":15,
+                                     "targetStructure":{"PART_1":0,"PART_2":0,"PART_3":0,"PART_4":0,"PART_5":1,"PART_6":0,"PART_7":0},
+                                     "items":[{"questionId":%d}]}
+                                    """.formatted(UUID.randomUUID(), questionIds.get(100))))
+                    .andExpect(status().isCreated()).andReturn();
+            int testId = objectMapper.readTree(draft.getResponse().getContentAsString()).path("test").path("id").asInt();
+            mockMvc.perform(post("/api/admin/mock-tests/compose/" + testId + "/unpublish?expectedVersion=1")
+                            .with(csrf()).with(user(adminEmail).roles("ADMIN")))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.test.status").value("DRAFT"));
+        } finally {
+            if (!preExistingPart3.isEmpty()) {
+                String marks = String.join(",", Collections.nCopies(preExistingPart3.size(), "?"));
+                jdbc.update("UPDATE toeic_question_bank SET approval_status = 'APPROVED' WHERE id IN (" + marks + ")",
+                        preExistingPart3.toArray());
+            }
+        }
     }
 
     private List<Long> seed200ApprovedQuestions(String vocabWord) {
