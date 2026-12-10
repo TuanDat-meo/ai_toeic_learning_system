@@ -52,4 +52,39 @@ class StudentCheckoutControllerTest {
         assertThat(response.transaction().status()).isEqualTo("REVIEW_REQUIRED");
         verify(transactions).requestManualReview(orderId, userId);
     }
+
+    @Test
+    void createsOrdersRefreshesQrAndHandlesPayOsOrConfirmedStatus() {
+        PaymentTransactionService transactions = mock(PaymentTransactionService.class);
+        UserAccountService users = mock(UserAccountService.class);
+        UUID userId = UUID.randomUUID();
+        UUID planId = UUID.randomUUID();
+        UUID orderId = UUID.randomUUID();
+        when(users.findManagedUser("student@example.com")).thenReturn(
+                new ManagedUser(userId, "Student", "student@example.com", "STUDENT", "ACTIVE", Instant.now()));
+
+        Authentication auth = mock(Authentication.class);
+        when(auth.getName()).thenReturn("student@example.com");
+
+        StudentCheckoutController twoArg = new StudentCheckoutController(transactions, users);
+        StudentCheckoutResponse checkoutResp = mock(StudentCheckoutResponse.class);
+        when(transactions.createStudentCheckoutOrder(userId, planId, null)).thenReturn(checkoutResp);
+        when(transactions.refreshStudentCheckoutQr(orderId, userId)).thenReturn(checkoutResp);
+        assertThat(twoArg.create(new StudentCheckoutController.CreateStudentOrderRequest(planId), auth)).isSameAs(checkoutResp);
+        assertThat(twoArg.refreshQr(orderId, auth)).isSameAs(checkoutResp);
+
+        StudentPaymentTransaction successTx = new StudentPaymentTransaction(
+                orderId, planId, "PAYOS-1", "TOEIC-1", "Premium", 4990,
+                "PAYOS", "SUCCESS", Instant.now(), Instant.now(), "ref");
+        when(transactions.isPayOsEnabled()).thenReturn(true, false);
+        when(transactions.findStudentTransaction(orderId, userId)).thenReturn(successTx);
+
+        var payOsRes = twoArg.checkStatus(orderId, auth);
+        assertThat(payOsRes.paymentConfirmed()).isTrue();
+        assertThat(payOsRes.message()).contains("thành công");
+
+        var noSyncRes = twoArg.checkStatus(orderId, auth);
+        assertThat(noSyncRes.paymentConfirmed()).isTrue();
+        assertThat(noSyncRes.apiSyncConfigured()).isFalse();
+    }
 }

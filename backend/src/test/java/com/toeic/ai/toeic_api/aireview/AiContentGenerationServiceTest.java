@@ -156,6 +156,32 @@ class AiContentGenerationServiceTest {
                 .satisfies(e -> assertThat(((ResponseStatusException) e).getStatusCode()).isEqualTo(expectedStatus));
     }
 
+    @Test
+    void generatesRawVocabularyQuestionAndValidatesKeyAndJsonPayload() {
+        var unconfigured = service("");
+        assertThatThrownBy(() -> unconfigured.generateRawVocabularyQuestion("invoice", "hoa don", null, null))
+                .isInstanceOf(ResponseStatusException.class)
+                .satisfies(e -> assertThat(((ResponseStatusException) e).getStatusCode()).isEqualTo(HttpStatus.SERVICE_UNAVAILABLE));
+
+        var badJson = service("test-key");
+        stubGemini(badJson, geminiResponse("not-json"));
+        assertThatThrownBy(() -> badJson.generateRawVocabularyQuestion("invoice", "hoa don", "ex\n1", List.of("a", "b")))
+                .isInstanceOf(ResponseStatusException.class)
+                .satisfies(e -> assertThat(((ResponseStatusException) e).getStatusCode()).isEqualTo(HttpStatus.BAD_GATEWAY));
+
+        var nonObject = service("test-key");
+        stubGemini(nonObject, geminiResponse("[]"));
+        assertThatThrownBy(() -> nonObject.generateRawVocabularyQuestion("invoice", "hoa don", null, List.of()))
+                .isInstanceOf(ResponseStatusException.class)
+                .satisfies(e -> assertThat(((ResponseStatusException) e).getStatusCode()).isEqualTo(HttpStatus.BAD_GATEWAY));
+
+        var valid = service("test-key");
+        stubGemini(valid, geminiResponse("{\"question\":\"Pay the ___.\",\"options\":{\"A\":\"invoice\",\"B\":\"b\",\"C\":\"c\",\"D\":\"d\"},\"correctAnswer\":\"A\",\"explanation\":\"Ok\"}"));
+        var raw = valid.generateRawVocabularyQuestion("invoice", "hoa don", "Send invoice", List.of("b", "c", "d"));
+        assertThat(raw.payload().path("correctAnswer").asText()).isEqualTo("A");
+        assertThat(raw.model()).isEqualTo("test-model");
+    }
+
     private void assertBadGateway(String modelText, String type) {
         var service = service("test-key");
         stubGemini(service, geminiResponse(modelText));

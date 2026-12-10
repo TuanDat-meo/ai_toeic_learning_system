@@ -3,6 +3,7 @@ package com.toeic.ai.toeic_api.chat;
 import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.Mockito.*;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import java.time.Instant;
 import java.util.List;
@@ -118,5 +119,26 @@ class ChatControllerTest {
         assertThat(res.reply()).isEqualTo("Explanation");
         verify(entitlements).assertCanUse(userId, "AI_ASSISTANT");
         verify(entitlements).consumeUse(eq(userId), eq("AI_ASSISTANT"), any(UUID.class));
+    }
+
+    @Test
+    void aiSessionEndpointsRequireAuthenticatedUserAndDelegate() {
+        UUID sid = UUID.randomUUID();
+        assertThatThrownBy(() -> controller.listAiSessions(null))
+                .isInstanceOf(org.springframework.web.server.ResponseStatusException.class);
+
+        when(sessions.listUserSessions(userId, false)).thenReturn(List.of());
+        when(sessions.getSessionMessages(sid, userId, false)).thenReturn(List.of());
+        assertThat(controller.listAiSessions(auth)).isEmpty();
+        assertThat(controller.getAiSessionMessages(sid, auth)).isEmpty();
+        controller.deleteAiSession(sid, auth);
+        verify(sessions).deleteSession(sid, userId);
+
+        Authentication missingAuth = mock(Authentication.class);
+        when(missingAuth.isAuthenticated()).thenReturn(true);
+        when(missingAuth.getName()).thenReturn("ghost@test.local");
+        when(users.findManagedUser("ghost@test.local")).thenReturn(null);
+        assertThatThrownBy(() -> controller.listAiSessions(missingAuth))
+                .isInstanceOf(org.springframework.web.server.ResponseStatusException.class);
     }
 }

@@ -62,6 +62,35 @@ class VietQrPaymentServiceTest {
                 .hasMessageContaining("chưa được cấu hình webhook SePay");
     }
 
+    @Test
+    void expiresMissingActiveOrdersInsertsNewQrReferenceAndHandlesInsertConflict() {
+        JdbcTemplate jdbc = mock(JdbcTemplate.class);
+        PaymentTransaction transaction = pendingTransaction(75_000);
+        VietQrPaymentService service = new VietQrPaymentService(
+                jdbc, "970415", "123456789", "NGUYEN VAN A", "test-sepay-token");
+
+        when(jdbc.query(anyString(), ArgumentMatchers.<RowMapper<Object>>any(), any(Object[].class)))
+                .thenReturn(List.of());
+        assertThatThrownBy(() -> service.createQr(transaction))
+                .isInstanceOf(ResponseStatusException.class)
+                .hasMessageContaining("hết hạn");
+
+        when(jdbc.query(anyString(), ArgumentMatchers.<RowMapper<Object>>any(), any(Object[].class)))
+                .thenReturn(List.of(transaction.createdAt()), List.of());
+        when(jdbc.update(ArgumentMatchers.contains("INSERT INTO payment_qr_sessions"), any(Object[].class)))
+                .thenReturn(1);
+        StudentCheckoutResponse created = service.createQr(transaction);
+        assertThat(created.paymentContent()).startsWith("TOEIC");
+
+        when(jdbc.query(anyString(), ArgumentMatchers.<RowMapper<Object>>any(), any(Object[].class)))
+                .thenReturn(List.of(transaction.createdAt()), List.of());
+        when(jdbc.update(ArgumentMatchers.contains("INSERT INTO payment_qr_sessions"), any(Object[].class)))
+                .thenReturn(0);
+        assertThatThrownBy(() -> service.createQr(transaction))
+                .isInstanceOf(ResponseStatusException.class)
+                .hasMessageContaining("Không thể tạo mã thanh toán");
+    }
+
     private static PaymentTransaction pendingTransaction(long amount) {
         return new PaymentTransaction(
                 UUID.randomUUID(), "VQR-ORDER", "TOEIC-ORDER", UUID.randomUUID().toString(),
