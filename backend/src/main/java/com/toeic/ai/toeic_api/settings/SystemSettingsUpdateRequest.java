@@ -22,6 +22,7 @@ public record SystemSettingsUpdateRequest(
         Boolean showExplanationImmediately,
         Boolean preventCopyingExam,
         Boolean maintenanceMode,
+        Boolean cashPaymentEnabled,
         @NotNull @Min(0) Long expectedVersion) {
 
     public SystemSettingsUpdateRequest(
@@ -33,7 +34,7 @@ public record SystemSettingsUpdateRequest(
             Boolean aiModerationEnabled,
             Long expectedVersion) {
         this(systemName, supportEmail, dailyStudyMinutes, reminderTime, notifications,
-                aiModerationEnabled, null, null, null, null, null, expectedVersion);
+            aiModerationEnabled, null, null, null, null, null, null, expectedVersion);
     }
 
     @AssertTrue(message = "Thời lượng học phải là một trong các mức 15, 30, 45, 60 hoặc 90 phút.")

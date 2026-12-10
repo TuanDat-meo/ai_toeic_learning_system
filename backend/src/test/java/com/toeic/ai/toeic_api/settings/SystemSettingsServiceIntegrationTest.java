@@ -147,6 +147,7 @@ class SystemSettingsServiceIntegrationTest {
                     "contentReports": false
                   },
                   "aiModerationEnabled": false,
+                  "cashPaymentEnabled": true,
                   "expectedVersion": %d
                 }
                 """.formatted(current.version());
@@ -164,6 +165,7 @@ class SystemSettingsServiceIntegrationTest {
                 .andExpect(jsonPath("$.systemName").value("Admin configured system"))
                 .andExpect(jsonPath("$.dailyStudyMinutes").value(60))
                 .andExpect(jsonPath("$.aiModerationEnabled").value(false))
+                .andExpect(jsonPath("$.cashPaymentEnabled").value(true))
                 .andExpect(jsonPath("$.version").value(current.version() + 1));
         assertThat(jdbc.queryForObject(
                 "SELECT count(*) FROM audit_logs WHERE user_id = ? AND entity_type = 'SYSTEM_SETTINGS'",
@@ -178,6 +180,7 @@ class SystemSettingsServiceIntegrationTest {
                 .andExpect(jsonPath("$.aiDailyChatLimitFree").isNumber())
                 .andExpect(jsonPath("$.showExplanationImmediately").isBoolean())
                 .andExpect(jsonPath("$.preventCopyingExam").isBoolean())
-                .andExpect(jsonPath("$.maintenanceMode").isBoolean());
+                .andExpect(jsonPath("$.maintenanceMode").isBoolean())
+                .andExpect(jsonPath("$.cashPaymentEnabled").value(settingsService.getSettings().cashPaymentEnabled()));
     }
 }
