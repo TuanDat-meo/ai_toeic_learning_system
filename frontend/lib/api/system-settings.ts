@@ -16,6 +16,7 @@ export type SystemSettings = {
   showExplanationImmediately?: boolean;
   preventCopyingExam?: boolean;
   maintenanceMode?: boolean;
+  cashPaymentEnabled: boolean;
   version: number;
   updatedAt: string;
 };
@@ -30,6 +31,7 @@ export type PublicSystemSettings = {
   showExplanationImmediately: boolean;
   preventCopyingExam: boolean;
   maintenanceMode: boolean;
+  cashPaymentEnabled: boolean;
 };
 
 export type SystemSettingsUpdate = Omit<SystemSettings, 'version' | 'updatedAt'> & {

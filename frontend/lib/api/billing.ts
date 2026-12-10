@@ -81,7 +81,7 @@ export type UserSubscription = {
   paymentMethod: string | null;
 };
 
-export type PaymentMethod = "MOMO" | "VNPAY" | "BANK_TRANSFER" | "CREDIT_CARD";
+export type PaymentMethod = "MOMO" | "VNPAY" | "BANK_TRANSFER" | "CREDIT_CARD" | "CASH";
 export type TransactionStatus = "SUCCESS" | "PENDING" | "FAILED" | "REFUNDED" | "EXPIRED" | "REVIEW_REQUIRED";
 
 export type Transaction = {
@@ -187,9 +187,9 @@ export type StudentCheckoutResponse = {
   accountName: string;
   paymentContent: string;
   qrImageUrl: string;
-  expiresAt: string;
+  expiresAt: string | null;
   checkoutUrl: string | null;
-  provider: "SEPAY" | "PAYOS";
+  provider: "SEPAY" | "PAYOS" | "CASH";
 };
 
 export type PlanInput = Omit<SubscriptionPlan, "id" | "purchaseCount" | "createdAt" | "updatedAt">;
@@ -249,8 +249,8 @@ export function getStudentBillingOverview() {
   return apiRequest<StudentBillingOverview>("/api/billing/me");
 }
 
-export function createStudentPaymentOrder(planId: string) {
-  return writeAuthRequest<StudentCheckoutResponse>("POST", "/api/billing/orders", { planId });
+export function createStudentPaymentOrder(planId: string, paymentMethod?: "CASH") {
+  return writeAuthRequest<StudentCheckoutResponse>("POST", "/api/billing/orders", { planId, paymentMethod });
 }
 
 export function refreshStudentPaymentQr(transactionId: string) {
