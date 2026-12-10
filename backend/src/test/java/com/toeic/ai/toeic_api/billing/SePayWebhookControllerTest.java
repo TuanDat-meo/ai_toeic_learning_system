@@ -92,4 +92,30 @@ class SePayWebhookControllerTest {
         assertThat(response.getStatusCode()).isEqualTo(HttpStatus.OK);
         verify(transactions).confirmSePayPayment(eq("MBVCB TOEICREF123 REF"), eq(199_000L), isNull());
     }
+
+    @Test
+    void validatesMissingTokenBearerSchemeEmptyDescriptionAndIsoDates() {
+        PaymentTransactionService transactions = mock(PaymentTransactionService.class);
+        SePayWebhookController unconfigured = new SePayWebhookController(transactions, " ");
+        assertThatThrownBy(() -> unconfigured.receive("Bearer tok", new SePayWebhookRequest(1L, "in", 1000L, "x", null, null)))
+                .isInstanceOf(ResponseStatusException.class)
+                .extracting(ex -> ((ResponseStatusException) ex).getStatusCode())
+                .isEqualTo(HttpStatus.SERVICE_UNAVAILABLE);
+
+        SePayWebhookController controller = new SePayWebhookController(transactions, "test-token");
+        assertThatThrownBy(() -> controller.receive(null, new SePayWebhookRequest(1L, "in", 1000L, "x", null, null)))
+                .isInstanceOf(ResponseStatusException.class);
+        assertThatThrownBy(() -> controller.receive("Basic abc", new SePayWebhookRequest(1L, "in", 1000L, "x", null, null)))
+                .isInstanceOf(ResponseStatusException.class);
+        assertThatThrownBy(() -> controller.receive("Bearer test-token", new SePayWebhookRequest(1L, "in", 1000L, " ", null, null)))
+                .isInstanceOf(ResponseStatusException.class)
+                .extracting(ex -> ((ResponseStatusException) ex).getStatusCode())
+                .isEqualTo(HttpStatus.BAD_REQUEST);
+
+        Instant iso = Instant.parse("2026-10-18T20:00:00Z");
+        when(transactions.confirmSePayPayment("REF1", 5000L, iso)).thenReturn(true);
+        assertThat(controller.receive("Bearer test-token",
+                new SePayWebhookRequest(2L, "in", 5000L, "REF1", null, "2026-10-18T20:00:00Z")).getStatusCode())
+                .isEqualTo(HttpStatus.OK);
+    }
 }

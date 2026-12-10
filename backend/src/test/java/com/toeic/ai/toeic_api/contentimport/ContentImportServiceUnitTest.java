@@ -154,4 +154,26 @@ class ContentImportServiceUnitTest {
                 new ContentImportService.VocabularyPreviewItemUpdate(itemId, Map.of("word", "b")))))
                 .isInstanceOf(ResponseStatusException.class).hasMessageContaining("400");
     }
+
+    @Test
+    void listsScheduledAndPublishedContentAndRejectsMissingScheduledBatch() {
+        UUID missingId = UUID.randomUUID();
+        when(jdbc.queryForObject(contains("FROM import_batches WHERE id = ? FOR UPDATE"),
+                ArgumentMatchers.<RowMapper<Object>>any(), eq(missingId)))
+                .thenThrow(new org.springframework.dao.EmptyResultDataAccessException(1));
+        assertThatThrownBy(() -> service.publishScheduledBatch(missingId))
+                .isInstanceOf(ResponseStatusException.class).hasMessageContaining("404");
+
+        when(jdbc.query(contains("SELECT id FROM import_batches WHERE status = 'SCHEDULED'"),
+                ArgumentMatchers.<RowMapper<UUID>>any()))
+                .thenReturn(List.of(missingId));
+        assertThat(service.listScheduledBatches()).containsExactly(missingId);
+
+        when(jdbc.query(contains("FROM imported_content ORDER BY published_at DESC LIMIT ?"),
+                ArgumentMatchers.<RowMapper<Object>>any(), eq(1))).thenReturn(List.of());
+        when(jdbc.query(contains("WHERE content_type = ? ORDER BY published_at DESC LIMIT ?"),
+                ArgumentMatchers.<RowMapper<Object>>any(), eq("GRAMMAR"), eq(100))).thenReturn(List.of());
+        assertThat(service.listPublished(null, 0)).isEmpty();
+        assertThat(service.listPublished(ContentType.GRAMMAR, 500)).isEmpty();
+    }
 }

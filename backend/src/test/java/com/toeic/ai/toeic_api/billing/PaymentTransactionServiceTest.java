@@ -544,6 +544,74 @@ class PaymentTransactionServiceTest {
                 reviewTx.orderCode(), reviewTx.userName(), reviewTx.userEmail(), reviewTx.planName(), reviewTx.amount());
     }
 
+    @Test
+    void confirmsPayOsPaymentsAcrossEdgeCasesAndFindsStudentTransaction() {
+        JdbcTemplate jdbc = mock(JdbcTemplate.class);
+        SubscriptionService subscriptions = mock(SubscriptionService.class);
+        NotificationService notifications = mock(NotificationService.class);
+        PaymentTransactionService service = new PaymentTransactionService(
+                jdbc, subscriptions, mock(VietQrPaymentService.class), notifications);
+
+        UUID txId = UUID.randomUUID();
+        UUID userId = UUID.randomUUID();
+
+        // findStudentTransaction -> not found then found
+        StudentPaymentTransaction expectedStudentTx = new StudentPaymentTransaction(
+                txId, UUID.randomUUID(), "TX-1", "ORD-1", "Pro", 75_000L,
+                "PAYOS", "PENDING", null, Instant.now(), "ref");
+        when(jdbc.query(
+                ArgumentMatchers.contains("WHERE t.id = ? AND t.user_id = ?"),
+                ArgumentMatchers.<RowMapper<StudentPaymentTransaction>>any(),
+                eq(txId), eq(userId)))
+                .thenReturn(List.of(), List.of(expectedStudentTx));
+        assertThatThrownBy(() -> service.findStudentTransaction(txId, userId))
+                .isInstanceOf(ResponseStatusException.class)
+                .hasMessageContaining("404");
+        assertThat(service.findStudentTransaction(txId, userId)).isEqualTo(expectedStudentTx);
+
+        // confirmPayOsPayment -> empty match, SUCCESS, FAILED
+        when(jdbc.query(ArgumentMatchers.contains("WHERE payos_order_code = ?"),
+                ArgumentMatchers.<RowMapper<PaymentTransactionService.SePayPaymentMatch>>any(), eq(101L)))
+                .thenReturn(List.of());
+        assertThat(service.confirmPayOsPayment(101L, 75_000L, Instant.now())).isFalse();
+
+        Instant now = Instant.now();
+        when(jdbc.query(ArgumentMatchers.contains("WHERE payos_order_code = ?"),
+                ArgumentMatchers.<RowMapper<PaymentTransactionService.SePayPaymentMatch>>any(), eq(102L)))
+                .thenReturn(List.of(new PaymentTransactionService.SePayPaymentMatch(txId, 75_000L, "SUCCESS", now)));
+        assertThat(service.confirmPayOsPayment(102L, 75_000L, now)).isTrue();
+
+        when(jdbc.query(ArgumentMatchers.contains("WHERE payos_order_code = ?"),
+                ArgumentMatchers.<RowMapper<PaymentTransactionService.SePayPaymentMatch>>any(), eq(103L)))
+                .thenReturn(List.of(new PaymentTransactionService.SePayPaymentMatch(txId, 75_000L, "FAILED", now)));
+        assertThat(service.confirmPayOsPayment(103L, 75_000L, now)).isFalse();
+
+        // Amount mismatch -> REVIEW_REQUIRED
+        when(jdbc.query(ArgumentMatchers.contains("WHERE payos_order_code = ?"),
+                ArgumentMatchers.<RowMapper<PaymentTransactionService.SePayPaymentMatch>>any(), eq(104L)))
+                .thenReturn(List.of(new PaymentTransactionService.SePayPaymentMatch(txId, 75_000L, "PENDING", now)));
+        when(jdbc.update(anyString(), any(Object[].class))).thenReturn(1);
+        assertThat(service.confirmPayOsPayment(104L, 50_000L, now)).isTrue();
+
+        // Null transfer time -> REVIEW_REQUIRED
+        when(jdbc.query(ArgumentMatchers.contains("WHERE payos_order_code = ?"),
+                ArgumentMatchers.<RowMapper<PaymentTransactionService.SePayPaymentMatch>>any(), eq(105L)))
+                .thenReturn(List.of(new PaymentTransactionService.SePayPaymentMatch(txId, 75_000L, "PENDING", now)));
+        assertThat(service.confirmPayOsPayment(105L, 75_000L, null)).isTrue();
+
+        // On-time match -> SUCCESS + activate subscription + mark notification read
+        when(jdbc.query(ArgumentMatchers.contains("WHERE payos_order_code = ?"),
+                ArgumentMatchers.<RowMapper<PaymentTransactionService.SePayPaymentMatch>>any(), eq(106L)))
+                .thenReturn(List.of(new PaymentTransactionService.SePayPaymentMatch(txId, 75_000L, "PENDING", now.minusSeconds(60))));
+        when(jdbc.query(ArgumentMatchers.contains("SELECT order_code FROM payment_transactions"),
+                ArgumentMatchers.<RowMapper<String>>any(), eq(txId)))
+                .thenReturn(List.of("ORD-106"));
+
+        assertThat(service.confirmPayOsPayment(106L, 75_000L, now)).isTrue();
+        verify(subscriptions, org.mockito.Mockito.atLeastOnce()).activatePaidSubscription(txId);
+        verify(notifications, org.mockito.Mockito.atLeastOnce()).markPaymentReviewNotificationsRead("ORD-106");
+    }
+
     private void assertBadRequest(PaymentTransactionService service, PaymentTransactionRequest request) {
         assertThatThrownBy(() -> service.create(request))
                 .isInstanceOf(ResponseStatusException.class).hasMessageContaining("400");

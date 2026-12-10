@@ -79,4 +79,35 @@ class NotificationServiceTest {
         verify(jdbc).update(contains("SET is_read = true WHERE reference_id"), eq("T-123"));
         verify(jdbc).update(startsWith("DELETE FROM notifications WHERE reference_id"), eq("T-123"));
     }
+
+    @Test
+    void notifiesAdminsForPaymentReviewSkipsDuplicatesAndMarksRead() {
+        service.notifyAdminsPaymentReviewRequired(" ", "A", "a@b.com", "Pro", 10000L);
+        verify(jdbc, never()).queryForObject(contains("PAYMENT_REVIEW_REQUIRED"), eq(Boolean.class), anyString());
+
+        when(jdbc.queryForObject(contains("PAYMENT_REVIEW_REQUIRED"), eq(Boolean.class), eq("ORD-1")))
+                .thenReturn(true, false);
+        service.notifyAdminsPaymentReviewRequired(" ORD-1 ", "A", "a@b.com", "Pro", 10000L);
+        verify(jdbc, never()).query(contains("FROM users WHERE role = 'ADMIN'"), org.mockito.ArgumentMatchers.<RowMapper<UUID>>any());
+
+        UUID adminId = UUID.randomUUID();
+        when(jdbc.query(contains("FROM users WHERE role = 'ADMIN'"), org.mockito.ArgumentMatchers.<RowMapper<UUID>>any()))
+                .thenReturn(List.of(adminId));
+        when(jdbc.query(contains("WHERE id = ? AND user_id = ?"),
+                org.mockito.ArgumentMatchers.<RowMapper<Notification>>any(), any(UUID.class), eq(adminId)))
+                .thenReturn(List.of(mock(Notification.class)));
+
+        service.notifyAdminsPaymentReviewRequired(" ORD-1 ", null, " ", null, 50000L);
+        verify(jdbc).update(contains("INSERT INTO notifications"), any(UUID.class),
+                eq(adminId), eq("PAYMENT_REVIEW_REQUIRED"), contains("#ORD-1"),
+                contains("Học viên vừa báo đã chuyển 50.000 đ cho gói học"),
+                eq("/admin/billing/transactions"), eq("ORD-1"));
+
+        service.markPaymentReviewNotificationsRead(null);
+        service.markPaymentReviewNotificationsRead(" ORD-1 ");
+        verify(jdbc).update(contains("type = 'PAYMENT_REVIEW_REQUIRED'"), eq("ORD-1"));
+
+        service.markAllAsRead(userId);
+        verify(jdbc).update(contains("WHERE user_id = ? AND is_read = false"), eq(userId));
+    }
 }

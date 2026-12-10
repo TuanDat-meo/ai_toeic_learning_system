@@ -486,6 +486,30 @@ class MockTestServiceTest {
         assertThrows(ResponseStatusException.class, () -> service.clearUserAttempts(42, null));
     }
 
+    @Test
+    void collectionCreateAndDeleteValidateConflictsAndMissingRows() {
+        assertThrows(ResponseStatusException.class, () -> service.createCollection(null));
+        assertThrows(ResponseStatusException.class, () -> service.createCollection(
+                new MockTestCollectionUpsertRequest("c1", " ", "d", 2024, "blue", 1, true)));
+
+        when(jdbc.queryForObject("SELECT COUNT(*) FROM mock_test_collections WHERE id = ?", Integer.class, "ets_2025"))
+                .thenReturn(1);
+        assertThrows(ResponseStatusException.class, () -> service.createCollection(
+                new MockTestCollectionUpsertRequest(null, "ETS 2025", "d", 2025, "blue", 1, true)));
+
+        when(jdbc.queryForObject("SELECT COUNT(*) FROM mock_test_items WHERE vol_id = ?", Integer.class, "vol3"))
+                .thenReturn(2, 2, 2, 0);
+        assertThrows(ResponseStatusException.class, () -> service.deleteCollection("vol3", null));
+        assertThrows(ResponseStatusException.class, () -> service.deleteCollection("vol3", "vol3"));
+
+        when(jdbc.queryForObject("SELECT COUNT(*) FROM mock_test_collections WHERE id = ?", Integer.class, "missing"))
+                .thenReturn(0);
+        assertThrows(ResponseStatusException.class, () -> service.deleteCollection("vol3", "missing"));
+
+        when(jdbc.update("DELETE FROM mock_test_collections WHERE id = ?", "vol3")).thenReturn(0);
+        assertThrows(ResponseStatusException.class, () -> service.deleteCollection("vol3", null));
+    }
+
     private MockTestUpsertRequest request(String status) {
         return new MockTestUpsertRequest(
                 "vol2", "Practice 1", "Trung bình", "Instructions", 90, status, List.of());

@@ -67,6 +67,11 @@ class SupportReportServiceUnitTest {
         when(jdbc.query(contains("FROM question_corrections"), ArgumentMatchers.<RowMapper<String>>any(), eq("Q-OK")))
                 .thenReturn(List.of("{\"correctAnswer\":\"A\"}"));
         assertThat(service.findQuestionCorrection("Q-OK")).containsEntry("correctAnswer", "A");
+
+        // deleteForUser: forbidden for non-owner, succeeds for owner
+        assertThatThrownBy(() -> service.deleteForUser(id, UUID.randomUUID()))
+                .isInstanceOf(ResponseStatusException.class).hasMessageContaining("403");
+        service.deleteForUser(id, reporterId);
     }
 }
 
