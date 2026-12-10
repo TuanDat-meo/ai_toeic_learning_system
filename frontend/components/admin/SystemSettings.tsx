@@ -5,7 +5,6 @@ import {
   Activity,
   AlertCircle,
   Bell,
-  Banknote,
   BookOpen,
   Bot,
   CheckCircle2,
@@ -48,7 +47,6 @@ const DEFAULT_BACKEND_SETTINGS: EditableBackendSettings = {
     contentReports: false,
   },
   aiModerationEnabled: true,
-  cashPaymentEnabled: false,
 };
 
 const DEFAULT_EXTENDED_SETTINGS: ExtendedSettings = {
@@ -101,7 +99,6 @@ function editableBackendSettings(settings: SystemSettings): EditableBackendSetti
     reminderTime: settings.reminderTime,
     notifications: settings.notifications,
     aiModerationEnabled: settings.aiModerationEnabled,
-    cashPaymentEnabled: settings.cashPaymentEnabled,
   };
 }
 
@@ -145,8 +142,7 @@ function isSystemSettings(value: unknown): value is SystemSettings {
     typeof notificationValues.newRegistrations === "boolean" &&
     typeof notificationValues.supportRequests === "boolean" &&
     typeof notificationValues.contentReports === "boolean" &&
-    typeof settings.aiModerationEnabled === "boolean" &&
-    typeof settings.cashPaymentEnabled === "boolean"
+    typeof settings.aiModerationEnabled === "boolean"
   );
 }
 
@@ -559,7 +555,6 @@ export function SystemSettings() {
           { href: "#study-settings", label: "Mục tiêu & Lộ trình", icon: BookOpen },
           { href: "#ai-settings", label: "Trợ lý AI & Kiểm duyệt", icon: Bot },
           { href: "#practice-settings", label: "Luyện đề & Thi thử", icon: FileCheck },
-          { href: "#payment-settings", label: "Thanh toán", icon: Banknote },
           { href: "#event-settings", label: "Theo dõi & Vận hành", icon: Bell },
           { href: "#impact-matrix", label: "Ma trận tác động", icon: Sparkles },
         ].map(({ href, label, icon: Icon }) => (
@@ -893,23 +888,6 @@ export function SystemSettings() {
           </div>
         </div>
       </div>
-
-      <SettingsSection
-        id="payment-settings"
-        eyebrow="Gói học &amp; Thanh toán"
-        title="Phương thức thanh toán"
-        description="Chọn phương thức thanh toán được cung cấp cho học viên khi đăng ký gói học."
-        badgeText={draft.cashPaymentEnabled ? "Tiền mặt đang bật" : "Chỉ thanh toán trực tuyến"}
-        badgeColor={draft.cashPaymentEnabled ? "emerald" : "blue"}
-        icon={<Banknote aria-hidden="true" className="h-5 w-5" />}
-      >
-        <ToggleSetting
-          title="Cho phép thanh toán tiền mặt"
-          description="Khi bật, học viên có thể tạo hóa đơn tiền mặt. Gói học chỉ được kích hoạt sau khi Admin xác nhận đã nhận tiền trong danh sách giao dịch."
-          checked={draft.cashPaymentEnabled}
-          onChange={(checked) => updateDraft((current) => ({ ...current, cashPaymentEnabled: checked }))}
-        />
-      </SettingsSection>
 
       {/* SECTION 5: Theo dõi sự kiện & Quản trị vận hành (Full Width) */}
       <SettingsSection
