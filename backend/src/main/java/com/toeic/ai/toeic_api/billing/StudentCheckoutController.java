@@ -48,7 +48,7 @@ public class StudentCheckoutController {
             @Valid @RequestBody CreateStudentOrderRequest body,
             Authentication authentication) {
         var student = users.findManagedUser(authentication.getName());
-        return transactions.createStudentCheckoutOrder(student.id(), body.planId(), body.paymentMethod());
+        return transactions.createStudentCheckoutOrder(student.id(), body.planId());
     }
 
     @PostMapping("/{id}/qr")
@@ -60,18 +60,14 @@ public class StudentCheckoutController {
     @PostMapping("/{id}/check")
     public StudentOrderCheckResponse checkStatus(@PathVariable UUID id, Authentication authentication) {
         var student = users.findManagedUser(authentication.getName());
-        StudentPaymentTransaction tx = transactions.findStudentTransaction(id, student.id());
-        boolean cashPayment = "CASH".equals(tx.paymentMethod());
-        SePayTransactionSyncService.SePaySyncResult syncResult = cashPayment
-                ? new SePayTransactionSyncService.SePaySyncResult(false, false, 0, 0,
-                        "Đơn tiền mặt đang chờ Admin xác nhận sau khi nhận tiền.", java.time.Instant.now())
-                : transactions.isPayOsEnabled()
+        SePayTransactionSyncService.SePaySyncResult syncResult = transactions.isPayOsEnabled()
                 ? new SePayTransactionSyncService.SePaySyncResult(false, true, 0, 0,
                         "Đang chờ xác nhận webhook PayOS.", java.time.Instant.now())
                 : sePaySync == null
                 ? new SePayTransactionSyncService.SePaySyncResult(false, false, 0, 0,
                         "Hệ thống đang chờ webhook xác nhận hoặc Admin đối soát.", java.time.Instant.now())
                 : sePaySync.syncPendingNow();
+        StudentPaymentTransaction tx = transactions.findStudentTransaction(id, student.id());
         if (!"SUCCESS".equals(tx.status())
                 && "BANK_TRANSFER".equals(tx.paymentMethod())
                 && ("PENDING".equals(tx.status()) || "EXPIRED".equals(tx.status()) || "REVIEW_REQUIRED".equals(tx.status()))) {
@@ -82,8 +78,6 @@ public class StudentCheckoutController {
         StudentSubscription activeSub = subscriptions == null ? null : subscriptions.findCurrentSubscription(student.id());
         String responseMessage = paymentConfirmed
                 ? "Đã xác nhận thanh toán thành công và kích hoạt gói học."
-                : cashPayment
-                        ? "Đơn tiền mặt đang chờ Admin xác nhận sau khi nhận tiền."
                 : syncResult.apiSyncConfigured()
                         ? "Chưa thấy giao dịch khớp từ SePay cho đơn này. Đơn đã chuyển sang Cần kiểm tra thanh toán để Admin đối soát hoặc bạn đợi thêm giây lát nếu vừa chuyển khoản."
                         : "Chưa nhận được tín hiệu thanh toán tự động. Yêu cầu kiểm tra giao dịch đã được gửi tới Admin để đối soát hoặc hệ thống sẽ tự kích hoạt khi nhà cung cấp thanh toán xác nhận.";
@@ -95,11 +89,7 @@ public class StudentCheckoutController {
                 responseMessage);
     }
 
-        public record CreateStudentOrderRequest(@NotNull UUID planId, String paymentMethod) {
-                public CreateStudentOrderRequest(UUID planId) {
-                        this(planId, null);
-                }
-        }
+    public record CreateStudentOrderRequest(@NotNull UUID planId) { }
 
     public record StudentOrderCheckResponse(
             StudentPaymentTransaction transaction,

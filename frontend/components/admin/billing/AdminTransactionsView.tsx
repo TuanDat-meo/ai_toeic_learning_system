@@ -52,7 +52,6 @@ const methodLabels: Record<PaymentMethod, { label: string; icon: string }> = {
   VNPAY: { label: "VNPAY QR", icon: "VNPAY" },
   BANK_TRANSFER: { label: "Chuyển khoản VietQR / SePay", icon: "Bank" },
   CREDIT_CARD: { label: "Thẻ Visa/Mastercard", icon: "Card" },
-  CASH: { label: "Tiền mặt", icon: "Cash" },
 };
 
 export function AdminTransactionsView() {
