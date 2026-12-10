@@ -26,6 +26,8 @@ import org.springframework.dao.DuplicateKeyException;
 import org.springframework.web.server.ResponseStatusException;
 
 import com.toeic.ai.toeic_api.notification.NotificationService;
+import com.toeic.ai.toeic_api.settings.SystemSettings;
+import com.toeic.ai.toeic_api.settings.SystemSettingsService;
 
 class PaymentTransactionServiceTest {
     @Test
@@ -277,11 +279,68 @@ class PaymentTransactionServiceTest {
         SubscriptionService subscriptions = mock(SubscriptionService.class);
         PaymentTransactionService service = new PaymentTransactionService(jdbc, subscriptions, mock(VietQrPaymentService.class));
 
-        assertBadRequest(service, request("CASH", "PENDING", null));
+        assertBadRequest(service, request("CRYPTO", "PENDING", null));
         assertBadRequest(service, request("MOMO", "UNKNOWN", null));
         assertBadRequest(service, request("MOMO", "REFUNDED", Instant.now()));
         assertBadRequest(service, request("MOMO", "SUCCESS", null));
         verifyNoInteractions(jdbc, subscriptions);
+    }
+
+    @Test
+    void blocksCashCheckoutWhenTheAdminSettingIsDisabled() {
+        JdbcTemplate jdbc = mock(JdbcTemplate.class);
+        SystemSettingsService settings = mock(SystemSettingsService.class);
+        when(settings.getSettings()).thenReturn(mock(SystemSettings.class));
+        PaymentTransactionService service = new PaymentTransactionService(
+                jdbc, mock(SubscriptionService.class), mock(VietQrPaymentService.class), null, null, settings);
+
+        assertThatThrownBy(() -> service.createStudentCheckoutOrder(UUID.randomUUID(), UUID.randomUUID(), "CASH"))
+                .isInstanceOf(ResponseStatusException.class)
+                .hasMessageContaining("403");
+        verifyNoInteractions(jdbc);
+    }
+
+    @Test
+    void createsAndResumesCashCheckoutWithoutGeneratingQr() {
+        JdbcTemplate jdbc = mock(JdbcTemplate.class);
+        VietQrPaymentService vietQr = mock(VietQrPaymentService.class);
+        SystemSettingsService settings = mock(SystemSettingsService.class);
+        SystemSettings enabledSettings = new SystemSettings(
+                "TOEIC", "help@example.test", 30, "19:00",
+                new com.toeic.ai.toeic_api.settings.SystemSettingNotifications(true, true, false),
+                true, 650, 20, true, false, false, true, 1, Instant.now());
+        when(settings.getSettings()).thenReturn(enabledSettings);
+        UUID userId = UUID.randomUUID();
+        UUID planId = UUID.randomUUID();
+        UUID transactionId = UUID.randomUUID();
+        PaymentTransaction transaction = new PaymentTransaction(
+                transactionId, "CASH-1", "ORDER-1", userId.toString(), "Student", "student@example.test",
+                planId.toString(), "Premium", 75_000, "CASH", "PENDING", null,
+                "Thanh toán tiền mặt; đang chờ Admin xác nhận.", Instant.now());
+        when(jdbc.query(ArgumentMatchers.contains("SELECT id FROM users"),
+                ArgumentMatchers.<RowMapper<UUID>>any(), eq(userId))).thenReturn(List.of(userId));
+        when(jdbc.queryForObject(ArgumentMatchers.contains("SELECT EXISTS"), eq(Boolean.class), eq(userId)))
+                .thenReturn(false);
+        when(jdbc.query(ArgumentMatchers.startsWith("SELECT promotional_price"),
+                ArgumentMatchers.<RowMapper<Long>>any(), eq(planId))).thenReturn(List.of(75_000L));
+        when(jdbc.update(ArgumentMatchers.contains("AND p.promotional_price > 0"), any(Object[].class)))
+                .thenReturn(1);
+        when(jdbc.queryForObject(ArgumentMatchers.contains("transaction_code = ?"),
+                ArgumentMatchers.<RowMapper<Object>>any(), anyString())).thenReturn(transaction);
+        PaymentTransactionService service = new PaymentTransactionService(
+                jdbc, mock(SubscriptionService.class), vietQr, null, null, settings);
+
+        StudentCheckoutResponse created = service.createStudentCheckoutOrder(userId, planId, "CASH");
+        assertThat(created.provider()).isEqualTo("CASH");
+        assertThat(created.status()).isEqualTo("PENDING");
+        assertThat(created.expiresAt()).isNull();
+
+        when(jdbc.query(ArgumentMatchers.contains("status = 'PENDING'"),
+                ArgumentMatchers.<RowMapper<PaymentTransaction>>any(), eq(transactionId), eq(userId)))
+                .thenReturn(List.of(transaction));
+        StudentCheckoutResponse resumed = service.refreshStudentCheckoutQr(transactionId, userId);
+        assertThat(resumed.provider()).isEqualTo("CASH");
+        verify(vietQr, never()).createQr(any());
     }
 
     @Test

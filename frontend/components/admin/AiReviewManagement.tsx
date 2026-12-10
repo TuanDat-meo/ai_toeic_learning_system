@@ -534,6 +534,7 @@ export function AiReviewManagement() {
         reminderTime: settings.reminderTime,
         notifications: settings.notifications,
         aiModerationEnabled: nextEnabled,
+        cashPaymentEnabled: settings.cashPaymentEnabled,
         expectedVersion: settings.version,
       });
       setSettings(updated);

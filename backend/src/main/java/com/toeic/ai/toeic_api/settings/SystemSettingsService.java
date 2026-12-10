@@ -21,7 +21,7 @@ public class SystemSettingsService {
                    notify_new_registrations, notify_support_requests, notify_content_reports,
                    ai_moderation_enabled,
                    default_target_score, ai_daily_chat_limit_free, show_explanation_immediately,
-                   prevent_copying_exam, maintenance_mode,
+                   prevent_copying_exam, maintenance_mode, cash_payment_enabled,
                    version, updated_at
             FROM system_settings
             WHERE id = 1
@@ -58,7 +58,8 @@ public class SystemSettingsService {
                 settings.aiDailyChatLimitFree(),
                 settings.showExplanationImmediately(),
                 settings.preventCopyingExam(),
-                settings.maintenanceMode());
+                settings.maintenanceMode(),
+                settings.cashPaymentEnabled());
     }
 
     @Transactional
@@ -77,6 +78,7 @@ public class SystemSettingsService {
                     show_explanation_immediately = COALESCE(?, show_explanation_immediately),
                     prevent_copying_exam = COALESCE(?, prevent_copying_exam),
                     maintenance_mode = COALESCE(?, maintenance_mode),
+                    cash_payment_enabled = COALESCE(?, cash_payment_enabled),
                     version = version + 1, updated_by = ?, updated_at = now()
                 WHERE id = 1 AND version = ?
                 """,
@@ -93,6 +95,7 @@ public class SystemSettingsService {
                 request.showExplanationImmediately(),
                 request.preventCopyingExam(),
                 request.maintenanceMode(),
+                request.cashPaymentEnabled(),
                 adminId,
                 request.expectedVersion());
 
@@ -125,6 +128,7 @@ public class SystemSettingsService {
                 rs.getBoolean("show_explanation_immediately"),
                 rs.getBoolean("prevent_copying_exam"),
                 rs.getBoolean("maintenance_mode"),
+                rs.getBoolean("cash_payment_enabled"),
                 rs.getLong("version"),
                 rs.getTimestamp("updated_at").toInstant());
     }
