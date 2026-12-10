@@ -14,7 +14,6 @@ public record SystemSettings(
         boolean showExplanationImmediately,
         boolean preventCopyingExam,
         boolean maintenanceMode,
-        boolean cashPaymentEnabled,
         long version,
         Instant updatedAt) {
 
@@ -28,6 +27,6 @@ public record SystemSettings(
             long version,
             Instant updatedAt) {
         this(systemName, supportEmail, dailyStudyMinutes, reminderTime, notifications,
-            aiModerationEnabled, 650, 20, true, false, false, false, version, updatedAt);
+                aiModerationEnabled, 650, 20, true, false, false, version, updatedAt);
     }
 }

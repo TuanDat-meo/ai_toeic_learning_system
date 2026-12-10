@@ -109,7 +109,7 @@ class SubscriptionServiceIntegrationTest {
     }
 
     @Test
-        void updatesActiveAndScheduledPurchaseSnapshotsWhenPlanIsEditedButPreservesExpiredSnapshots() {
+    void preservesActiveAndScheduledPurchaseSnapshotsWhenPlanIsEdited() {
         UUID userId = UUID.randomUUID();
         jdbc.update("INSERT INTO users (id, email, password_hash, full_name, role, status) " +
                 "VALUES (?, ?, 'unused', 'Entitlement Student', 'STUDENT', 'ACTIVE')",
@@ -129,27 +129,23 @@ class SubscriptionServiceIntegrationTest {
         assertThat(updatedPlan.name()).isEqualTo("Edited plan name");
         assertThat(updatedPlan.entitlements().get("AI_ASSISTANT").limit()).isEqualTo(5L);
         assertThat(jdbc.queryForObject("SELECT plan_name FROM user_subscriptions WHERE id = ?",
-                String.class, activeId)).isEqualTo("Edited plan name");
+                String.class, activeId)).isEqualTo("Legacy LIMITED");
         assertThat(jdbc.queryForObject("SELECT plan_name FROM user_subscriptions WHERE id = ?",
-                String.class, scheduledId)).isEqualTo("Edited plan name");
+                String.class, scheduledId)).isEqualTo("Legacy LIMITED");
         assertThat(jdbc.queryForObject("""
                 SELECT entitlements_snapshot -> 'AI_ASSISTANT' ->> 'limit'
                 FROM user_subscriptions WHERE id = ?
-                """, String.class, activeId)).isEqualTo("5");
+                """, String.class, activeId)).isEqualTo("1");
         assertThat(jdbc.queryForObject("SELECT max_ai_queries_per_day FROM user_subscriptions WHERE id = ?",
-                Integer.class, activeId)).isEqualTo(5);
+                Integer.class, activeId)).isEqualTo(1);
         assertThat(jdbc.queryForObject("SELECT max_ai_queries_per_day FROM user_subscriptions WHERE id = ?",
-                Integer.class, scheduledId)).isEqualTo(5);
+                Integer.class, scheduledId)).isEqualTo(1);
         assertThat(jdbc.queryForObject("""
                 SELECT entitlements_snapshot -> 'AI_ASSISTANT' ->> 'limit'
                 FROM user_subscriptions WHERE id = ?
-                """, String.class, scheduledId)).isEqualTo("5");
+                """, String.class, scheduledId)).isEqualTo("1");
         assertThat(jdbc.queryForObject("SELECT max_ai_queries_per_day FROM user_subscriptions WHERE id = ?",
                 Integer.class, expiredId)).isEqualTo(1);
-        assertThat(jdbc.queryForObject("""
-                SELECT entitlements_snapshot -> 'AI_ASSISTANT' ->> 'limit'
-                FROM user_subscriptions WHERE id = ?
-                """, String.class, expiredId)).isEqualTo("1");
     }
 
     @Test

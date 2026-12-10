@@ -21,13 +21,12 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
 
 import com.toeic.ai.toeic_api.notification.NotificationService;
-import com.toeic.ai.toeic_api.settings.SystemSettingsService;
 
 @Service
 public class PaymentTransactionService {
     private static final Logger log = LoggerFactory.getLogger(PaymentTransactionService.class);
     private static final Duration PAYMENT_LIFETIME = Duration.ofMinutes(30);
-    private static final Set<String> PAYMENT_METHODS = Set.of("MOMO", "VNPAY", "BANK_TRANSFER", "CREDIT_CARD", "CASH");
+    private static final Set<String> PAYMENT_METHODS = Set.of("MOMO", "VNPAY", "BANK_TRANSFER", "CREDIT_CARD");
     private static final Set<String> STATUSES = Set.of(
             "SUCCESS", "PENDING", "FAILED", "REFUNDED", "EXPIRED", "REVIEW_REQUIRED");
     private static final String SELECT_COLUMNS = """
@@ -46,13 +45,12 @@ public class PaymentTransactionService {
     private final VietQrPaymentService vietQr;
     private final NotificationService notifications;
     private final PayOsPaymentService payOs;
-    private final SystemSettingsService systemSettings;
 
     public PaymentTransactionService(
             JdbcTemplate jdbc,
             SubscriptionService subscriptions,
             VietQrPaymentService vietQr) {
-        this(jdbc, subscriptions, vietQr, null, null, null);
+        this(jdbc, subscriptions, vietQr, null, null);
     }
 
     public PaymentTransactionService(
@@ -60,16 +58,7 @@ public class PaymentTransactionService {
             SubscriptionService subscriptions,
             VietQrPaymentService vietQr,
             NotificationService notifications) {
-        this(jdbc, subscriptions, vietQr, notifications, null, null);
-    }
-
-    public PaymentTransactionService(
-            JdbcTemplate jdbc,
-            SubscriptionService subscriptions,
-            VietQrPaymentService vietQr,
-            NotificationService notifications,
-            PayOsPaymentService payOs) {
-        this(jdbc, subscriptions, vietQr, notifications, payOs, null);
+        this(jdbc, subscriptions, vietQr, notifications, null);
     }
 
     @Autowired
@@ -78,14 +67,12 @@ public class PaymentTransactionService {
             SubscriptionService subscriptions,
             VietQrPaymentService vietQr,
             NotificationService notifications,
-            PayOsPaymentService payOs,
-            SystemSettingsService systemSettings) {
+            PayOsPaymentService payOs) {
         this.jdbc = jdbc;
         this.subscriptions = subscriptions;
         this.vietQr = vietQr;
         this.notifications = notifications;
         this.payOs = payOs;
-        this.systemSettings = systemSettings;
     }
 
     public List<PaymentTransaction> listTransactions() {
@@ -217,7 +204,7 @@ public class PaymentTransactionService {
                     "Gói miễn phí không cần thanh toán. Vui lòng chọn gói Free đang hoạt động.");
         }
 
-        String transactionCode = ("PAYOS".equals(provider) ? "PAYOS-" : "CASH".equals(provider) ? "CASH-" : "VQR-")
+        String transactionCode = ("PAYOS".equals(provider) ? "PAYOS-" : "VQR-")
                 + UUID.randomUUID().toString().replace("-", "").toUpperCase();
         String orderCode = "TOEIC-" + UUID.randomUUID().toString().replace("-", "").toUpperCase();
         int inserted = jdbc.update("""
@@ -243,23 +230,6 @@ public class PaymentTransactionService {
 
     @Transactional
     public StudentCheckoutResponse createStudentCheckoutOrder(UUID userId, UUID planId) {
-        return createStudentCheckoutOrder(userId, planId, null);
-    }
-
-    @Transactional
-    public StudentCheckoutResponse createStudentCheckoutOrder(UUID userId, UUID planId, String paymentMethod) {
-        if ("CASH".equalsIgnoreCase(paymentMethod)) {
-            if (systemSettings == null || !systemSettings.getSettings().cashPaymentEnabled()) {
-                throw new ResponseStatusException(HttpStatus.FORBIDDEN,
-                        "Thanh toán tiền mặt hiện không khả dụng.");
-            }
-            PaymentTransaction transaction = createStudentOrder(
-                    userId, planId, "CASH", "Thanh toán tiền mặt; đang chờ Admin xác nhận.");
-            return cashCheckoutResponse(transaction);
-        }
-        if (paymentMethod != null && !paymentMethod.isBlank()) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Phương thức thanh toán không hợp lệ.");
-        }
         if (payOs != null && payOs.isEnabled()) {
             payOs.requireConfigured();
             return payOs.createOrResumeCheckout(createStudentOrder(userId, planId, "PAYOS", "Thanh toán PayOS"));
@@ -274,22 +244,12 @@ public class PaymentTransactionService {
 
     @Transactional
     public StudentCheckoutResponse refreshStudentCheckoutQr(UUID transactionId, UUID userId) {
-        PaymentTransaction transaction = findPendingStudentOrder(transactionId, userId);
-        if ("CASH".equals(transaction.paymentMethod())) {
-            return cashCheckoutResponse(transaction);
-        }
         if (payOs != null && payOs.isEnabled()) {
             payOs.requireConfigured();
-            return payOs.createOrResumeCheckout(transaction);
+            return payOs.createOrResumeCheckout(findPendingStudentOrder(transactionId, userId));
         }
         vietQr.requireConfigured();
-        return vietQr.createQr(transaction);
-    }
-
-    private StudentCheckoutResponse cashCheckoutResponse(PaymentTransaction transaction) {
-        return new StudentCheckoutResponse(
-                transaction.id().toString(), transaction.orderCode(), transaction.planName(),
-                transaction.amount(), transaction.status(), "", "", "", "", "", null, null, "CASH");
+        return vietQr.createQr(findPendingStudentOrder(transactionId, userId));
     }
 
     public PaymentTransaction findPendingStudentOrder(UUID transactionId, UUID userId) {
