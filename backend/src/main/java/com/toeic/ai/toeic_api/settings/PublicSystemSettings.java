@@ -9,5 +9,6 @@ public record PublicSystemSettings(
         int aiDailyChatLimitFree,
         boolean showExplanationImmediately,
         boolean preventCopyingExam,
-        boolean maintenanceMode) {
+        boolean maintenanceMode,
+        boolean cashPaymentEnabled) {
 }

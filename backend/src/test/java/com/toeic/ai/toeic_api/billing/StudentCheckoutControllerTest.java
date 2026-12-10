@@ -68,7 +68,7 @@ class StudentCheckoutControllerTest {
 
         StudentCheckoutController twoArg = new StudentCheckoutController(transactions, users);
         StudentCheckoutResponse checkoutResp = mock(StudentCheckoutResponse.class);
-        when(transactions.createStudentCheckoutOrder(userId, planId)).thenReturn(checkoutResp);
+        when(transactions.createStudentCheckoutOrder(userId, planId, null)).thenReturn(checkoutResp);
         when(transactions.refreshStudentCheckoutQr(orderId, userId)).thenReturn(checkoutResp);
         assertThat(twoArg.create(new StudentCheckoutController.CreateStudentOrderRequest(planId), auth)).isSameAs(checkoutResp);
         assertThat(twoArg.refreshQr(orderId, auth)).isSameAs(checkoutResp);
