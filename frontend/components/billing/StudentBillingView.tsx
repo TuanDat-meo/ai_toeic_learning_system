@@ -4,7 +4,6 @@ import Image from "next/image";
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import {
   ArrowLeft,
-  Banknote,
   CheckCircle2,
   Clock3,
   CreditCard,
@@ -28,7 +27,6 @@ import {
   type StudentPaymentTransaction,
   type SubscriptionPlan,
 } from "@/lib/api/billing";
-import { getPublicSystemSettings } from "@/lib/api/system-settings";
 
 type BillingTab = "PLANS" | "PAYMENT" | "HISTORY";
 
@@ -108,14 +106,12 @@ export function StudentBillingView() {
   const [plans, setPlans] = useState<SubscriptionPlan[]>([]);
   const [featureCatalog, setFeatureCatalog] = useState<LearningFeature[]>([]);
   const [overview, setOverview] = useState<StudentBillingOverview | null>(null);
-  const [cashPaymentEnabled, setCashPaymentEnabled] = useState(false);
   const [plansError, setPlansError] = useState("");
   const [featuresError, setFeaturesError] = useState("");
   const [billingError, setBillingError] = useState("");
   const [loading, setLoading] = useState(true);
   const [activeTab, setActiveTab] = useState<BillingTab>("PLANS");
   const [selectedPlan, setSelectedPlan] = useState<SubscriptionPlan | null>(null);
-  const [checkoutMethod, setCheckoutMethod] = useState<"ONLINE" | "CASH">("ONLINE");
   const [checkout, setCheckout] = useState<StudentCheckoutResponse | null>(null);
   const [resumingTransactionId, setResumingTransactionId] = useState<string | null>(null);
   const [isCheckoutModalOpen, setIsCheckoutModalOpen] = useState(false);
@@ -144,11 +140,10 @@ export function StudentBillingView() {
     setPlansError("");
     setFeaturesError("");
     setBillingError("");
-    const [plansResult, billingResult, featuresResult, settingsResult] = await Promise.allSettled([
+    const [plansResult, billingResult, featuresResult] = await Promise.allSettled([
       getAvailableLearningPlans(),
       getStudentBillingOverview(),
       getAvailableLearningFeatures(),
-      getPublicSystemSettings(),
     ]);
 
     if (plansResult.status === "fulfilled") setPlans(plansResult.value);
@@ -166,7 +161,6 @@ export function StudentBillingView() {
     }
     if (featuresResult.status === "fulfilled") setFeatureCatalog(featuresResult.value);
     else setFeaturesError(featuresResult.reason instanceof Error ? featuresResult.reason.message : "Không tải được danh mục quyền lợi.");
-    if (settingsResult.status === "fulfilled") setCashPaymentEnabled(settingsResult.value.cashPaymentEnabled);
     setLoading(false);
   }, []);
 
@@ -180,7 +174,6 @@ export function StudentBillingView() {
 
   const selectPlan = (plan: SubscriptionPlan) => {
     setSelectedPlan(plan);
-    setCheckoutMethod("ONLINE");
     setCheckout(null);
     setCheckoutError("");
     setActiveTab("PAYMENT");
@@ -192,14 +185,10 @@ export function StudentBillingView() {
     setCheckoutError("");
     setCheckOrderNotice("");
     try {
-      const result = await createStudentPaymentOrder(
-        selectedPlan.id,
-        checkoutMethod === "CASH" ? "CASH" : undefined,
-      );
+      const result = await createStudentPaymentOrder(selectedPlan.id);
       setCheckout(result);
       setResumingTransactionId(null);
-      setRemainingSeconds(result.expiresAt ? getRemainingSeconds(result.expiresAt) : 0);
-      void getStudentBillingOverview().then(setOverview).catch(() => undefined);
+      setRemainingSeconds(getRemainingSeconds(result.expiresAt));
       setIsCheckoutModalOpen(true);
     } catch (error) {
       setCheckoutError(error instanceof Error ? error.message : "Không thể tạo đơn thanh toán. Vui lòng thử lại.");
@@ -251,7 +240,7 @@ export function StudentBillingView() {
       const result = await refreshStudentPaymentQr(transactionId);
       setCheckout(result);
       setResumingTransactionId(null);
-      setRemainingSeconds(result.expiresAt ? getRemainingSeconds(result.expiresAt) : 0);
+      setRemainingSeconds(getRemainingSeconds(result.expiresAt));
     } catch (error) {
       setCheckoutError(error instanceof Error ? error.message : "Không thể tạo lại mã QR. Vui lòng thử lại.");
     } finally {
@@ -280,10 +269,9 @@ export function StudentBillingView() {
   }, [isCheckoutModalOpen]);
 
   useEffect(() => {
-    if (!checkout || checkout.status !== "PENDING" || !checkout.expiresAt || checkout.provider === "CASH") return;
-    const expiresAt = checkout.expiresAt;
+    if (!checkout || checkout.status !== "PENDING") return;
     const timer = window.setInterval(() => {
-      const seconds = getRemainingSeconds(expiresAt);
+      const seconds = getRemainingSeconds(checkout.expiresAt);
       setRemainingSeconds(seconds);
     }, 1000);
     return () => window.clearInterval(timer);
@@ -639,44 +627,13 @@ export function StudentBillingView() {
               />
             ) : !resumingTransactionId ? (
               <div className="space-y-5">
-                {cashPaymentEnabled ? (
-                  <fieldset>
-                    <legend className="text-sm font-semibold text-on-surface">Phương thức thanh toán</legend>
-                    <div className="mt-2 grid gap-2 sm:grid-cols-2">
-                      <label className={`flex cursor-pointer items-start gap-3 rounded-xl border p-3.5 ${checkoutMethod === "ONLINE" ? "border-primary bg-primary/5" : "border-outline-variant/60"}`}>
-                        <input
-                          type="radio"
-                          name="checkout-method"
-                          value="ONLINE"
-                          checked={checkoutMethod === "ONLINE"}
-                          onChange={() => setCheckoutMethod("ONLINE")}
-                          className="mt-1 accent-blue-600"
-                        />
-                        <span><span className="block text-sm font-semibold text-on-surface">Thanh toán trực tuyến</span><span className="mt-1 block text-xs text-on-surface-variant">Tiếp tục với cổng thanh toán đang hoạt động.</span></span>
-                      </label>
-                      <label className={`flex cursor-pointer items-start gap-3 rounded-xl border p-3.5 ${checkoutMethod === "CASH" ? "border-primary bg-primary/5" : "border-outline-variant/60"}`}>
-                        <input
-                          type="radio"
-                          name="checkout-method"
-                          value="CASH"
-                          checked={checkoutMethod === "CASH"}
-                          onChange={() => setCheckoutMethod("CASH")}
-                          className="mt-1 accent-blue-600"
-                        />
-                        <span><span className="block text-sm font-semibold text-on-surface">Tiền mặt</span><span className="mt-1 block text-xs text-on-surface-variant">Admin xác nhận sau khi nhận tiền.</span></span>
-                      </label>
-                    </div>
-                  </fieldset>
-                ) : null}
                 <div className="rounded-xl bg-surface-container-low p-4">
                   <div className="flex items-start gap-3">
                     <CreditCard className="mt-0.5 h-5 w-5 shrink-0 text-primary" aria-hidden="true" />
                     <div>
-                      <p className="font-semibold text-on-surface">{checkoutMethod === "CASH" ? "Thanh toán tiền mặt" : "Thanh toán trực tuyến"}</p>
+                      <p className="font-semibold text-on-surface">Thanh toán bằng VietQR</p>
                       <p className="mt-1 text-sm leading-6 text-on-surface-variant">
-                        {checkoutMethod === "CASH"
-                          ? "Vui lòng liên hệ quản trị viên để được hướng dẫn địa điểm thanh toán. Gói học sẽ được kích hoạt sau khi Admin xác nhận đã nhận tiền."
-                          : "Sau khi tạo đơn, bạn sẽ tiếp tục đến phương thức trực tuyến đang được cấu hình cho hệ thống."}
+                        Sau khi tạo đơn, bạn có 30 phút để thanh toán. Mã tham chiếu được giữ cố định cho hóa đơn này.
                       </p>
                     </div>
                   </div>
@@ -709,7 +666,7 @@ export function StudentBillingView() {
                     className={`inline-flex h-11 items-center justify-center gap-2 rounded-lg px-4 text-sm font-semibold text-white disabled:cursor-not-allowed disabled:opacity-60 ${selectedPlan ? planColors[selectedPlan.planCategory].button : "bg-primary hover:bg-primary/90"}`}
                   >
                     {creatingOrder ? <RefreshCw size={16} className="animate-spin" aria-hidden="true" /> : <CreditCard size={16} aria-hidden="true" />}
-                    {creatingOrder ? "Đang tạo đơn…" : checkoutMethod === "CASH" ? "Tạo yêu cầu thanh toán tiền mặt" : "Tạo đơn thanh toán trực tuyến"}
+                    {creatingOrder ? "Đang tạo đơn…" : "Tạo đơn và hiển thị mã QR"}
                   </button>
                 </div>
               </div>
@@ -942,7 +899,7 @@ function CheckoutQr({ checkout, remainingSeconds, refreshing, checking, checkNot
     );
   }
 
-  if (checkout.provider !== "CASH" && (checkout.status === "EXPIRED" || (checkout.status === "PENDING" && expired))) {
+  if (checkout.status === "EXPIRED" || (checkout.status === "PENDING" && expired)) {
     return (
       <div role="status" className="flex min-h-64 flex-col items-center justify-center text-center">
         <Clock3 className="h-12 w-12 text-slate-500" aria-hidden="true" />
@@ -1023,29 +980,6 @@ function CheckoutQr({ checkout, remainingSeconds, refreshing, checking, checkNot
       <div role="status" className="flex min-h-64 flex-col items-center justify-center text-center">
         <h3 className="text-lg font-bold text-on-surface">{transactionStatus[checkout.status].label}</h3>
         <p className="mt-1 text-sm text-on-surface-variant">Vui lòng liên hệ quản trị viên nếu bạn cần hỗ trợ.</p>
-      </div>
-    );
-  }
-
-  if (checkout.provider === "CASH") {
-    return (
-      <div role="status" className="flex min-h-64 flex-col items-center justify-center rounded-xl border border-outline-variant/50 p-5 text-center">
-        <Banknote className="h-12 w-12 text-emerald-700" aria-hidden="true" />
-        <h3 className="mt-3 text-lg font-bold text-on-surface">Đang chờ xác nhận thanh toán tiền mặt</h3>
-        <p className="mt-1 max-w-md text-sm leading-6 text-on-surface-variant">
-          Đơn hàng <span className="font-mono font-semibold text-on-surface">{checkout.orderCode}</span> · {formatVnd(checkout.amount)}. Vui lòng liên hệ quản trị viên để được hướng dẫn địa điểm thanh toán. Gói học sẽ được kích hoạt sau khi Admin xác nhận đã nhận tiền.
-        </p>
-        {checkNotice ? <p className="mt-3 max-w-md rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs leading-5 text-amber-900">{checkNotice}</p> : null}
-        {error ? <p role="alert" className="mt-3 max-w-md rounded-lg bg-rose-50 p-3 text-xs text-rose-800">{error}</p> : null}
-        <button
-          type="button"
-          onClick={onCheck}
-          disabled={checking}
-          className="mt-4 inline-flex h-10 items-center justify-center gap-2 rounded-lg bg-emerald-700 px-4 text-sm font-semibold text-white hover:bg-emerald-800 disabled:opacity-60"
-        >
-          <RefreshCw size={15} className={checking ? "animate-spin" : ""} aria-hidden="true" />
-          {checking ? "Đang kiểm tra…" : "Kiểm tra xác nhận"}
-        </button>
       </div>
     );
   }
